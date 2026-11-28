@@ -1,10 +1,9 @@
 # Explicit Firefox generation reconciliation
 
-Status: approved historical-retirement candidate, not activated. Request ^2085 / task t_274a959c.
-
-Joy approved scoped generation reconciliation through
-apr-20261022-202336-6f806a. That approval retains a fresh no-unresolved-input
-safety gate. It does not authorize silently clearing historical uncertain input.
+The [original ^2085 incident record](https://gitlab.joyfullee.me/nest/config/-/blob/854951e97095837cabc80446a01ee309e9b155db/docs/firefox-generation-reconciliation.md) preserves the historical
+approvals, exact action dispositions, and delivery evidence. Those approvals
+are not current authority. Use the live recovery path below only for a
+freshly verified lost generation with current, exact authorization.
 
 The resident server accepts a local administrator JSON grant through
 --reconcile-generation or FIREFOX_GENERATION_RECONCILIATION_GRANT. Neither the
@@ -39,71 +38,13 @@ crash between the grant commit and native connection. It cannot retire the new
 generation a second time. Another generation loss requires a new decision and
 implementation, not reuse of the old grant.
 
-## Newly discovered production safety failure
+## Historical retirement
 
-Read-only Kubernetes inspection on this continuation found that windows.json
-has 87 delivered actions and no unresolved input. Inspecting the complete
-legacy journal as required by reconciliation found two unresolved action keys
-in state.json:
-
-- SHA256 50ed8a0d8dee98114c31b8e093741d439e43312631d9cf550e76d10378042e72:
-  type, delivery_uncertain, created_at 1792547530.7006593,
-  workflow joyride-1981-informational-publication.
-- SHA256 4917185f6cfbbbc3ec1bc66e86795e85c4d1ddb3b1d4295760f11bc34acb9085:
-  click, delivery_started, created_at 1792438259.0176575,
-  workflow milkv-3707-lts-followup.
-
-No text, selector, page content, cookie, login or credential was inspected.
-These are older retained legacy records, not proof of current input delivery.
-They cannot be reclassified as delivered and cannot safely be replayed. The
-legacy journal has 448 delivered actions in addition to those two records.
-Two other retained controller snapshots each contain 64 delivered records.
-The exact all-journal safety digest at the observation was
-b32e00bb495b4f9c0529a3eaee53f3acf4c95bcf3810903f82184653f8868a7d.
-It must be recomputed immediately before any future operation.
-
-The initial candidate correctly refused this production state. No production journal,
-profile, binding, browser session or window was changed. No new image was
-activated. The existing approval's no-unresolved-input gate cannot be satisfied
-by ignoring legacy delivery_state fields. A new exact owner decision is needed
-before adding any narrowly grandfathered historical-action retirement path.
-Such a path must preserve the original states and bytes, exempt only the exact
-reviewed action records, refuse any additional unresolved input, and never send
-or acknowledge those actions as delivered. The current source intentionally
-contained no exemption switch.
-
-## Approved exact historical retirement
-
-Joy approved proposal 24893 through apr-20261022-222118-678b75. This permits
-only immutable retirement of the two historical inputs above, never replay or
-rewriting delivery state, within the already approved single-refresh allowance.
-The local grant now accepts retire_unresolved: a list of exact state.json
-legacy action-key and full-record SHA256 fingerprints. Each entry must match
-an unresolved delivery_started or delivery_uncertain action_keys record.
-Native actions, other journals, missing records, altered records, duplicate
-fingerprints and any additional unresolved input refuse before native access
-or archival. The whole-journal digest remains mandatory and is rechecked under
-the exclusive lease. Same-grant idempotency includes these fingerprints.
-
-The full-record hash uses SHA256 of json.dumps(record, sort_keys=True).encode().
-Fresh sanitized inspection confirmed the approved key hashes and timestamps;
-the full-record hashes are, respectively:
-
-- 0532634926c6bae1187d754cffcdcf2c1707af8f39ee91c68712bbe25cb77cdb
-- 1a8d478ccb1f88734ddec775c117b622ea0cf8d597f8b0115066b0f5aea980e1
-
-Original legacy bytes stay untouched and are also in the immutable archive.
-All old keys remain permanently non-replayable. The exception is operator
-supplied, not an incident-specific hardcoded allowance or a public API bypass.
+The [original retirement record](https://gitlab.joyfullee.me/nest/config/-/blob/854951e97095837cabc80446a01ee309e9b155db/docs/firefox-generation-reconciliation.md#approved-exact-historical-retirement)
+retains the exact historical exceptions and their unresolved outcomes. Do not
+reuse those grants or replay any input.
 
 ## Later native-process restarts
-
-The preceding sections retain the original incident evidence. A subsequent
-power-recovery restart exposed a separate lifecycle defect: the controller
-refused every later reconciliation merely because an earlier receipt existed.
-Old input remained correctly fenced, but a fresh authorized recovery could not
-proceed. A second-generation regression reproduces that refusal against the
-unchanged source.
 
 A new explicit local grant may now reconcile a later *lost* generation. It
 cannot retire a resumable/occupied native session, replay the previous grant,
@@ -129,15 +70,6 @@ performs the full journal verification before committing. Readback verifies the
 same live native PID/generation, current source and working protocol. Failure
 preserves the browser and does not automatically replay recovery or input.
 
-The restart also exposed image drift: the live baked controller lacked the
-later binding/creation repairs present in accepted main. A temporary overlay
-alone does not survive a pod replacement. Delivery must include a persistent
-managed image pin and verify that the installed baked assets match it, in
-addition to the immediate controller-only recovery. Source publication and
-fixture success are not installed browser acceptance.
-
-Working installed request-context acceptance remains incomplete. The prior
-installed creation-receipt repair and finite broker routing remain deployed.
-The separate production r10k firewalld authentication failure recorded in
-.local/firefox-installed-recovery-acceptance.md remains unrelated to HTTPS
-browser transport and is not permission for a direct SSH/Puppet fallback.
+The [historical image-drift and delivery notes](https://gitlab.joyfullee.me/nest/config/-/blob/854951e97095837cabc80446a01ee309e9b155db/docs/firefox-generation-reconciliation.md#later-native-process-restarts)
+are archived. For any current delivery, verify installed source against the
+managed image; a temporary controller overlay does not survive pod replacement.
