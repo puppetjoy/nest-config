@@ -10,8 +10,8 @@ cert_issuer: eyrie-ca
 cert_issuer_kind: ClusterIssuer
 ingress_class: contour-compute
 node_role: compute
-image: registry.gitlab.joyfullee.me/nest/tools/firefox@sha256:0d922fdcc68ac020fc4ba728971b85bb195207f98f68aad347a32cd57de72199
-image_revision: '517e4c131967cdcd58341bd17752297aa274f152'
+image: registry.gitlab.joyfullee.me/nest/tools/firefox@sha256:3abafd3b6015e7150be6ecf2b5a2aa0893be87e67a02cfa846cef1a1291de50c
+image_revision: '062a791fb9e481a923723402bb3641de7eda4c01'
 launch_url: ''
 app_args: ''
 control_protocol: firefox-windows-v3
