@@ -26,18 +26,19 @@ async function refresh() {
     const reply = await call({command: 'screenshot'});
     const image = new Image();
     await new Promise((resolve, reject) => {
-      image.onload = resolve; image.onerror = reject;
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('Could not display the window.'));
       image.src = 'data:image/png;base64,' + reply.png_base64;
     });
     canvas.width = image.width; canvas.height = image.height;
-    canvas.style.maxWidth = '100%';
     canvas.getContext('2d').drawImage(image, 0, 0);
-    if (!inputFailed) statusLine.textContent = 'Connected to the exact request window. Click the page to interact.';
-  } catch (error) { statusLine.textContent = error.message; }
+    if (!inputFailed) statusLine.textContent = '';
+  } catch (error) { if (!inputFailed) statusLine.textContent = error.message; }
   finally { busy = false; }
 }
 function input(payload) {
-  if (inputFailed || pending >= 128) {
+  if (inputFailed) return;
+  if (pending >= 128) {
     statusLine.textContent = 'Input paused. Check the window before continuing.';
     return;
   }
@@ -45,7 +46,10 @@ function input(payload) {
   inputs = inputs.then(async () => {
     if (inputFailed) return;
     try { await call({command: 'input', payload}); }
-    catch (error) { inputFailed = true; statusLine.textContent = error.message; }
+    catch {
+      inputFailed = true;
+      statusLine.textContent = 'Input may have been delivered. Check the window before continuing; input will not be replayed.';
+    }
   }).finally(() => { pending--; if (!pending && !inputFailed) refresh(); });
 }
 canvas.addEventListener('click', event => {
@@ -71,6 +75,5 @@ canvas.addEventListener('wheel', event => {
     y: Math.round((event.clientY - rect.top) * canvas.height / rect.height),
     deltaX: bounded(event.deltaX), deltaY: bounded(event.deltaY)});
 }, {passive: false});
-document.getElementById('refresh').addEventListener('click', refresh);
 refresh();
 setInterval(refresh, 2000);
