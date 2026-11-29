@@ -3,15 +3,17 @@ class nest::host::falcon::nvidia_container {
   tag('falcon_nvidia_container')
 
   # Falcon's stable toolkit (1.18.0) is affected by CVE-2026-24260.
-  package_accept_keywords { [
-    '=app-containers/nvidia-container-toolkit-1.20.0-r1',
-    '=sys-libs/libnvidia-container-1.20.0',
-  ]:
-    accept_keywords => '~amd64',
-    before          => Package['app-containers/nvidia-container-toolkit'],
+  file { '/etc/portage/package.accept_keywords/falcon-nvidia-container':
+    ensure  => file,
+    owner   => 'root',
+    group   => 'root',
+    mode    => '0644',
+    content => @(KEYWORDS),
+      =app-containers/nvidia-container-toolkit-1.20.0-r1 ~amd64
+      =sys-libs/libnvidia-container-1.20.0 ~amd64
+      | KEYWORDS
   }
-
-  package { 'app-containers/nvidia-container-toolkit':
+  -> package { 'app-containers/nvidia-container-toolkit':
     ensure => '1.20.0-r1',
   }
   -> file { '/etc/crio/crio.conf.d/30-falcon-nvidia.conf':
