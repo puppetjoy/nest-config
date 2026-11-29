@@ -830,8 +830,10 @@ resources:
               requests:
                 cpu: 100m
                 memory: 256Mi
+                nvidia.com/gpu: 1
               limits:
                 memory: 12Gi
+                nvidia.com/gpu: 1
 
             startupProbe:
               tcpSocket:

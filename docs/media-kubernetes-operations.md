@@ -118,23 +118,16 @@ Plex retains host networking on Falcon for native TCP 32400 and UDP discovery;
 ClusterFirstWithHostNet supplies pod DNS. Test native direct playback separately
 from ingress. Do not infer client usability from the web page or Ready state.
 
-The existing generic device plugin's AMD allocation requires both renderD128
-and `/dev/kfd`; that cannot advertise Falcon's Intel GPU. The additional
-`squat.ai/intel-arc` resource discovers only the PCI-qualified render symlink
-for `0000:05:00.0` and allocates one render device to Plex. It does not allocate
-`/dev/kfd`, mount all `/dev`, rebind the GPU or modify any VM. Confirm the
-symlink still resolves to DG2 A750 / i915 before rollout, and inspect actual
-OCI allocation and service-identity access afterward. The pinned official
-image's hardware-init script adds Plex to the allocated device's group.
-
-The exact image lacks a system iHD driver, and Plex's driver cache was empty
-before it had GPU access. Its bundled libva/libigdgmm use Plex's musl runtime;
-do not install a random glibc iHD package and assume ABI compatibility. Check
-Plex's own downloaded driver/cache and startup/transcoder logs in the actual
-GPU-allocated image. Source-manage any demonstrated missing compatible
-prerequisite, retaining the Plex app version. The host's failed vainfo probe
-is not proof that container drivers cannot work. Active lifetime Plex Pass
-with the hardware feature was verified without publishing its token.
+Falcon's RTX 4060 is advertised as `nvidia.com/gpu` by its node-local NVIDIA
+device plugin. Deploy that prerequisite via `nest::kubernetes::deploy_falcon_nvidia`
+and verify one allocatable GPU before rolling Plex. Only the Plex application
+container requests it, via CRI-O native CDI. Plex uses the default runtime,
+retains the pinned official image, and does not mount the host's `/dev` or
+run privileged. The image's normal hardware-init script adds the Plex account
+to the allocated DRM device groups; verify access from the actual Plex UID.
+Inspect both the loaded Plex codec and actual NVDEC/NVENC operation. A host
+FFmpeg run or decoder availability is not Plex acceptance. Active lifetime
+Plex Pass with the hardware feature was verified without publishing its token.
 
 Acceptance requires a bounded forced **real Plex** transcode with hardware
 encode evidence, hardware decode where supported, generated usable segments
