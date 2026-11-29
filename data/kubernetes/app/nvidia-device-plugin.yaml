@@ -8,6 +8,10 @@ values:
   nodeSelector:
     kubernetes.io/hostname: falcon
   affinity: null
+  tolerations:
+    - key: node-role.kubernetes.io/workstation
+      operator: Exists
+      effect: NoSchedule
   deviceDiscoveryStrategy: nvml
   deviceListStrategy: cdi-cri
   failOnInitError: true
