@@ -2,7 +2,22 @@ class nest::host::falcon {
   $talon_public_key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKJ3ZH2elB6c0ors9H/mxWrJY1aXKzA4XxA6YCe3rpj9 talon@joyfullee.me'
 
   include nest::lib::toolchains
-  contain nest::host::falcon::arc_diagnostics
+
+  # Scope the XRender compositor to Falcon; applications retain NVIDIA GLX.
+  file { '/etc/systemd/user/picom.service.d':
+    ensure => directory,
+    mode   => '0755',
+    owner  => 'root',
+    group  => 'root',
+  }
+  ->
+  file { '/etc/systemd/user/picom.service.d/90-falcon-nvidia.conf':
+    ensure  => file,
+    mode    => '0644',
+    owner   => 'root',
+    group   => 'root',
+    content => "[Service]\nExecStart=\nExecStart=/usr/bin/picom --backend=xrender --vsync\n",
+  }
 
   file { '/root/.ssh/letsencrypt-rsync.sh':
     ensure  => file,
