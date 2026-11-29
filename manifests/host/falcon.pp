@@ -3,6 +3,21 @@ class nest::host::falcon {
 
   include nest::lib::toolchains
 
+  # Scope the XRender compositor to Falcon; applications retain NVIDIA GLX.
+  file { '/etc/systemd/user/picom.service.d':
+    ensure => directory,
+    mode   => '0755',
+    owner  => 'root',
+    group  => 'root',
+  }
+  ->
+  file { '/etc/systemd/user/picom.service.d/90-falcon-nvidia.conf':
+    ensure  => file,
+    mode    => '0644',
+    owner   => 'root',
+    group   => 'root',
+    content => "[Service]\nExecStart=\nExecStart=/usr/bin/picom --backend=xrender --vsync\n",
+  }
 
   file { '/root/.ssh/letsencrypt-rsync.sh':
     ensure  => file,

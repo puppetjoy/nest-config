@@ -14,8 +14,8 @@ nest::classes:
 nest::use: ['video_cards_nvidia']
 
 nest::dvorak: true
-nest::monitor_layout: ['DP-4@0', 'DP-2@2560']
-nest::primary_monitor: 'DP-2'
+nest::monitor_layout: ['DP-0@0', 'DP-4@2560']
+nest::primary_monitor: 'DP-4'
 nest::swap_alt_win: true
 nest::text_scaling_factor: 1.1
 
@@ -40,10 +40,8 @@ nest::kernel_cmdline:
 nest::kernel_config:
   CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE: y
   CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE: n
-  # PCIe errors were invisible to Linux with AER disabled. Enable diagnosis and
-  # the standard recovery path; this does not establish the blackout trigger.
+  # Keep standard PCIe error reporting for the workstation.
   CONFIG_PCIEAER: y
-
 
 # Protect service state
 nest::reset_filter_rules:

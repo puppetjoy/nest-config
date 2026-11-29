@@ -832,7 +832,7 @@ resources:
                 memory: 256Mi
               limits:
                 memory: 12Gi
-                squat.ai/intel-arc: '1'
+
             startupProbe:
               tcpSocket:
                 port: http

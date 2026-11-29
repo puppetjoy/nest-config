@@ -1,5 +1,9 @@
 # Falcon Arc: shared-kernel comparison
 
+> Historical record. Falcon's Arc A750 and Caracara guest were retired in
+> favor of the host RTX 4060. Do not execute the Arc trial procedures below.
+> See [Falcon graphics and guest retirement](falcon-nvidia.md).
+
 ## Scope and current evidence
 
 Request ^2398 authorizes necessary coordinated software diagnostic/recovery
