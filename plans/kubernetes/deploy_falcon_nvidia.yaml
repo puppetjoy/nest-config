@@ -1,0 +1,19 @@
+---
+description: 'Deploy the Falcon-only NVIDIA device plugin'
+parameters:
+  render_to:
+    type: String
+    default: ''
+    description: 'Render without applying'
+steps:
+  - plan: nest::kubernetes::deploy
+    description: 'Install the NVIDIA CDI device allocator on Falcon'
+    parameters:
+      namespace: kube-system
+      service: nvidia-device-plugin
+      app: nvidia-device-plugin
+      chart: 'nvidia-device-plugin/nvidia-device-plugin'
+      repo_url: 'https://nvidia.github.io/k8s-device-plugin'
+      version: '0.20.2'
+      render_to: $render_to
+      wait: true

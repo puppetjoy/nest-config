@@ -1,0 +1,117 @@
+---
+values:
+  runtimeClassName: falcon-nvidia-plugin
+  gfd:
+    enabled: false
+  nfd:
+    enabled: false
+  nodeSelector:
+    kubernetes.io/hostname: falcon
+  affinity: null
+  deviceDiscoveryStrategy: nvml
+  deviceListStrategy: cdi-cri
+  failOnInitError: true
+  nvidiaDriverRoot: /
+  image:
+    tag: 'v0.20.2@sha256:7673383d44a84bece724d9ca8feeadf4eee69cd46475fdff614cbbca6732d463'
+  cdi:
+    nvidiaHookPath: /usr/bin/nvidia-cdi-hook
+
+patches:
+  20-scope-driver-discovery:
+    patch:
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: nvidia-device-plugin
+      spec:
+        template:
+          spec:
+            containers:
+              - name: nvidia-device-plugin-ctr
+                volumeMounts:
+                  - mountPath: /driver-root
+                    $patch: delete
+                  - mountPath: /dev/shm
+                    $patch: delete
+                  - mountPath: /mps
+                    $patch: delete
+                  - name: driver-libraries
+                    mountPath: /driver-root/usr/lib64
+                    readOnly: true
+                  - name: driver-ldcache
+                    mountPath: /driver-root/etc/ld.so.cache
+                    readOnly: true
+            volumes:
+              - name: driver-root
+                $patch: delete
+              - name: mps-root
+                $patch: delete
+              - name: mps-shm
+                $patch: delete
+              - name: driver-libraries
+                hostPath:
+                  path: /usr/lib64
+                  type: Directory
+              - name: driver-ldcache
+                hostPath:
+                  path: /etc/ld.so.cache
+                  type: File
+    target:
+      kind: DaemonSet
+      name: nvidia-device-plugin
+  10-remove-mps:
+    patch:
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: nvidia-device-plugin-mps-control-daemon
+      $patch: delete
+    target:
+      kind: DaemonSet
+      name: nvidia-device-plugin-mps-control-daemon
+
+resources:
+  registry_auths: {}
+  bootstrap_runtime:
+    apiVersion: node.k8s.io/v1
+    kind: RuntimeClass
+    metadata:
+      name: falcon-nvidia-plugin
+    handler: falcon-nvidia-plugin
+    scheduling:
+      nodeSelector:
+        kubernetes.io/hostname: falcon
+  bootstrap_policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: falcon-nvidia-plugin-runtime
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+          - apiGroups: ['']
+            apiVersions: ['v1']
+            operations: ['CREATE', 'UPDATE']
+            resources: ['pods']
+      matchConditions:
+        - name: selects-bootstrap-runtime
+          expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'falcon-nvidia-plugin'"
+      validations:
+        - expression: >-
+            request.namespace == 'kube-system' &&
+            object.spec.serviceAccountName == 'nvidia-device-plugin-service-account' &&
+            has(object.metadata.ownerReferences) &&
+            object.metadata.ownerReferences.exists(r,
+              r.apiVersion == 'apps/v1' && r.kind == 'DaemonSet' &&
+              r.name == 'nvidia-device-plugin' && has(r.controller) && r.controller)
+          message: The NVIDIA bootstrap runtime is reserved for Falcon's NVIDIA device plugin.
+  bootstrap_policy_binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: falcon-nvidia-plugin-runtime
+    spec:
+      policyName: falcon-nvidia-plugin-runtime
+      validationActions: ['Deny']
