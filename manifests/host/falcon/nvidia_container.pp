@@ -20,7 +20,7 @@ class nest::host::falcon::nvidia_container {
     group   => 'root',
     mode    => '0644',
     require => File['/etc/crio/crio.conf.d'],
-    content => @(TOML)
+    content => @(TOML),
       [crio.runtime.runtimes.falcon-nvidia-plugin]
       runtime_path = "/usr/bin/nvidia-container-runtime"
       runtime_type = "oci"
