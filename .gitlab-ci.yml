@@ -150,9 +150,28 @@ stages:
   tags: ['owl']
   script:
     - |
-      /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$PWD" PIP_CONFIG_FILE=/dev/null PYTHONDONTWRITEBYTECODE=1 /bin/sh -ex <<'FIXTURES'
-      venv=$(mktemp -d /tmp/hermes-fixture.XXXXXXXX) || exit 1
-      trap 'rm -rf -- "$venv"' EXIT
+      set -eu
+      fixture_git() {
+        /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null "$@"
+      }
+      fixture_commit=$(fixture_git rev-parse --verify HEAD)
+      test "$fixture_commit" = "$CI_COMMIT_SHA" || exit 1
+      fixture_attributes=$(fixture_git rev-parse --git-path info/attributes)
+      if [ -s "$fixture_attributes" ]; then
+        printf '%s\n' 'Hermes fixtures refuse repository-local archive attributes' >&2
+        exit 1
+      fi
+      fixture_tree=$(fixture_git rev-parse --verify "$fixture_commit^{tree}")
+      fixture_dir=$(mktemp -d /tmp/hermes-fixture.XXXXXXXX)
+      trap 'rm -rf -- "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/source"
+      fixture_git -c tar.umask=0002 archive --format=tar --mtime=2000-01-01T00:00:00Z "$fixture_tree" > "$fixture_dir/source.tar"
+      /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin tar -xf "$fixture_dir/source.tar" -C "$fixture_dir/source"
+      printf 'Hermes install fixture source: commit %s tree %s\n' "$fixture_commit" "$fixture_tree"
+      sha256sum < "$fixture_dir/source.tar"
+      cd "$fixture_dir/source"
+      /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$PWD" PIP_CONFIG_FILE=/dev/null PYTHONDONTWRITEBYTECODE=1 FIXTURE_VENV="$fixture_dir/venv" /bin/sh -ex <<'FIXTURES'
+      venv="$FIXTURE_VENV"
       python3 -m venv "$venv"
       "$venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r .gitlab/ci/hermes-fixture-requirements.txt
       "$venv/bin/python" spec/files/hermes_build_state_test.py
