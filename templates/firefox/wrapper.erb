@@ -11,6 +11,19 @@ export MOZ_X11_EGL=1
 
 # Requested X11 under Wayland--DPI scaling is automatic
 [[ -n $MOZ_DISABLE_WAYLAND ]] && unset GDK_DPI_SCALE
+<% if @nvidia_vaapi_x11 -%>
+
+# NVIDIA's VA-API bridge requires an unsandboxed RDD process. Keep this
+# exception in the native X11 Firefox launcher; opt out on a fresh launch
+# with NEST_FIREFOX_NVIDIA_VAAPI=0.
+if [[ ${NEST_FIREFOX_NVIDIA_VAAPI:-1} == 1 && -n $DISPLAY &&
+      $MOZ_ENABLE_WAYLAND != 1 && $GDK_BACKEND != wayland &&
+      ( $MOZ_DISABLE_WAYLAND == 1 || ( -z $WAYLAND_DISPLAY && $XDG_SESSION_TYPE != wayland ) ) ]]; then
+    export LIBVA_DRIVER_NAME=nvidia
+    export NVD_BACKEND=direct
+    export MOZ_DISABLE_RDD_SANDBOX=1
+fi
+<% end -%>
 
 exec /usr/bin/firefox "$@"
 

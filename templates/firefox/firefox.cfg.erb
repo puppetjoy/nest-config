@@ -33,5 +33,12 @@ pref("nest.contextMenuOffsetTweak", getenv("KDEWM").match(/xmonad/) != null);
  * See: https://github.com/systemd/systemd/issues/16913
  */
 pref("network.trr.mode", 2);
+<% if @nvidia_vaapi_x11 -%>
+
+// Match the X11 launcher. A default does not persist in the user's profile.
+if (getenv("LIBVA_DRIVER_NAME") == "nvidia" && getenv("MOZ_DISABLE_RDD_SANDBOX") == "1") {
+  defaultPref("media.hardware-video-decoding.force-enabled", true);
+}
+<% end -%>
 
 // vim: filetype=javascript
