@@ -1,4 +1,6 @@
-class nest::gui::firefox {
+class nest::gui::firefox (
+  Boolean $nvidia_vaapi_x11 = false,
+) {
   case $facts['os']['family'] {
     'Gentoo': {
       nest::lib::package { 'www-client/firefox':
