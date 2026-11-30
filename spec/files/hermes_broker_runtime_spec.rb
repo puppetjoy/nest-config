@@ -95,5 +95,4 @@ describe 'Hermes broker runtime deployment boundary' do
     expect(resources.fetch('$broker_source_dir')).to include('revision => $broker_git_ref')
     expect(resources.fetch("'install_hermes_agent_request_broker'")).to include(tag, "File[#{guard_path}]", 'Vcsrepo[$broker_source_dir]')
   end
-
 end
