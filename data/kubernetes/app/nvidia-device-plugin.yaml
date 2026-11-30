@@ -33,7 +33,13 @@ patches:
           spec:
             containers:
               - name: nvidia-device-plugin-ctr
+                env:
+                  - name: CONFIG_FILE
+                    value: /etc/nvidia-device-plugin/sharing.yaml
                 volumeMounts:
+                  - name: sharing-config
+                    mountPath: /etc/nvidia-device-plugin
+                    readOnly: true
                   - mountPath: /driver-root
                     $patch: delete
                   - mountPath: /dev/shm
@@ -47,6 +53,9 @@ patches:
                     mountPath: /driver-root/etc/ld.so.cache
                     readOnly: true
             volumes:
+              - name: sharing-config
+                configMap:
+                  name: falcon-nvidia-sharing
               - name: driver-root
                 $patch: delete
               - name: mps-root
@@ -77,6 +86,67 @@ patches:
 
 resources:
   registry_auths: {}
+  sharing_config:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: falcon-nvidia-sharing
+    data:
+      sharing.yaml: |
+        version: v1
+        sharing:
+          timeSlicing:
+            renameByDefault: false
+            failRequestsGreaterThanOne: true
+            resources:
+              - name: nvidia.com/gpu
+                replicas: 2
+  gpu_claim_policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: falcon-nvidia-gpu-claims
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+          - apiGroups: ['']
+            apiVersions: ['v1']
+            operations: ['CREATE', 'UPDATE']
+            resources: ['pods']
+      variables:
+        - name: claimants
+          expression: >-
+            (object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])).filter(c,
+              has(c.resources) &&
+              ((has(c.resources.requests) && 'nvidia.com/gpu' in c.resources.requests) ||
+               (has(c.resources.limits) && 'nvidia.com/gpu' in c.resources.limits)))
+      validations:
+        - expression: >-
+            size(variables.claimants) == 0 ||
+            (has(object.spec.nodeSelector) &&
+            'kubernetes.io/hostname' in object.spec.nodeSelector &&
+            object.spec.nodeSelector['kubernetes.io/hostname'] == 'falcon' &&
+            size(variables.claimants) == 1 &&
+            ((request.namespace == 'media' && variables.claimants[0].name == 'plex' &&
+              has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
+                r.apiVersion == 'apps/v1' && r.kind == 'ReplicaSet' && r.name.startsWith('plex-') &&
+                has(r.controller) && r.controller)) ||
+             (request.namespace == 'ai' &&
+              variables.claimants[0].name == 'voice-speech' &&
+              has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+              has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
+                r.apiVersion == 'apps/v1' && r.kind == 'ReplicaSet' && r.name.startsWith('voice-speech-') &&
+                has(r.controller) && r.controller))))
+          message: Falcon NVIDIA GPU claims are reserved for Plex and voice-speech.
+  gpu_claim_policy_binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: falcon-nvidia-gpu-claims
+    spec:
+      policyName: falcon-nvidia-gpu-claims
+      validationActions: ['Deny']
   bootstrap_runtime:
     apiVersion: node.k8s.io/v1
     kind: RuntimeClass

@@ -1,5 +1,4 @@
 ---
-# Concrete owl/Strix Halo instance of the ROCm speech API.
-# Expose the service as a private HTTPS Eyrie endpoint for Hermes command providers.
+# Retain the original Owl PVC in the release for rollback; Falcon has its own cache.
 cache_size: 80Gi
 storage_class: owl-crypt
