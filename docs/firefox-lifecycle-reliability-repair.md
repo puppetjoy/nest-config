@@ -1,65 +1,16 @@
-# Firefox lifecycle reliability repair
+# Firefox lifecycle reliability repair (historical)
 
-Request ^2170, task t_25bd9695. Original consumer: ^2167, task t_75690813.
+The [complete incident record](https://gitlab.joyfullee.me/nest/config/-/blob/2ae39eb3a97cc6cd3f9b1b1e74acc045f1fbeb16/docs/firefox-lifecycle-reliability-repair.md)
+preserves the investigation and recovery contract for ^2170 and its original
+consumer ^2167. The [original qualification and rollout record](https://gitlab.joyfullee.me/nest/config/-/blob/dd4f57fb70708b3a18d1b0b666909bd76dbef667/docs/firefox-lifecycle-reliability-repair.md#executed-verification-and-operational-follow-through)
+retains the image and payload evidence and one-time activation plan for !548.
 
-## Observed boundary and proven defects
+Both requests are terminal. That does not resolve the original uncertain
+creation or input, nor authorize a new activation. Preserve the correlated
+observer and outstanding receipt; do not resend creation, replay input, or
+adopt an unknown window by URL, title, or tree difference. An authorization
+identifier is provenance, not consent. Any separate administrator recovery
+must follow its current authority and journal checks.
 
-The installed controller and private transport matched origin/main at the start:
-controller SHA256 dc3dec6e7256460c045c005bcfa9d9ec25864d014f452c0262664c097be57fdd;
-transport SHA256 05b70052faf05895187716df21410719b3e46b4c8a8926cf22c90fb943cdc630.
-The original consumer had a same-generation creating reservation with no context.
-Its historical exception was scrubbed; neither the initiating exception nor
-whether that create took effect can be retrospectively established. A fresh
-request-bound acquisition succeeded. That success did not repair the consumer.
-
-A focused regression executing the actual shipped CdpSession exchange and
-Windows callback failed against baseline: a timeout closed the observer and
-threw away the only channel on which a late correlated reply could arrive.
-A second baseline failure showed a closed observer before send was classified
-as uncertain creation rather than known not-started. Existing tests exercised
-idealized native callbacks, not this complete client/controller seam.
-
-The receipt callback also mutated in-memory identity before fsync. It now rolls
-that mutation back on persistence failure. Privacy-safe creation phase, command
-ID, native receipt ID and allowlisted native error code are retained; private
-native messages, page content and input responses are not diagnostic evidence.
-
-## Contract
-
-The single bridge-owned native session and observer serialization are retained.
-A creation timeout retains one outstanding command and its exact callback.
-One bounded recover wait can consume that same response and durably retain its
-identity. It never resends creation. Unmatched command IDs and events cannot
-supply identity. Exhaustion stops with engineering repair required. Non-creation
-input failures retain their existing uncertain-action/no-replay semantics.
-
-There is no native command-result lookup after the observer process/socket has
-been lost. No URL/title matching or tree subtraction is introduced. Existing
-unknown creation cannot be magically adopted. The operator-only controller
-refresh has a separate explicit creation-recovery operation for an already
-authorized bounded new binding. It requires a new exclusive controller lease,
-the exact live epoch, reservation creation ID, fresh journal digest, nonterminal
-scope, no pending/uncertain input and short expiry. The old reservation and grant
-are atomically retained as provenance before new admission. All input keys remain
-fenced. Each scope can receive this recovery once, not a series of replacements.
-The actual native window count, including unknown/unowned windows, also bounds
-new creation. Owner/unrelated/unknown windows are not closed.
-
-The authorization identifier is a provenance label, not a capability or evidence
-of Joy consent. Only the local administrator with existing authority may invoke
-this operation; public HTTPS commands and owner-viewer requests cannot install
-a grant. The original proposal-approval path for retired-generation recovery is
-unchanged. The broader repair authorization for this incident is in ^2170;
-it does not authorize credentials, profile reset or application input replay.
-
-## Historical verification and client handoff
-
-The [original qualification and rollout record](https://gitlab.joyfullee.me/nest/config/-/blob/dd4f57fb70708b3a18d1b0b666909bd76dbef667/docs/firefox-lifecycle-reliability-repair.md#executed-verification-and-operational-follow-through)
-preserves MR !548, the image and payload identities, the one-time activation
-plan and the outstanding checks as they were recorded at the time. The repair
-(^2170) and original consumer (^2167) are now terminal. That does not establish
-the outcome of any unknown creation or input, or authorize a new activation.
-
-For current operations see [reusable Firefox request windows](firefox-reusable-browser-lifecycle.md)
-and [generation reconciliation](firefox-generation-reconciliation.md). Do not
-replay input, discard an outstanding creation receipt, or adopt unknown windows.
+For current operations, use [reusable Firefox request windows](firefox-reusable-browser-lifecycle.md)
+and [generation reconciliation](firefox-generation-reconciliation.md).
