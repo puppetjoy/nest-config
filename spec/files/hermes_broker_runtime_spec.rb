@@ -74,9 +74,8 @@ describe 'Hermes broker runtime deployment boundary' do
     expect(install).not_to include('trusted_accept_review', 'resume_blocked_task_from_reply', '_reply_prompt_stale_reason')
     expect(install).to include('import agent_request_broker.kanban_backend')
     expect(install).to include('rev-parse HEAD)')
-    expect(install).to include('cat ${broker_git_revision_file}')
     broker_revision_guard = install.lines.find { |line| line.include?('unless') && line.include?('${broker_git_revision_file}') }
-    expect(broker_revision_guard).to match(%r{test .*rev-parse HEAD.* = .*cat.*broker_git_revision_file})
+    expect(broker_revision_guard).to include('${install_dir}/bin/hermes-broker-install-current ${broker_source_dir} ${broker_git_revision_file}')
   end
 
   it 'installs one canonical broker origin for isolated Wizard callback verification' do
@@ -87,11 +86,13 @@ describe 'Hermes broker runtime deployment boundary' do
     expect(broker_install).to include('${broker_source_dir}/src/agent_request_broker/__init__.py')
   end
 
-  it 'restricts the runtime tag to the broker checkout and install' do
-    tagged = install.scan(%r{(?:vcsrepo|exec|file) \{ ([^\n]+):\n(.*?)^  \}}m).select { |_title, body| body.include?('hermes_agent_request_broker_runtime') }
-    expect(tagged.map(&:first)).to contain_exactly('$broker_source_dir', "'install_hermes_agent_request_broker'")
-    expect(tagged.last.last).to include(tag)
-    expect(tagged.first.last).to include('revision => $broker_git_ref')
-    expect(tagged.last.last).to include('Vcsrepo[$broker_source_dir]')
+  it 'restricts the runtime tag to the broker checkout, guard and install' do
+    tagged = install.scan(%r{^([ ]*)(?:vcsrepo|exec|file) \{ ([^\n]+):\n(.*?)^\1\}}m)
+                    .select { |_indent, _title, body| body.include?('hermes_agent_request_broker_runtime') }
+    resources = tagged.to_h { |_indent, title, body| [title, body] }
+    guard_path = '"${install_dir}/bin/hermes-broker-install-current"'
+    expect(resources.keys).to contain_exactly('$broker_source_dir', "'install_hermes_agent_request_broker'", guard_path)
+    expect(resources.fetch('$broker_source_dir')).to include('revision => $broker_git_ref')
+    expect(resources.fetch("'install_hermes_agent_request_broker'")).to include(tag, "File[#{guard_path}]", 'Vcsrepo[$broker_source_dir]')
   end
 end

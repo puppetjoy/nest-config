@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -249,6 +250,42 @@ class SourceSyncTests(unittest.TestCase):
         manager.sync(real, 'nest')
         self.assertEqual(git(real, 'rev-parse', 'HEAD'), CERTIFIED)
         self.assertEqual(manager.snapshot(real), files)
+
+
+class BrokerInstallGuardTests(unittest.TestCase):
+    def test_only_regular_markdown_edits_preserve_last_install_stamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            git(repo, 'init', '-b', 'main')
+            git(repo, 'config', 'user.name', 'Fixture')
+            git(repo, 'config', 'user.email', 'fixture@example.invalid')
+            git(repo, 'config', 'commit.gpgsign', 'false')
+            (repo / 'docs').mkdir()
+            doc = repo / 'docs/guide.md'
+            doc.write_text('previous')
+            git(repo, 'add', 'docs/guide.md')
+            git(repo, 'commit', '-m', 'initial')
+            stamp = Path(tmp) / 'stamp'
+            installed = git(repo, 'rev-parse', 'HEAD') + '\n'
+            stamp.write_text(installed)
+            guard = ROOT / 'files/app/hermes/hermes-broker-install-current.py'
+
+            def result():
+                return subprocess.run([sys.executable, '-I', str(guard), str(repo), str(stamp)], check=False).returncode
+
+            doc.write_text('new')
+            git(repo, 'commit', '-am', 'docs')
+            self.assertEqual(result(), 0)
+            self.assertEqual(stamp.read_text(), installed)
+            doc.write_text('dirty')
+            self.assertEqual(result(), 1)
+            git(repo, 'restore', '--', 'docs/guide.md')
+            doc.chmod(0o755)
+            git(repo, 'commit', '-am', 'mode change')
+            self.assertEqual(result(), 1)
+            stamp.unlink()
+            self.assertEqual(result(), 1)
 
 
 if __name__ == '__main__':
