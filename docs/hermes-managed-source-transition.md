@@ -67,6 +67,14 @@ an actual host Puppet apply, PM installation or live agent behavior.
 
 ## Routine Owl delivery
 
+For a Nest Config topic branch intended immediately for an ordinary MR, the
+first push can use `git push -o ci.skip -u origin HEAD`. Open the MR immediately
+and require a successful `merge_request_event` pipeline on the exact source
+commit. If that pipeline is missing or skipped, run it once before merging.
+Use normal pushes for subsequent revisions, standalone branches, `main`, and
+tags. The skipped topic push is not validation and does not replace the
+resulting-main validation or compiler publication for a Nest Config change.
+
 Merge the app MR after its relevant CI, then run the existing
 `bolt plan run nest::puppet::run targets=owl environment=main` when activation
 is intended. Confirm the served compiler revision before a live apply. An
