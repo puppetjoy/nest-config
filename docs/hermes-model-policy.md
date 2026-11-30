@@ -2,18 +2,19 @@
 
 The Owl Hermes profiles use explicit primary-model assignments:
 
-- Talon: `openai-codex/gpt-6.1-sol`
-- Star: `openai-codex/gpt-6-astra`
+- Talon: `openai-codex/gpt-6.2-sol`
+- Star: `openai-codex/gpt-6.2-astra`
 - Quill: `copilot/gpt-6.1-terra` with `agent.reasoning_effort: max` and
   `model.api_mode: codex_responses`
 - Beryl: `custom:llama-qwen/qwen-3.6`
 
-Talon and Star inherit the shared hosted helper policy. Compression fallback,
-web extraction, title generation, and delegated children all use
-`openai-codex/gpt-6-luna`. Quill explicitly uses `copilot/gpt-6-luna` for the
-same helper and delegation routes so its employer-owned Copilot credential
-boundary remains intact. Helper and delegation routes do not set a reasoning
-effort; they use each provider/model default. Quill's main-route `max` setting
+Talon and Star inherit the shared hosted helper policy. Web extraction, title
+generation, and delegated children use `openai-codex/gpt-6-luna`. Both profiles
+use the `gpt-6-luna-900k` compatibility selector for compression fallback;
+it still sends canonical `gpt-6-luna` to the provider. Quill explicitly uses
+`copilot/gpt-6-luna` for its helper and delegation routes so its employer-owned
+Copilot credential boundary remains intact. Helper and delegation routes use
+each provider/model's default reasoning effort. Quill's main-route `max` setting
 must not be copied into auxiliary or delegation configuration.
 
 Beryl is deliberately isolated from the hosted GPT policy. Its per-instance
