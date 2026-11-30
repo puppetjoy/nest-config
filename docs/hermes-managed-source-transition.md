@@ -83,13 +83,22 @@ Verify the installed checkout and stamp, then smoke-check the changed behavior
 from the actual consumer.
 
 Before merging to a rolling ref, check Owl's automatic Puppet timer and the
-installer's revision guard. A CI-only or documentation-only commit can still
-make an installer run: the installed stamp is compared with checkout HEAD, and
-the gateways subscribe to installer changes. Not running a manual apply does
-not prevent a scheduled refresh. If the intended release requires a gateway
-interruption, obtain approval before merging. For a Broker release intended to
-leave gateways running, use the Broker-only path below in a controlled window
-that allows final CI and scoped convergence before the next scheduled apply.
+installer's revision guard. Hermes and nonqualifying Broker changes, including
+CI-only edits, can still run an installer on revision movement and notify the
+gateways. Not running a manual apply does not prevent a scheduled refresh.
+If the intended release requires a gateway interruption, obtain approval before
+merging. For a Broker release intended to leave gateways running, use the
+Broker-only path below in a controlled window that allows final CI and scoped
+convergence before the next scheduled apply.
+
+For the external Broker runtime on Owl, a clean tracked checkout that differs
+from the last successful install only by edits to existing regular Markdown
+files under `docs/` can advance without reinstalling. Both commits must be
+available locally and the normal import and dependency checks must still pass.
+Additions, deletions, mode changes, other paths, or unknown revisions do not
+qualify. In this case checkout HEAD advances but the last-successful-install
+stamp intentionally stays unchanged. Verify the exact diff, report and gateway
+PIDs; do not rewrite the stamp or generalize this exception to Hermes.
 
 When several approved Broker MRs are shipping as one batch, wait for the
 successful pipeline on the final integrated `main` commit before applying.
