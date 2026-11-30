@@ -1,5 +1,5 @@
 ---
-description: 'Deploy the local ROCm speech API'
+description: 'Deploy the local GPU-backed speech API'
 
 parameters:
   namespace:
