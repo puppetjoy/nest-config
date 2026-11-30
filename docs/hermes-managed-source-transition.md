@@ -69,14 +69,19 @@ an actual host Puppet apply, PM installation or live agent behavior.
 
 Merge the app MR after its relevant CI, then run the existing
 `bolt plan run nest::puppet::run targets=owl environment=main` when activation
-is intended. A merge alone is not a restart instruction. Verify the compiler
-revision if Nest Config itself changed; an app-only release should not need a
-new config MR or compiler publication. Verify the installed checkout and stamp,
-then smoke-check the changed behavior from the actual consumer.
+is intended. Confirm the served compiler revision before a live apply. An
+app-only release should not need a new config MR or compiler publication.
+Verify the installed checkout and stamp, then smoke-check the changed behavior
+from the actual consumer.
 
-Before merging to a rolling ref, check whether Owl's automatic Puppet timer
-can pick up the new revision. If that would require approval for a gateway
-interruption, obtain it before merging, not just before a manual apply.
+Before merging to a rolling ref, check Owl's automatic Puppet timer and the
+installer's revision guard. A CI-only or documentation-only commit can still
+make an installer run: the installed stamp is compared with checkout HEAD, and
+the gateways subscribe to installer changes. Not running a manual apply does
+not prevent a scheduled refresh. If the intended release requires a gateway
+interruption, obtain approval before merging. For a Broker release intended to
+leave gateways running, use the Broker-only path below in a controlled window
+that allows final CI and scoped convergence before the next scheduled apply.
 
 When several approved Broker MRs are shipping as one batch, wait for the
 successful pipeline on the final integrated `main` commit before applying.
