@@ -3,17 +3,36 @@
 'Release DAG policy tests':
   extends: .all-branch-ci
   stage: 'Test'
-  image: 'python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2'
+  image: 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
   tags: ['owl']
   script:
     - |
-      # Do not reuse Python state left in the checkout.
-      venv=$(/usr/bin/mktemp -d /tmp/release-dag.XXXXXXXX) || exit 1
-      trap '/usr/bin/rm -rf -- "$venv"' EXIT
-      env -i PATH=/usr/local/bin:/usr/bin:/bin python3 -I -m venv "$venv"
-      env -i PATH=/usr/local/bin:/usr/bin:/bin PIP_CONFIG_FILE=/dev/null "$venv/bin/python" -I -m pip install --disable-pip-version-check --require-hashes -r .gitlab/ci/release-dag-requirements.txt
-      env -i PATH="$venv/bin:/usr/bin:/bin" "$venv/bin/python" -I -B spec/files/nest_release_dag_fixture_test.py
-      env -i PATH="$venv/bin:/usr/bin:/bin" "$venv/bin/python" -I -B spec/files/ci_scope_policy_test.py
+      # Use committed source and a fresh venv, not the runner worktree.
+      set -eu
+      policy_git() {
+        /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null "$@"
+      }
+      policy_commit=$(policy_git rev-parse --verify HEAD)
+      test "$policy_commit" = "$CI_COMMIT_SHA" || exit 1
+      policy_attributes=$(policy_git rev-parse --git-path info/attributes)
+      if [ -s "$policy_attributes" ]; then
+        printf '%s\n' 'Release DAG policy refuses repository-local archive attributes' >&2
+        exit 1
+      fi
+      policy_tree=$(policy_git rev-parse --verify "$policy_commit^{tree}")
+      policy_dir=$(/usr/bin/mktemp -d /tmp/release-dag.XXXXXXXX) || exit 1
+      trap '/usr/bin/rm -rf -- "$policy_dir"' EXIT
+      mkdir "$policy_dir/source"
+      policy_git -c tar.umask=0002 archive --format=tar --mtime=2000-01-01T00:00:00Z "$policy_tree" > "$policy_dir/source.tar"
+      /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin tar -xf "$policy_dir/source.tar" -C "$policy_dir/source"
+      printf 'Release DAG policy source: commit %s tree %s\n' "$policy_commit" "$policy_tree"
+      sha256sum < "$policy_dir/source.tar"
+      cd "$policy_dir/source"
+      venv="$policy_dir/venv"
+      /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin python3 -I -m venv "$venv"
+      /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin PIP_CONFIG_FILE=/dev/null "$venv/bin/python" -I -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r .gitlab/ci/release-dag-requirements.txt
+      /usr/bin/env -i PATH="$venv/bin:/usr/bin:/bin" "$venv/bin/python" -I -B spec/files/nest_release_dag_fixture_test.py
+      /usr/bin/env -i PATH="$venv/bin:/usr/bin:/bin" "$venv/bin/python" -I -B spec/files/ci_scope_policy_test.py
 
 
 'Check release DAG fixture selection':
