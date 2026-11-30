@@ -3,12 +3,29 @@ class nest::host::falcon {
 
   include nest::lib::toolchains
 
-  # Scope the XRender compositor to Falcon; applications retain NVIDIA GLX.
+  # A boolean applies to every NVIDIA output without replacing the monitor layout.
+  file { '/etc/X11/xorg.conf.d/20-falcon-nvidia-composition.conf':
+    ensure  => file,
+    mode    => '0644',
+    owner   => 'root',
+    group   => 'root',
+    content => @(XORG),
+      Section "OutputClass"
+          Identifier "Falcon NVIDIA composition pipeline"
+          MatchDriver "nvidia-drm"
+          Option "ForceCompositionPipeline" "On"
+      EndSection
+      | XORG
+    tag     => 'falcon_display',
+  }
+
+  # Install for future starts without disrupting the running compositor.
   file { '/etc/systemd/user/picom.service.d':
     ensure => directory,
     mode   => '0755',
     owner  => 'root',
     group  => 'root',
+    tag    => 'falcon_display',
   }
   ->
   file { '/etc/systemd/user/picom.service.d/90-falcon-nvidia.conf':
@@ -16,7 +33,8 @@ class nest::host::falcon {
     mode    => '0644',
     owner   => 'root',
     group   => 'root',
-    content => "[Service]\nExecStart=\nExecStart=/usr/bin/picom --backend=xrender --vsync\n",
+    content => "[Service]\nExecStart=\nExecStart=/usr/bin/picom --backend=glx --vsync\n",
+    tag     => 'falcon_display',
   }
 
   file { '/root/.ssh/letsencrypt-rsync.sh':
