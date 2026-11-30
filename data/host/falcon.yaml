@@ -4,6 +4,7 @@ nest::classes:
   - 'nest::app::spotify'
   - 'nest::host::falcon'
   - 'nest::host::falcon::nvidia_container'
+  - 'nest::host::falcon::nvidia_vaapi'
   - 'nest::service::gitlab_runner'
   - 'nest::service::kubernetes'
   - 'nest::service::kvm'
