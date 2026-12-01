@@ -1,16 +1,9 @@
 # Historical Camofox migration plan for Hermes browser and secure-browser surfaces
 
-This document is retained as historical investigation. It has been superseded by
-Joy's current product split:
-
-- `camofox.eyrie` is the ordinary Camofox/Camoufox REST browser API for standard
-  Hermes browser tools.
-- `browser.eyrie` is the persistent secure browser: a singleton Firefox/KasmVNC app
-  using the Nest-owned `registry.gitlab.joyfullee.me/nest/tools/firefox:latest`
-  image for the current cutover work.
-- Current Firefox/Kasm implementation and bridge guidance lives in
-  `docs/firefox-secure-browser-bridge.md`.
-- Current Camofox surface guidance lives in `docs/camofox-browser-surfaces.md`.
+The [previous cutover note](https://gitlab.joyfullee.me/nest/config/-/blob/f31df4d9d5d65a27f0d488ae662cd0afe84956fc/docs/hermes-firefox-browser-feasibility.md)
+is historical, including its mutable image tag. For current operation, see
+[the Camofox REST surface](camofox-browser-surfaces.md) and
+[the persistent Firefox/KasmVNC bridge](firefox-secure-browser-bridge.md).
 
 The old recommendation to make the secure browser a Camofox/noVNC service is no
 longer active guidance. Do not use this historical plan to add a Camofox REST API
