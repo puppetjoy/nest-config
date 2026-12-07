@@ -31,6 +31,13 @@ RSpec.describe 'Quill Hermes work profile' do
     expect(quill.fetch('toolsets')).not_to include('secure_browser', 'computer_use', 'google_workspace')
   end
 
+  it 'uses ordinary GitLab tooling rather than Agent Requests' do
+    expect(quill.fetch('agent_requests_enabled')).to be(false)
+    expect(quill.fetch('toolsets')).not_to include('agent_requests')
+    expect(quill.fetch('toolsets')).to include('terminal', 'file', 'skills')
+    expect(quill.fetch('enabled_plugins', [])).not_to include('agent-request-blocked-writer')
+  end
+
   it 'runs file and terminal tools on hawk over the runtime SSH agent' do
     expect(quill.fetch('terminal')).to include(
       'backend' => 'ssh',
