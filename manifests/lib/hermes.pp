@@ -40,6 +40,7 @@ define nest::lib::hermes (
   Optional[String[1]]  $image_gen_provider         = undef,
   Optional[String[1]]  $image_gen_model            = undef,
   Array[String[1]]     $enabled_plugins            = [],
+  Boolean              $agent_requests_enabled     = true,
   Integer[1]           $compression_timeout        = 120,
   Hash[String[1], Any] $compression_thresholds     = {},
   Optional[Integer[1]] $compression_tokens         = undef,
@@ -543,15 +544,18 @@ define nest::lib::hermes (
       default => ["AGENT_REQUEST_GITLAB_JOY_TOKEN=${gitlab_joy_token}"],
     },
   }
-  $agent_request_env_lines = [
-    "AGENT_REQUEST_KANBAN_BOARD=${agent_request_kanban_board}",
-    $agent_request_gitlab_token_env_lines,
-    $agent_request_gitlab_joy_token_env_lines,
-    $voice_auto_tts ? {
-      true    => ['AGENT_REQUEST_TELEGRAM_VOICE_NOTIFY=true'],
-      default => [],
-    },
-  ].flatten
+  $agent_request_env_lines = $agent_requests_enabled ? {
+    true    => [
+      "AGENT_REQUEST_KANBAN_BOARD=${agent_request_kanban_board}",
+      $agent_request_gitlab_token_env_lines,
+      $agent_request_gitlab_joy_token_env_lines,
+      $voice_auto_tts ? {
+        true    => ['AGENT_REQUEST_TELEGRAM_VOICE_NOTIFY=true'],
+        default => [],
+      },
+    ].flatten,
+    default => [],
+  }
   $kubeconfig_env_lines = $kubeconfig_path ? {
     undef   => $kubeconfig_content ? {
       undef   => [],
@@ -697,13 +701,20 @@ define nest::lib::hermes (
     default => [],
   }
   # Broker plugin metadata and runtime are installed for both ownership modes.
-  $broker_plugins = ['nest-agent-request-broker']
+  $broker_plugins = $agent_requests_enabled ? {
+    true    => ['nest-agent-request-broker'],
+    default => [],
+  }
+  $disabled_broker_plugins = $agent_requests_enabled ? {
+    true    => [],
+    default => ['nest-agent-request-broker', 'agent-request-blocked-writer'],
+  }
   $effective_plugins = ($enabled_plugins + $image_gen_plugins + $browser_plugins + $broker_plugins).unique
-  $plugins_config = empty($effective_plugins) ? {
+  $plugins_config = empty($effective_plugins + $disabled_broker_plugins) ? {
     true    => {},
     default => {
       'plugins' => {
-        'disabled' => [],
+        'disabled' => $disabled_broker_plugins,
         'enabled'  => $effective_plugins,
       },
     },
@@ -846,7 +857,19 @@ define nest::lib::hermes (
     undef   => {},
     default => { 'reasoning_effort' => $agent_reasoning_effort },
   }
-  $agent_values = $agent_max_turns_config + $agent_reasoning_config
+  $agent_request_tool_policy = $agent_requests_enabled ? {
+    true    => {},
+    default => { 'disabled_toolsets' => ['agent_requests'] },
+  }
+  $agent_request_skill_policy = $agent_requests_enabled ? {
+    true    => {},
+    default => {
+      'skills' => {
+        'disabled' => ['agent-request-program-orchestration', 'agent-request-gitlab-canary-operations', 'sdlc-review'],
+      },
+    },
+  }
+  $agent_values = $agent_max_turns_config + $agent_reasoning_config + $agent_request_tool_policy
   $agent_config = empty($agent_values) ? {
     true    => {},
     default => { 'agent' => $agent_values },
@@ -964,7 +987,7 @@ define nest::lib::hermes (
         'portal_url' => $dashboard_oauth_portal_url_value,
       },
     } + $dashboard_theme_config + $dashboard_profile_switcher_config,
-  } + $credential_pool_strategy_config + $providers_config + $terminal_config + $browser_camofox_config + $image_gen_config + $plugins_config + $agent_config
+  } + $credential_pool_strategy_config + $providers_config + $terminal_config + $browser_camofox_config + $image_gen_config + $plugins_config + $agent_config + $agent_request_skill_policy
 
   $env_content = [$gitlab_env_lines, $release_digest_gitlab_token_env_lines, $web_backend_env_lines, $telegram_env_lines, $openrouter_env_lines, $voice_tools_openai_env_lines, $agent_request_env_lines, $ssh_env_lines, $kubeconfig_env_lines, $extra_env_lines, $tls_trust_env_lines].flatten.join("\n")
 

@@ -351,6 +351,10 @@ class nest::app::hermes::config {
       image_gen_provider         => $instance_image_provider,
       image_gen_model            => $instance_image_model,
       enabled_plugins            => $instance_enabled_plugins,
+      agent_requests_enabled     => $config['agent_requests_enabled'] ? {
+        undef   => true,
+        default => $config['agent_requests_enabled'],
+      },
       compression_timeout        => $instance_compress_timeout,
       compression_thresholds     => pick($config['compression_thresholds'], {}),
       compression_tokens         => $config['compression_tokens'],

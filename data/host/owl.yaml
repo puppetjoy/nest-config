@@ -660,8 +660,7 @@ nest::app::hermes::instances:
     telegram_bot_id: '8968373190'
   quill:
     profile: 'quill'
-    enabled_plugins:
-      - 'agent-request-blocked-writer'
+    agent_requests_enabled: false
     display_name: 'Quill'
     profile_icon: '🪶'
     skin_name: 'quill-puppet-dusk'
@@ -797,7 +796,6 @@ nest::app::hermes::instances:
     approval_mode: 'off'
     toolsets:
       - 'agent_directory'
-      - 'agent_requests'
       - 'browser'
       - 'clarify'
       - 'code_execution'
