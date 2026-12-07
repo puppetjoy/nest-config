@@ -222,6 +222,10 @@ class nest::app::hermes::config {
       default => $config['image_gen_model'],
     }
     $instance_enabled_plugins   = pick($config['enabled_plugins'], [])
+    $instance_agent_requests_enabled = $config['agent_requests_enabled'] ? {
+      undef   => true,
+      default => $config['agent_requests_enabled'],
+    }
     $instance_compress_timeout  = pick($config['compression_timeout'], $compression_timeout)
     $instance_responses_native   = pick($config['responses_native'], $responses_native)
     $instance_responses_threshold = pick($config['responses_threshold'], $responses_threshold)
@@ -351,10 +355,7 @@ class nest::app::hermes::config {
       image_gen_provider         => $instance_image_provider,
       image_gen_model            => $instance_image_model,
       enabled_plugins            => $instance_enabled_plugins,
-      agent_requests_enabled     => $config['agent_requests_enabled'] ? {
-        undef   => true,
-        default => $config['agent_requests_enabled'],
-      },
+      agent_requests_enabled     => $instance_agent_requests_enabled,
       compression_timeout        => $instance_compress_timeout,
       compression_thresholds     => pick($config['compression_thresholds'], {}),
       compression_tokens         => $config['compression_tokens'],
