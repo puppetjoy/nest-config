@@ -134,11 +134,7 @@ case "$(uname -s)" in
       exit 1
     fi
 
-    if command -v systemctl >/dev/null 2>&1 && systemctl -q is-active puppet-run.timer; then
-      if [ "$guarded" = true ]; then
-        printf '%s\n' 'Guarded Puppet run requires the scheduled writer to be held separately' >&2
-        exit 1
-      fi
+    if [ "$guarded" = false ] && command -v systemctl >/dev/null 2>&1 && systemctl -q is-active puppet-run.timer; then
       systemctl stop puppet-run
     fi
     ;;
@@ -168,6 +164,26 @@ if command -v flock >/dev/null 2>&1; then
     echo "Waiting for Puppet agent lock: $lock_file" >&2
     flock 9 || exit 1
   fi
+fi
+
+guarded_scheduler_quiet() {
+  for unit in puppet-run.timer puppet-run.service; do
+    state=$(systemctl show "$unit" --property=ActiveState --value) || return 1
+    [ "$state" = inactive ] || return 1
+    job=$(systemctl show "$unit" --property=Job --value) || return 1
+    case "$job" in ''|0) ;; *) return 1 ;; esac
+  done
+  for property in MainPID ControlPID; do
+    pid=$(systemctl show puppet-run.service --property="$property" --value) || return 1
+    [ "$pid" = 0 ] || return 1
+  done
+}
+
+# The timer's service invokes Puppet directly and does not share this lock.
+# The caller must keep scheduled activation held; this check only observes it.
+if [ "$guarded" = true ] && ! guarded_scheduler_quiet; then
+  printf '%s\n' 'Guarded Puppet run requires an inactive scheduler and writer with no queued jobs' >&2
+  exit 1
 fi
 
 run_puppet "$@"

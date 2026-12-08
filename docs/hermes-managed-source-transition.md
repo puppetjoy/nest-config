@@ -81,7 +81,11 @@ new parameters keep their existing behavior.
 Catalog staging, compiler publication verification, maintenance admission,
 and authorization to pause or apply are separate prerequisites. This option
 does not perform any of them or stop the scheduled agent on the caller's
-behalf. The caller still verifies the fresh native report and installed state.
+behalf. The wrapper checks that the timer and service are inactive with no
+queued jobs and no service PIDs after taking its lock. The scheduled agent
+does not share that lock, so the caller must hold scheduled activation
+throughout the run. The caller still verifies the fresh native report and
+installed state.
 
 For a Nest Config topic branch intended immediately for an ordinary MR, the
 first push can use `git push -o ci.skip -u origin HEAD`. Open the MR immediately
