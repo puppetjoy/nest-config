@@ -67,6 +67,22 @@ an actual host Puppet apply, PM installation or live agent behavior.
 
 ## Routine Owl delivery
 
+For an explicitly approved catalog-bound run, `nest::puppet::run` accepts
+`expected_revision` and `catalog_sha256` together. The caller must bind those
+values to the approved publication and securely stage its catalog as
+`/var/lib/nest/puppet-catalogs/<sha256>.json` on the target. The staging tree
+and file must be root-owned and not group- or world-writable. The guarded
+path requires one Linux target, explicit tags, and `accepted_<revision>`.
+It checks the digest, node, revision and environment before inspecting the
+timer, then selects the verified bytes through a private local catalog
+directory. Missing or mismatched inputs refuse; ordinary calls without the
+new parameters keep their existing behavior.
+
+Catalog staging, compiler publication verification, maintenance admission,
+and authorization to pause or apply are separate prerequisites. This option
+does not perform any of them or stop the scheduled agent on the caller's
+behalf. The caller still verifies the fresh native report and installed state.
+
 For a Nest Config topic branch intended immediately for an ordinary MR, the
 first push can use `git push -o ci.skip -u origin HEAD`. Open the MR immediately
 and require a successful `merge_request_event` pipeline on the exact source

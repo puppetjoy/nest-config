@@ -36,13 +36,14 @@ class NativePuppetExitTest(unittest.TestCase):
             path.write_text(FAKE)
             path.chmod(0o700)
 
-    def invoke(self, native, preserve=None, args=(), flock_exit=0):
+    def invoke(self, native, preserve=None, args=(), flock_exit=0, extra_env=None):
         self.calls.write_text("")
         env = {"PATH": str(self.root), "FIXTURE_CALLS": str(self.calls),
                "FIXTURE_ARGV": str(self.root / "argv"), "FIXTURE_FLOCK_EXIT": str(flock_exit),
                "FIXTURE_EXIT": str(native), "PUPPET_AGENT_LOCK_FILE": str(self.root / "lock")}
         if preserve is not None:
             env["PUPPET_PRESERVE_DETAILED_EXIT"] = preserve
+        env.update(extra_env or {})
         result = subprocess.run(["/bin/sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=10)
         return result, self.calls.read_text().splitlines()
 
@@ -80,6 +81,16 @@ class NativePuppetExitTest(unittest.TestCase):
         result, calls = self.invoke(0, "true", flock_exit=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call.startswith("puppet ") for call in calls))
+
+    def test_catalog_binding_refuses_before_service_or_lock_commands(self):
+        for binding in ({"PUPPET_EXPECTED_REVISION": "a" * 40},
+                        {"PUPPET_CATALOG_SHA256": "b" * 64},
+                        {"PUPPET_EXPECTED_REVISION": "wrong", "PUPPET_CATALOG_SHA256": "b" * 64}):
+            with self.subTest(binding=binding):
+                result, calls = self.invoke(0, extra_env=binding)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
+                self.assertFalse((self.root / "lock").exists())
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@
 # @param skip_module_rebuild Skip kernel module rebuild
 # @param skip_tags Exclude resources with these tags during a guarded apply
 # @param tags Only apply resources with these tags
+# @param expected_revision Exact configuration revision for a guarded run
+# @param catalog_sha256 Digest of a trusted catalog staged on the target
 plan nest::puppet::run (
   TargetSpec $targets,
   Optional[Enum['kernel']] $build                = undef,
@@ -17,7 +19,22 @@ plan nest::puppet::run (
   Boolean                  $skip_module_rebuild  = false,
   Array[String]            $skip_tags            = [],
   Array[String]            $tags                 = [],
+  Optional[Pattern[/\A[0-9a-f]{40}\z/]] $expected_revision = undef,
+  Optional[Pattern[/\A[0-9a-f]{64}\z/]] $catalog_sha256    = undef,
 ) {
+  if ($expected_revision == undef) != ($catalog_sha256 == undef) {
+    fail_plan('Expected revision and catalog digest must be provided together')
+  }
+  $nodes = get_targets($targets)
+  $windows_targets = get_targets('windows')
+  if $expected_revision != undef and ($nodes.length != 1 or $nodes[0] in $windows_targets or
+      $environment != "accepted_${expected_revision}" or empty($tags) or $build != undef or $force_kernel_install) {
+    fail_plan('Guarded catalogs require one Unix target, the exact accepted environment, and explicit tags')
+  }
+  $catalog_env = $expected_revision ? {
+    undef   => {},
+    default => { 'PUPPET_EXPECTED_REVISION' => $expected_revision, 'PUPPET_CATALOG_SHA256' => $catalog_sha256 },
+  }
   if $build {
     $build_env = { 'FACTER_build' => $build }
   } else {
@@ -60,14 +77,13 @@ plan nest::puppet::run (
     $skip_tags_args = []
   }
 
-  $windows_targets = get_targets('windows')
-  get_targets($targets).each |$target| {
+  $nodes.each |$target| {
     $run_as = $target in $windows_targets ? {
       true    => undef,
       default => 'root',
     }
     run_script('nest/scripts/run_puppet.sh', $target, 'Run Puppet', {
-      _env_vars => $build_env + $install_env + $skip_env + {
+      _env_vars => $catalog_env + $build_env + $install_env + $skip_env + {
         'PUPPET_EXTRA_ARGS' => shellquote($environment_args + $noop_args + $tags_args + $skip_tags_args),
       },
       _run_as   => $run_as,
