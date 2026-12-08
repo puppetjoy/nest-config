@@ -20,7 +20,8 @@ class StageCatalogTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.catalog = json.dumps({"name": "fixture.example", "version": "a" * 40,
-                                   "environment": "accepted_" + "a" * 40}).encode()
+                                   "environment": "accepted_" + "a" * 40,
+                                   "catalog_uuid": "550e8400-e29b-41d4-a716-446655440000"}).encode()
         self.digest = hashlib.sha256(self.catalog).hexdigest()
 
     def tearDown(self):
@@ -54,10 +55,27 @@ class StageCatalogTest(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_stages_exact_compiler_bytes_under_digest_name(self):
-        self.stage()
+        self.assertEqual(self.stage(), {
+            "staged": True, "sha256": self.digest, "certname": "fixture.example",
+            "revision": "a" * 40, "environment": "accepted_" + "a" * 40,
+            "uuid": "550e8400-e29b-41d4-a716-446655440000",
+        })
         path = self.root / (self.digest + ".json")
         self.assertEqual(path.read_bytes(), self.catalog)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_refuses_catalog_without_canonical_uuid(self):
+        for value in (None, "550E8400-E29B-41D4-A716-446655440000", "not-a-uuid"):
+            with self.subTest(value=value):
+                doc = json.loads(self.catalog)
+                if value is None:
+                    del doc["catalog_uuid"]
+                else:
+                    doc["catalog_uuid"] = value
+                raw = json.dumps(doc)
+                with self.assertRaisesRegex(ValueError, "catalog UUID"):
+                    self.stage(catalog=raw, expected_sha256=hashlib.sha256(raw.encode()).hexdigest())
+                self.assertEqual(list(self.root.iterdir()), [])
 
     def test_rejects_mismatched_authority_without_replacing_existing_catalog(self):
         self.stage()

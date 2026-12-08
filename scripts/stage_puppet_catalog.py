@@ -7,6 +7,7 @@ import re
 import stat
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 ROOT = Path("/var/lib/nest/puppet-catalogs")
@@ -44,6 +45,13 @@ def stage(params):
     doc = json.loads(data, object_pairs_hook=unique, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
     if not isinstance(doc, dict) or doc.get("name") != certname or doc.get("version") != revision or doc.get("environment") != environment:
         raise ValueError("catalog identity mismatch")
+    catalog_uuid = doc.get("catalog_uuid")
+    try:
+        canonical_uuid = str(uuid.UUID(catalog_uuid)) if isinstance(catalog_uuid, str) else None
+    except ValueError:
+        canonical_uuid = None
+    if canonical_uuid is None or canonical_uuid != catalog_uuid:
+        raise ValueError("invalid catalog UUID")
     if os.geteuid() != 0:
         raise ValueError("catalog staging requires root")
     for directory in (*reversed(ROOT.parents), ROOT):
@@ -61,7 +69,8 @@ def stage(params):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    return {"staged": True, "sha256": expected, "certname": certname}
+    return {"staged": True, "sha256": expected, "certname": certname,
+            "revision": revision, "environment": environment, "uuid": catalog_uuid}
 
 
 def main():
