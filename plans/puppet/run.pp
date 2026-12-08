@@ -11,16 +11,16 @@
 # @param expected_revision Exact configuration revision for a guarded run
 # @param catalog_sha256 Digest of a trusted catalog staged on the target
 plan nest::puppet::run (
-  TargetSpec $targets,
-  Optional[Enum['kernel']] $build                = undef,
-  Optional[String]         $environment          = undef,
-  Boolean                  $noop                 = false,
-  Boolean                  $force_kernel_install = false,
-  Boolean                  $skip_module_rebuild  = false,
-  Array[String]            $skip_tags            = [],
-  Array[String]            $tags                 = [],
-  Optional[Pattern[/\A[0-9a-f]{40}\z/]] $expected_revision = undef,
-  Optional[Pattern[/\A[0-9a-f]{64}\z/]] $catalog_sha256    = undef,
+  TargetSpec                            $targets,
+  Optional[Enum['kernel']]              $build                = undef,
+  Optional[String]                      $environment          = undef,
+  Boolean                               $noop                 = false,
+  Boolean                               $force_kernel_install = false,
+  Boolean                               $skip_module_rebuild  = false,
+  Array[String]                         $skip_tags            = [],
+  Array[String]                         $tags                 = [],
+  Optional[Pattern[/\A[0-9a-f]{40}\z/]] $expected_revision    = undef,
+  Optional[Pattern[/\A[0-9a-f]{64}\z/]] $catalog_sha256       = undef,
 ) {
   if ($expected_revision == undef) != ($catalog_sha256 == undef) {
     fail_plan('Expected revision and catalog digest must be provided together')
