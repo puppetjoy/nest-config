@@ -13,12 +13,23 @@ FAKE = '''#!/bin/sh
 printf '%s\\n' "${0##*/} $*" >> "$FIXTURE_CALLS"
 case "${0##*/}" in
   uname) printf '%s\\n' Linux ;;
+  id) printf '%s\\n' 0 ;;
+  ruby) printf '%s\\n' "$FIXTURE_PRIVATE" ;;
   puppet)
+    if [ "$1" = config ]; then printf '%s\\n' fixture; exit 0; fi
     if [ -n "${FIXTURE_ARGV:-}" ]; then
       printf '%s\\n' "$@" > "$FIXTURE_ARGV"
     fi
     exit "$FIXTURE_EXIT" ;;
-  systemctl) exit 1 ;;
+  systemctl)
+    [ "$1" = show ] || exit 1
+    case "$2:$3" in
+      puppet-run.service:--property=Job) printf '%s\\n' "${FIXTURE_SERVICE_JOB:-0}" ;;
+      *:--property=Job) printf '%s\\n' '' ;;
+      *:--property=ActiveState) printf '%s\\n' inactive ;;
+      *:--property=MainPID|*:--property=ControlPID) printf '%s\\n' 0 ;;
+      *) exit 1 ;;
+    esac ;;
   flock) exit "${FIXTURE_FLOCK_EXIT:-0}" ;;
   *) exit 99 ;;
 esac
@@ -31,18 +42,19 @@ class NativePuppetExitTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.calls = self.root / "calls"
-        for name in ("uname", "puppet", "systemctl", "flock"):
+        for name in ("uname", "id", "ruby", "puppet", "systemctl", "flock"):
             path = self.root / name
             path.write_text(FAKE)
             path.chmod(0o700)
 
-    def invoke(self, native, preserve=None, args=(), flock_exit=0):
+    def invoke(self, native, preserve=None, args=(), flock_exit=0, extra_env=None):
         self.calls.write_text("")
         env = {"PATH": str(self.root), "FIXTURE_CALLS": str(self.calls),
                "FIXTURE_ARGV": str(self.root / "argv"), "FIXTURE_FLOCK_EXIT": str(flock_exit),
                "FIXTURE_EXIT": str(native), "PUPPET_AGENT_LOCK_FILE": str(self.root / "lock")}
         if preserve is not None:
             env["PUPPET_PRESERVE_DETAILED_EXIT"] = preserve
+        env.update(extra_env or {})
         result = subprocess.run(["/bin/sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=10)
         return result, self.calls.read_text().splitlines()
 
@@ -80,6 +92,29 @@ class NativePuppetExitTest(unittest.TestCase):
         result, calls = self.invoke(0, "true", flock_exit=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call.startswith("puppet ") for call in calls))
+
+    def test_catalog_binding_refuses_before_service_or_lock_commands(self):
+        for binding in ({"PUPPET_EXPECTED_REVISION": "a" * 40},
+                        {"PUPPET_CATALOG_SHA256": "b" * 64},
+                        {"PUPPET_EXPECTED_REVISION": "wrong", "PUPPET_CATALOG_SHA256": "b" * 64}):
+            with self.subTest(binding=binding):
+                result, calls = self.invoke(0, extra_env=binding)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
+                self.assertFalse((self.root / "lock").exists())
+
+
+    def test_guarded_run_refuses_a_queued_service_after_acquiring_lock(self):
+        # Stub catalog staging; exercise the real wrapper and scheduler check.
+        result, calls = self.invoke(0, extra_env={
+            "PUPPET_EXPECTED_REVISION": "a" * 40, "PUPPET_CATALOG_SHA256": "b" * 64,
+            "FIXTURE_PRIVATE": str(self.root / "private"), "FIXTURE_SERVICE_JOB": "99",
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call.startswith("puppet agent ") for call in calls))
+        lock = next(i for i, call in enumerate(calls) if call.startswith("flock -n "))
+        check = calls.index("systemctl show puppet-run.service --property=Job --value")
+        self.assertLess(lock, check)
 
 
 if __name__ == "__main__":
