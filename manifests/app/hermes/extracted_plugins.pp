@@ -17,7 +17,7 @@ class nest::app::hermes::extracted_plugins {
   $patches.each |String $name| {
     file { "${patch_dir}/${name}.patch":
       ensure  => file,
-      source  => "puppet:///modules/nest/app/hermes/extracted-plugins/${name}.patch",
+      content => file("nest/app/hermes/extracted-plugins/${name}.patch"),
       mode    => '0644',
       require => File[$patch_dir],
     }
@@ -25,7 +25,7 @@ class nest::app::hermes::extracted_plugins {
 
   file { "${install_dir}/bin/stage-extracted-plugins":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/stage-extracted-plugins.py',
+    content => file('nest/app/hermes/stage-extracted-plugins.py'),
     mode    => '0755',
     require => File["${install_dir}/bin"],
   }

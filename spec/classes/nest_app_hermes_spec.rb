@@ -124,6 +124,15 @@ describe 'nest::app::hermes' do
         expect(guard).to eq("/bin/sh -c \"test -x /opt/hermes-agent/venv/bin/python && /opt/hermes-agent/venv/bin/python -c 'import sys; assert sys.version_info[:2] == (3, 14)'\"")
       end
       it { is_expected.to contain_exec('build_hermes_tui').that_requires('Class[nodejs]') }
+      it 'embeds installer inputs instead of resolving file sources during apply' do
+        selected = catalogue.resources.select do |resource|
+          resource.type == 'File' && (resource.tags.to_a & ['hermes_source', 'nest::app::hermes::install']).any?
+        end
+        expect(selected.map(&:title)).to include('/opt/hermes-agent/bin/hermes-source-sync',
+                                                '/opt/hermes-agent/bin/hermes-broker-install-current',
+                                                '/opt/hermes-agent/plugin-patches/honcho.patch')
+        expect(selected.select { |resource| resource[:source] }.map(&:title)).to be_empty
+      end
       it 'installs and checks the accepted lock with system UV instead of re-resolving plain pip extras' do
         export = catalogue.resource('Exec', 'export_hermes_external_requirements')[:command]
         install = catalogue.resource('Exec', 'install_hermes_agent')

@@ -147,7 +147,7 @@ class nest::app::hermes::install {
 
   file { "${install_dir}/bin/hermes-source-sync":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/hermes-source-sync.py',
+    content => file('nest/app/hermes/hermes-source-sync.py'),
     mode    => '0755',
     tag     => 'hermes_source',
     require => File["${install_dir}/bin"],
@@ -188,7 +188,7 @@ class nest::app::hermes::install {
     # the source-ref ancestry guard, and before installing or launching it.
     file { "${install_dir}/bin/hermes-install-stamp":
       ensure  => file,
-      source  => 'puppet:///modules/nest/app/hermes/hermes-install-stamp.py',
+      content => file('nest/app/hermes/hermes-install-stamp.py'),
       mode    => '0755',
       require => File["${install_dir}/bin"],
     }
@@ -308,7 +308,7 @@ class nest::app::hermes::install {
   } else {
     file { "${install_dir}/bin/hermes-pm":
       ensure  => file,
-      source  => 'puppet:///modules/nest/app/hermes/hermes-pm.py',
+      content => file('nest/app/hermes/hermes-pm.py'),
       mode    => '0755',
       require => File["${install_dir}/bin"],
     }
@@ -380,7 +380,7 @@ class nest::app::hermes::install {
   if !$pm_enabled {
     file { "${install_dir}/bin/hermes-broker-install-current":
       ensure  => file,
-      source  => 'puppet:///modules/nest/app/hermes/hermes-broker-install-current.py',
+      content => file('nest/app/hermes/hermes-broker-install-current.py'),
       mode    => '0644',
       tag     => 'hermes_agent_request_broker_runtime',
       require => File["${install_dir}/bin"],
@@ -411,7 +411,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/google_workspace_tool.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/google_workspace_tool.py',
+    content => file('nest/app/hermes/google_workspace_tool.py'),
     mode    => '0644',
     owner   => 'root',
     group   => 'root',
@@ -420,7 +420,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/google_photos_tool.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/google_photos_tool.py',
+    content => file('nest/app/hermes/google_photos_tool.py'),
     mode    => '0644',
     owner   => 'root',
     group   => 'root',
@@ -429,7 +429,7 @@ class nest::app::hermes::install {
 
   file { "${install_dir}/bin/google-photos-oauth":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/google-photos-oauth.py',
+    content => file('nest/app/hermes/google-photos-oauth.py'),
     mode    => '0755',
     owner   => 'root',
     group   => 'root',
@@ -441,7 +441,7 @@ class nest::app::hermes::install {
 
   file { "${install_dir}/bin/manage-hermes-env":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/manage-hermes-env.py',
+    content => file('nest/app/hermes/manage-hermes-env.py'),
     mode    => '0755',
     owner   => 'root',
     group   => 'root',
@@ -450,7 +450,7 @@ class nest::app::hermes::install {
 
   file { "${install_dir}/bin/manage-glab-config":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/manage-glab-config.py',
+    content => file('nest/app/hermes/manage-glab-config.py'),
     mode    => '0755',
     owner   => 'root',
     group   => 'root',
@@ -459,7 +459,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/secure_browser_oauth_tool.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/secure_browser_oauth_tool.py',
+    content => file('nest/app/hermes/secure_browser_oauth_tool.py'),
     tag     => ['hermes_firefox_bridge', 'hermes_source'],
     mode    => '0644',
     owner   => 'root',
@@ -475,7 +475,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/secure_browser_tool.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/secure_browser_tool.py',
+    content => file('nest/app/hermes/secure_browser_tool.py'),
     # A source-only checkout overwrites this tracked fork file too. Restore
     # the adapter in that same transaction, not at the next full Puppet run.
     tag     => ['hermes_firefox_bridge', 'hermes_source'],
@@ -501,7 +501,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/firefox_ui_bridge.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/firefox-browser/firefox-ui-bridge.py',
+    content => file('nest/firefox-browser/firefox-ui-bridge.py'),
     tag     => ['hermes_firefox_bridge', 'hermes_source'],
     mode    => '0644',
     owner   => 'root',
@@ -511,7 +511,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/secure_browser_local_bidi.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/secure_browser_local_bidi.py',
+    content => file('nest/app/hermes/secure_browser_local_bidi.py'),
     tag     => ['hermes_firefox_bridge', 'hermes_source'],
     mode    => '0644',
     owner   => 'root',
@@ -521,7 +521,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/secure_browser_bidi.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/secure_browser_bidi.py',
+    content => file('nest/app/hermes/secure_browser_bidi.py'),
     tag     => ['hermes_firefox_bridge', 'hermes_source'],
     mode    => '0644',
     owner   => 'root',
@@ -531,7 +531,7 @@ class nest::app::hermes::install {
 
   file { "${source_dir}/tools/secure_browser_legacy_support.py":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/secure_browser_legacy_support.py',
+    content => file('nest/app/hermes/secure_browser_legacy_support.py'),
     tag     => ['hermes_firefox_bridge', 'hermes_source'],
     mode    => '0644',
     owner   => 'root',
@@ -571,7 +571,7 @@ class nest::app::hermes::install {
 
   file { "${install_dir}/bin/hermes-build-state":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/hermes-build-state.py',
+    content => file('nest/app/hermes/hermes-build-state.py'),
     mode    => '0755',
     owner   => 'root',
     group   => 'root',
@@ -580,7 +580,7 @@ class nest::app::hermes::install {
 
   file { "${install_dir}/bin/hermes-frontend-build":
     ensure  => file,
-    source  => 'puppet:///modules/nest/app/hermes/hermes-frontend-build.py',
+    content => file('nest/app/hermes/hermes-frontend-build.py'),
     mode    => '0755',
     require => File["${install_dir}/bin"],
   }
