@@ -19,16 +19,76 @@ case "$preserve_detailed_exit" in
     ;;
 esac
 
+revision=${PUPPET_EXPECTED_REVISION-}
+digest=${PUPPET_CATALOG_SHA256-}
+catalog_dir=
+guarded=false
+if [ "${PUPPET_EXPECTED_REVISION+x}${PUPPET_CATALOG_SHA256+x}" != '' ]; then
+  for token in "$revision" "$digest"; do
+    case "$token" in *[!0123456789abcdef]*) exit 1 ;; esac
+  done
+  if [ "${#revision}" -ne 40 ] || [ "${#digest}" -ne 64 ] || [ "$#" -ne 0 ]; then
+    printf '%s\n' 'Invalid guarded catalog binding' >&2
+    exit 1
+  fi
+  guarded=true
+fi
+
 restore_launchd_puppet=false
 cygwin=false
 
 restore_launchd() {
+  if [ -n "$catalog_dir" ]; then
+    rm -rf -- "$catalog_dir"
+  fi
   if [ "$restore_launchd_puppet" = true ]; then
     /bin/launchctl bootstrap system /Library/LaunchDaemons/org.voxpupuli.puppet.plist >/dev/null 2>&1 || true
   fi
 }
 
 trap restore_launchd EXIT
+
+if [ "$guarded" = true ]; then
+  [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] && command -v flock >/dev/null 2>&1 || exit 1
+  certname=$(puppet config print certname --section agent) || exit 1
+  catalog_dir=$(ruby -rjson -rdigest -rtmpdir -rfileutils - "$revision" "$digest" "$certname" <<'RUBY'
+revision, digest, certname = ARGV
+root = '/var/lib/nest/puppet-catalogs'
+dir = nil
+begin
+  raise ArgumentError unless /\A[a-z0-9][a-z0-9_.-]{0,252}\z/.match?(certname)
+  path = root
+  loop do
+    info = File.lstat(path)
+    raise ArgumentError unless info.directory? && info.uid == 0 && (info.mode & 0022).zero?
+    break if path == '/'
+    path = File.dirname(path)
+  end
+  bytes = File.open(File.join(root, "#{digest}.json"), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |file|
+    info = file.stat
+    raise ArgumentError unless info.file? && info.uid == 0 && (info.mode & 0022).zero?
+    file.binmode.read(32 * 1024 * 1024 + 1)
+  end
+  raise ArgumentError unless bytes && bytes.bytesize <= 32 * 1024 * 1024 && Digest::SHA256.hexdigest(bytes) == digest
+  catalog = JSON.parse(bytes)
+  raise ArgumentError unless catalog.is_a?(Hash) && catalog['name'] == certname &&
+                             catalog['version'] == revision && catalog['environment'] == "accepted_#{revision}"
+  dir = Dir.mktmpdir('.apply-', root)
+  cache = File.join(dir, 'catalog')
+  Dir.mkdir(cache, 0700)
+  File.open(File.join(cache, "#{certname}.json"), 'wb', 0600) { |file| file.write(bytes) }
+  puts dir
+rescue SystemCallError, JSON::ParserError, ArgumentError
+  FileUtils.remove_entry_secure(dir) if dir
+  warn 'Guarded Puppet catalog is unavailable or does not match the binding'
+  exit 1
+end
+RUBY
+  ) || exit 1
+  # A private local terminus cannot retrieve a different catalog from the compiler.
+  set -- --client_datadir "$catalog_dir" --use_cached_catalog --catalog_terminus json \
+    --no-usecacheonfailure --no-pluginsync --strict_environment_mode --environment "accepted_$revision"
+fi
 
 case "$(uname -s)" in
   CYGWIN*)
@@ -74,7 +134,7 @@ case "$(uname -s)" in
       exit 1
     fi
 
-    if command -v systemctl >/dev/null 2>&1 && systemctl -q is-active puppet-run.timer; then
+    if [ "$guarded" = false ] && command -v systemctl >/dev/null 2>&1 && systemctl -q is-active puppet-run.timer; then
       systemctl stop puppet-run
     fi
     ;;
@@ -104,6 +164,26 @@ if command -v flock >/dev/null 2>&1; then
     echo "Waiting for Puppet agent lock: $lock_file" >&2
     flock 9 || exit 1
   fi
+fi
+
+guarded_scheduler_quiet() {
+  for unit in puppet-run.timer puppet-run.service; do
+    state=$(systemctl show "$unit" --property=ActiveState --value) || return 1
+    [ "$state" = inactive ] || return 1
+    job=$(systemctl show "$unit" --property=Job --value) || return 1
+    case "$job" in ''|0) ;; *) return 1 ;; esac
+  done
+  for property in MainPID ControlPID; do
+    pid=$(systemctl show puppet-run.service --property="$property" --value) || return 1
+    [ "$pid" = 0 ] || return 1
+  done
+}
+
+# The timer's service invokes Puppet directly and does not share this lock.
+# The caller must keep scheduled activation held; this check only observes it.
+if [ "$guarded" = true ] && ! guarded_scheduler_quiet; then
+  printf '%s\n' 'Guarded Puppet run requires an inactive scheduler and writer with no queued jobs' >&2
+  exit 1
 fi
 
 run_puppet "$@"
