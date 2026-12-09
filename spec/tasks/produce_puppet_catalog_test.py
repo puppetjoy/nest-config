@@ -106,6 +106,29 @@ class ProducerTest(unittest.TestCase):
                            native_commit=self.expected, broker_revision=self.expected, compile_bytes=wrong)
         self.assertEqual(list(self.destination.iterdir()), [])
 
+    def test_verifies_only_the_declared_pinned_private_sibling_links(self):
+        nest = self.checkout / "modules/nest"
+        private = self.checkout / "modules/private"
+        for path in (nest / "files", private / "files"):
+            path.mkdir(parents=True)
+        target = private / "files/inert"
+        target.write_text("fixture\n")
+        (nest / "files/private").symlink_to("../../private/files")
+        for path in (nest, private):
+            self.git(path, "init", "-q")
+        pins = {str(p): self.commit(p) for p in (nest, private)}
+        self.assertEqual(module.verify_module_pins(self.checkout, pins), [nest.parent])
+        with self.assertRaisesRegex(ValueError, "module identities incomplete"):
+            module.verify_module_pins(self.checkout, {str(nest): pins[str(nest)]})
+        target.write_text("unverified\n")
+        with self.assertRaisesRegex(ValueError, "immutable source bytes differ"):
+            module.verify_module_pins(self.checkout, pins)
+        target.write_text("fixture\n")
+        (nest / "files/alternate").symlink_to("../../private/files")
+        pins[str(nest)] = self.commit(nest)
+        with self.assertRaisesRegex(ValueError, "immutable source type or mode mismatch"):
+            module.verify_module_pins(self.checkout, pins)
+
     def test_requires_independent_module_pin_for_each_materialized_module(self):
         module_dir = self.checkout / "modules" / "unpinned"
         module_dir.mkdir()

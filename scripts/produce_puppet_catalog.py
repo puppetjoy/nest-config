@@ -20,7 +20,7 @@ def git(path, *args):
                                    stderr=subprocess.DEVNULL, timeout=30).strip()
 
 
-def verify_tree(root, revision, module_paths=()):
+def verify_tree(root, revision, module_paths=(), *, private_sibling=None):
     if Path(git(root, "rev-parse", "--show-toplevel")) != root:
         raise ValueError("expected a separate Git checkout")
     tree = subprocess.check_output(["git", "--no-replace-objects", "-C", str(root), "ls-tree",
@@ -43,8 +43,21 @@ def verify_tree(root, revision, module_paths=()):
         if any((root / parent).is_symlink() for parent in relative.parents):
             raise ValueError("source directory cannot be a symlink")
         observed = path.lstat().st_mode
-        if mode == b"120000" and stat.S_ISLNK(observed) and path.resolve(strict=True).is_relative_to(root):
-            data = os.fsencode(os.readlink(path))
+        if mode == b"120000" and stat.S_ISLNK(observed):
+            link = os.readlink(path)
+            try:
+                destination = path.resolve(strict=True)
+            except OSError as exc:
+                raise ValueError("immutable source link target unavailable") from exc
+            sibling_link = (
+                private_sibling is not None
+                and relative in (Path("files/private"), Path("manifests/private"))
+                and link == f"../../private/{relative.parent}"
+                and destination == private_sibling / relative.parent
+            )
+            if not destination.is_relative_to(root) and not sibling_link:
+                raise ValueError("immutable source type or mode mismatch")
+            data = os.fsencode(link)
         elif (mode != b"120000" and stat.S_ISREG(observed)
               and bool(observed & stat.S_IXUSR) == (mode == b"100755")):
             data = path.read_bytes()
@@ -97,7 +110,10 @@ def verify_module_pins(checkout, pins):
             raise ValueError("invalid module pin")
         if git(path, "rev-parse", "HEAD") != revision:
             raise ValueError("module revision mismatch")
-        verify_tree(path, revision)
+        sibling = path.parent / "private"
+        # Both trees must be verified. Only the conventional Nest links may
+        # cross into the private module in the same declared module directory.
+        verify_tree(path, revision, private_sibling=sibling if path.name == "nest" and sibling in supplied else None)
     return roots
 
 
