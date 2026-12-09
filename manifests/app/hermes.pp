@@ -85,9 +85,17 @@ class nest::app::hermes (
   ],
   Hash[String[1], Hash]          $instances                      = {},
   Hash[String[1], Hash]          $instance_secrets               = {},
+  Boolean                        $maintenance_layout_enabled     = false,
 ) {
   case $facts['os']['family'] {
     'Gentoo': {
+      if $maintenance_layout_enabled {
+        class { 'nest::app::hermes::admission_layout':
+          service_user  => $nest::user,
+          service_group => $nest::user,
+        }
+        contain nest::app::hermes::admission_layout
+      }
       contain nest::tool::gitlab_cli
       contain nest::app::hermes::retired_lifecycle
       contain nest::app::hermes::install
