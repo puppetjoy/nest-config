@@ -58,6 +58,30 @@ class ProducerTest(unittest.TestCase):
         self.assertEqual(result["broker_revision"], broker)
         self.assertEqual((self.destination / "catalog.json").stat().st_mode & 0o777, 0o600)
 
+    def test_refuses_deferred_source_in_scoped_install_without_publishing(self):
+        native, broker = "a" * 40, "b" * 40
+        manifest = self.checkout / "manifests" / "site.pp"
+        manifest.write_text(
+            "define vcsrepo(String $revision) {}\n"
+            "exec { 'sync_hermes_source': "
+            f"command => '/usr/bin/python3.13 /opt/hermes-agent/bin/hermes-source-sync /opt/hermes-agent/src nest --commit {native}' }}\n"
+            f"vcsrepo {{ '/opt/hermes-agent/agent-request-broker': revision => '{broker}' }}\n"
+            "file { '/unused-fixture': source => 'puppet:///modules/fixture/other' }\n"
+            "file { '/selected-fixture': tag => 'hermes_source', %s }\n"
+            % "source => 'puppet:///modules/fixture/installer'"
+        )
+        revision = self.commit(self.checkout)
+        with self.assertRaisesRegex(ValueError, "deferred File source"):
+            module.produce(self.checkout, revision, "fixture.example", self.destination,
+                           native_commit=native, broker_revision=broker)
+        self.assertEqual(list(self.destination.iterdir()), [])
+        manifest.write_text(manifest.read_text().replace(
+            "source => 'puppet:///modules/fixture/installer'", "content => 'exact bytes'"))
+        revision = self.commit(self.checkout)
+        module.produce(self.checkout, revision, "fixture.example", self.destination,
+                       native_commit=native, broker_revision=broker)
+        self.assertTrue((self.destination / "catalog.json").is_file())
+
     def test_refuses_unbound_native_option_and_unrelated_broker_resource(self):
         resources = [
             {"type": "Exec", "title": "sync_hermes_source",

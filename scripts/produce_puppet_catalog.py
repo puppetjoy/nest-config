@@ -190,6 +190,18 @@ def produce(checkout, expected_control_sha, certname, destination, *, native_com
             or not isinstance(broker[0].get("parameters"), dict)
             or broker[0]["parameters"].get("revision") != broker_revision):
         raise ValueError("compiled resource pin mismatch")
+    # Match the tags used by the managed Hermes apply, not unrelated host files.
+    selected_tags = {"hermes_source", "nest::app::hermes::install"}
+    for resource in resources:
+        if isinstance(resource, dict) and resource.get("type") == "File":
+            tags = resource.get("tags", [])
+            parameters = resource.get("parameters", {})
+            if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+                raise ValueError("invalid compiled File tags")
+            if selected_tags.intersection(tags) and (
+                not isinstance(parameters, dict) or "source" in parameters
+            ):
+                raise ValueError("deferred File source in scoped Hermes catalog")
     receipt = {"certname": certname, "control_sha": expected_control_sha,
                "native_commit": native_commit, "broker_revision": broker_revision,
                "sha256": hashlib.sha256(raw).hexdigest(), "uuid": doc["catalog_uuid"]}
