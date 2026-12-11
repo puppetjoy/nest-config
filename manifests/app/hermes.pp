@@ -86,6 +86,7 @@ class nest::app::hermes (
   Hash[String[1], Hash]          $instances                      = {},
   Hash[String[1], Hash]          $instance_secrets               = {},
   Boolean                        $maintenance_layout_enabled     = false,
+  Boolean                        $stage_kanban_storage            = false,
 ) {
   case $facts['os']['family'] {
     'Gentoo': {
@@ -95,6 +96,18 @@ class nest::app::hermes (
           service_group => $nest::user,
         }
         contain nest::app::hermes::admission_layout
+      }
+      if $stage_kanban_storage {
+        group { 'hermes-kanban-writer':
+          ensure => present,
+          system => true,
+          tag    => 'hermes_kanban_storage_stage',
+        }
+        class { 'nest::app::hermes::kanban_storage':
+          service_group => 'hermes-kanban-writer',
+          require       => Group['hermes-kanban-writer'],
+        }
+        contain nest::app::hermes::kanban_storage
       }
       contain nest::tool::gitlab_cli
       contain nest::app::hermes::retired_lifecycle
