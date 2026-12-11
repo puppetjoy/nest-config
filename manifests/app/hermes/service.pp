@@ -326,7 +326,7 @@ class nest::app::hermes::service {
 
         [Timer]
         OnBootSec=2min
-        OnUnitActiveSec=${gitlab_mr_note_poller_interval}
+        OnUnitInactiveSec=${gitlab_mr_note_poller_interval}
         RandomizedDelaySec=15s
         AccuracySec=15s
         Persistent=false
@@ -421,7 +421,7 @@ class nest::app::hermes::service {
 
         [Timer]
         OnBootSec=2min
-        OnUnitActiveSec=${gitlab_mr_note_poller_interval}
+        OnUnitInactiveSec=${gitlab_mr_note_poller_interval}
         RandomizedDelaySec=15s
         AccuracySec=15s
         Persistent=false
