@@ -72,12 +72,22 @@ describe 'nest::kubernetes::flight_deck_source_revision' do
       expect(fetch.fetch('env')).to include('name' => 'FLIGHT_DECK_SOURCE_REVISION', 'value' => "%{lookup('flight_deck_source_revision')}")
     end
 
-    it 'preserves the canonical Native log identity and SQLite WAL mount contract' do
+    it 'keeps the canonical log path while selecting read-only mounts for DEV' do
       container = deployment.fetch('spec').fetch('template').fetch('spec').fetch('containers').first
+      dev_path = File.join(root, 'data/kubernetes/service/flight-deck-dev.yaml')
+      allow(YAML).to receive(:safe_load_file).with(dev_path).and_call_original
+      dev = YAML.safe_load_file(dev_path)
+      board = '/home/joy/.hermes/kanban/boards/agent-requests-dev'
+      mounts = dev.fetch('flight_deck_board_mounts')
 
       expect(container.fetch('env')).to include('name' => 'HERMES_KANBAN_HOME', 'value' => '/home/joy/.hermes/kanban')
-      expect(container.fetch('volumeMounts')).to include('name' => 'kanban-home', 'mountPath' => '/home/joy/.hermes/kanban')
-      expect(container.fetch('volumeMounts')).to include('name' => 'hermes-profile', 'mountPath' => '/hermes/profiles', 'readOnly' => true)
+      expect(container.fetch('volumeMounts')).to eq("%{alias('flight_deck_board_mounts')}")
+      expect(data.fetch('flight_deck_board_mounts')).to include('name' => 'kanban-home', 'mountPath' => '/home/joy/.hermes/kanban')
+      expect(mounts.map { |mount| mount.fetch('name') }).not_to include('kanban-home')
+      expect(mounts).to all(include('readOnly' => true))
+      expect(mounts).to include('name' => 'board-snapshot', 'mountPath' => board, 'readOnly' => true)
+      expect(mounts).to include('name' => 'wizard-executions', 'mountPath' => "#{board}/wizard-executions", 'readOnly' => true)
+      expect(mounts).to include('name' => 'hermes-profile', 'mountPath' => '/hermes/profiles', 'readOnly' => true)
     end
 
     it 'checks out and records the exact accepted source even when main has advanced' do

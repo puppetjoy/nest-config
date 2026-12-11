@@ -3,6 +3,7 @@ nest::classes:
   - 'nest::app::codex'
   - 'nest::app::hermes'
   - 'nest::lib::toolchains'
+  - 'nest::service::flight_deck_snapshot'
   - 'nest::service::gitlab_runner'
   - 'nest::service::kubernetes'
   - 'nest::service::rocm'

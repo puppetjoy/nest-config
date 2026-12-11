@@ -21,6 +21,43 @@ flight_deck_resources:
     cpu: 500m
     memory: 512Mi
 kanban_home_host_path: /home/joy/.hermes/kanban
+flight_deck_board_snapshots: '0'
+flight_deck_node_selector: {}
+flight_deck_board_mounts:
+  - name: app-source
+    mountPath: /app
+    subPath: flight-deck
+    readOnly: true
+  - name: kanban-home
+    mountPath: /home/joy/.hermes/kanban
+  - name: hermes-profile
+    mountPath: /hermes/profiles
+    readOnly: true
+  - name: flight-deck-participants
+    mountPath: "%{lookup('flight_deck_participants_mount_path')}"
+    readOnly: true
+  - name: agent-request-artifacts
+    mountPath: "%{lookup('agent_request_artifact_host_path')}"
+    readOnly: true
+flight_deck_board_volumes:
+  - name: app-source
+    emptyDir: {}
+  - name: kanban-home
+    hostPath:
+      path: "%{lookup('kanban_home_host_path')}"
+      type: Directory
+  - name: hermes-profile
+    hostPath:
+      path: "%{lookup('hermes_profile_host_path')}"
+      type: Directory
+  - name: flight-deck-participants
+    hostPath:
+      path: "%{lookup('flight_deck_participants_host_path')}"
+      type: Directory
+  - name: agent-request-artifacts
+    hostPath:
+      path: "%{lookup('agent_request_artifact_host_path')}"
+      type: Directory
 hermes_profile_host_path: /home/joy/.hermes/profiles
 agent_request_artifact_host_path: /home/joy/.hermes/agent-request-artifacts
 flight_deck_participants_host_path: /home/joy/.hermes/flight-deck
@@ -102,6 +139,7 @@ resources:
           tolerations: *tolerations
           imagePullSecrets:
             - name: "%{nest::kubernetes::service}-registry-auths"
+          nodeSelector: "%{alias('flight_deck_node_selector')}"
           initContainers:
             - name: fetch-flight-deck
               image: "%{lookup('flight_deck_image')}"
@@ -161,6 +199,8 @@ resources:
                   value: "https://%{nest::kubernetes::fqdn}"
                 - name: HERMES_KANBAN_HOME
                   value: /home/joy/.hermes/kanban
+                - name: FLIGHT_DECK_BOARD_SNAPSHOTS
+                  value: "%{lookup('flight_deck_board_snapshots')}"
                 - name: HERMES_STATE_DB
                   value: /hermes/profiles/talon/state.db
                 - name: FLIGHT_DECK_PROFILE_HOST_ROOT
@@ -189,44 +229,8 @@ resources:
                 periodSeconds: 30
                 timeoutSeconds: 5
               resources: "%{alias('flight_deck_resources')}"
-              volumeMounts:
-                - name: app-source
-                  mountPath: /app
-                  subPath: flight-deck
-                  readOnly: true
-                - name: kanban-home
-                  # Preserve Native absolute sink paths and filesystem identity.
-                  # Writable mount is required for SQLite WAL/shm coordination;
-                  # the application API and database connections remain read-only.
-                  mountPath: /home/joy/.hermes/kanban
-                - name: hermes-profile
-                  mountPath: /hermes/profiles
-                  readOnly: true
-                - name: flight-deck-participants
-                  mountPath: "%{lookup('flight_deck_participants_mount_path')}"
-                  readOnly: true
-                - name: agent-request-artifacts
-                  mountPath: "%{lookup('agent_request_artifact_host_path')}"
-                  readOnly: true
-          volumes:
-            - name: app-source
-              emptyDir: {}
-            - name: kanban-home
-              hostPath:
-                path: "%{lookup('kanban_home_host_path')}"
-                type: Directory
-            - name: hermes-profile
-              hostPath:
-                path: "%{lookup('hermes_profile_host_path')}"
-                type: Directory
-            - name: flight-deck-participants
-              hostPath:
-                path: "%{lookup('flight_deck_participants_host_path')}"
-                type: Directory
-            - name: agent-request-artifacts
-              hostPath:
-                path: "%{lookup('agent_request_artifact_host_path')}"
-                type: Directory
+              volumeMounts: "%{alias('flight_deck_board_mounts')}"
+          volumes: "%{alias('flight_deck_board_volumes')}"
 
   service:
     apiVersion: v1
