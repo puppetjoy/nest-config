@@ -74,9 +74,9 @@ describe 'nest::kubernetes::flight_deck_source_revision' do
 
     it 'keeps the canonical log path while selecting read-only mounts for DEV' do
       container = deployment.fetch('spec').fetch('template').fetch('spec').fetch('containers').first
-      # Parse directly because the source-revision function fixtures stub safe_load_file for DEV.
       dev_path = File.join(root, 'data/kubernetes/service/flight-deck-dev.yaml')
-      dev = YAML.safe_load(File.read(dev_path))
+      allow(YAML).to receive(:safe_load_file).with(dev_path).and_call_original
+      dev = YAML.safe_load_file(dev_path)
       board = '/home/joy/.hermes/kanban/boards/agent-requests-dev'
       mounts = dev.fetch('flight_deck_board_mounts')
 
