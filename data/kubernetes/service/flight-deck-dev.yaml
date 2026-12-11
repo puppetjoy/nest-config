@@ -5,3 +5,49 @@ flight_deck_board: agent-requests-dev
 flight_deck_environment: Dev
 # The normal DEV rollout re-fetches main; production promotion stays separate.
 flight_deck_ref_name: main
+flight_deck_board_snapshots: '1'
+flight_deck_node_selector:
+  kubernetes.io/hostname: owl
+flight_deck_board_mounts:
+  - name: app-source
+    mountPath: /app
+    subPath: flight-deck
+    readOnly: true
+  - name: board-snapshot
+    mountPath: /home/joy/.hermes/kanban/boards/agent-requests-dev
+    readOnly: true
+  - name: wizard-executions
+    mountPath: /home/joy/.hermes/kanban/boards/agent-requests-dev/wizard-executions
+    readOnly: true
+  - name: hermes-profile
+    mountPath: /hermes/profiles
+    readOnly: true
+  - name: flight-deck-participants
+    mountPath: "%{lookup('flight_deck_participants_mount_path')}"
+    readOnly: true
+  - name: agent-request-artifacts
+    mountPath: "%{lookup('agent_request_artifact_host_path')}"
+    readOnly: true
+flight_deck_board_volumes:
+  - name: app-source
+    emptyDir: {}
+  - name: board-snapshot
+    hostPath:
+      path: /home/joy/.hermes/flight-deck/snapshots/agent-requests-dev
+      type: Directory
+  - name: wizard-executions
+    hostPath:
+      path: /home/joy/.hermes/kanban/boards/agent-requests-dev/wizard-executions
+      type: Directory
+  - name: hermes-profile
+    hostPath:
+      path: "%{lookup('hermes_profile_host_path')}"
+      type: Directory
+  - name: flight-deck-participants
+    hostPath:
+      path: "%{lookup('flight_deck_participants_host_path')}"
+      type: Directory
+  - name: agent-request-artifacts
+    hostPath:
+      path: "%{lookup('agent_request_artifact_host_path')}"
+      type: Directory
