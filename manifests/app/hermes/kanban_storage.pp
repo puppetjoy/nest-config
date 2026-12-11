@@ -24,6 +24,39 @@ class nest::app::hermes::kanban_storage (
     require => File[$protected_parent],
   }
 
+  # Native resolves named boards beneath <HERMES_KANBAN_HOME>/kanban/boards.
+  # These paths remain unselected until the separately guarded cutover.
+  $kanban = "${storage_path}/kanban"
+  $boards = "${kanban}/boards"
+  file { [$kanban, $boards]:
+    ensure => directory,
+    owner  => 'root',
+    group  => $service_group,
+    mode   => '0750',
+    tag    => 'hermes_kanban_storage_stage',
+  }
+  File[$storage_path] -> File[$kanban] -> File[$boards]
+
+  ['agent-requests', 'agent-requests-dev'].each |$slug| {
+    $board_path = "${boards}/${slug}"
+    file { $board_path:
+      ensure  => directory,
+      owner   => 'root',
+      group   => $service_group,
+      mode    => '3770',
+      tag     => 'hermes_kanban_storage_stage',
+      require => File[$boards],
+    }
+    file { "${board_path}/kanban.db":
+      ensure  => file,
+      owner   => 'root',
+      group   => $service_group,
+      mode    => '0660',
+      tag     => 'hermes_kanban_storage_stage',
+      require => File[$board_path],
+    }
+  }
+
   file { $database_path:
     ensure  => file,
     tag     => 'hermes_kanban_storage_stage',
