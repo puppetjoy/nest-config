@@ -9,6 +9,7 @@ class nest::app::hermes::kanban_storage (
 
   file { $protected_parent:
     ensure => directory,
+    tag    => 'hermes_kanban_storage_stage',
     owner  => 'root',
     group  => 'root',
     mode   => '0755',
@@ -16,6 +17,7 @@ class nest::app::hermes::kanban_storage (
 
   file { $storage_path:
     ensure  => directory,
+    tag     => 'hermes_kanban_storage_stage',
     owner   => 'root',
     group   => $service_group,
     mode    => '3770',
@@ -24,6 +26,7 @@ class nest::app::hermes::kanban_storage (
 
   file { $database_path:
     ensure  => file,
+    tag     => 'hermes_kanban_storage_stage',
     owner   => 'root',
     group   => $service_group,
     mode    => '0660',
