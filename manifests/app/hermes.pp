@@ -86,7 +86,7 @@ class nest::app::hermes (
   Hash[String[1], Hash]          $instances                      = {},
   Hash[String[1], Hash]          $instance_secrets               = {},
   Boolean                        $maintenance_layout_enabled     = false,
-  Boolean                        $stage_kanban_storage            = false,
+  Boolean                        $stage_kanban_storage           = false,
 ) {
   case $facts['os']['family'] {
     'Gentoo': {
