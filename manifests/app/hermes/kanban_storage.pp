@@ -1,9 +1,9 @@
 # Stage an empty, protected location for a future Kanban board database.
 # This class is opt-in and does not move or select any existing board data.
 class nest::app::hermes::kanban_storage (
+  String[1]           $service_group,
   Stdlib::Absolutepath $protected_parent = '/var/lib/hermes',
   Stdlib::Absolutepath $storage_path     = '/var/lib/hermes/kanban-board',
-  String[1]           $service_group,
 ) {
   $database_path = "${storage_path}/board.sqlite3"
 
