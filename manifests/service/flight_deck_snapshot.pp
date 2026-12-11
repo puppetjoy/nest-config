@@ -1,9 +1,8 @@
-# Publish the DEV board projection locally; the web pod only reads the export.
+# Publish board projections locally; the web pods only read the exports.
 class nest::service::flight_deck_snapshot {
   $source = '/opt/flight-deck-snapshot'
   $root = '/home/joy/.hermes/flight-deck/snapshots'
-  $export = "${root}/agent-requests-dev"
-  $board = '/home/joy/.hermes/kanban/boards/agent-requests-dev/kanban.db'
+
   $launcher = '/usr/local/bin/flight-deck-snapshot-admitted.py'
 
   file { $launcher:
@@ -21,27 +20,48 @@ class nest::service::flight_deck_snapshot {
     revision => '76d982d49f48629c581720f29c578f23e0a36f60',
   }
 
-  file { [$root, $export, "${export}/wizard-executions"]:
+  file { $root:
     ensure => directory,
     owner  => 'joy',
     group  => 'joy',
     mode   => '0700',
   }
 
-  systemd::timer_wrapper { 'flight-deck-dev-snapshot':
-    ensure            => present,
-    command           => "/opt/hermes-agent/bin/hermes-python -I ${launcher} ${source}/board_snapshot.py --timeout 15 ${board} ${export}/kanban.db",
-    on_active_sec     => '1s',
-    on_calendar       => '*-*-* *:*:00,30',
-    service_overrides => {
-      'User'            => 'joy',
-      'Group'           => 'joy',
-      'Environment'     => ['HERMES_HOME=/home/joy/.hermes'],
-      'UMask'           => '0077',
-      'TimeoutStartSec' => '20s',
-      'NoNewPrivileges' => true,
-    },
-    timer_overrides   => { 'AccuracySec' => '1s' },
-    require           => [Vcsrepo[$source], File[$launcher], File["${export}/wizard-executions"]],
+  $boards = {
+    'flight-deck-dev-snapshot'  => 'agent-requests-dev',
+    'flight-deck-prod-snapshot' => 'agent-requests',
+  }
+  $boards.each |$unit, $slug| {
+    $export = "${root}/${slug}"
+    $board = "/home/joy/.hermes/kanban/boards/${slug}/kanban.db"
+
+    file { [$export, "${export}/wizard-executions"]:
+      ensure => directory,
+      owner  => 'joy',
+      group  => 'joy',
+      mode   => '0700',
+    }
+
+    $seconds = $slug ? {
+      'agent-requests-dev' => '00,30',
+      default              => '15,45',
+    }
+
+    systemd::timer_wrapper { $unit:
+      ensure            => present,
+      command           => "/opt/hermes-agent/bin/hermes-python -I ${launcher} ${source}/board_snapshot.py --timeout 15 ${board} ${export}/kanban.db",
+      on_active_sec     => '1s',
+      on_calendar       => "*-*-* *:*:${seconds}",
+      service_overrides => {
+        'User'            => 'joy',
+        'Group'           => 'joy',
+        'Environment'     => ['HERMES_HOME=/home/joy/.hermes'],
+        'UMask'           => '0077',
+        'TimeoutStartSec' => '20s',
+        'NoNewPrivileges' => true,
+      },
+      timer_overrides   => { 'AccuracySec' => '1s' },
+      require           => [Vcsrepo[$source], File[$launcher], File["${export}/wizard-executions"]],
+    }
   }
 }
