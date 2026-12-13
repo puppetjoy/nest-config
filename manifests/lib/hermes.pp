@@ -1,7 +1,7 @@
 define nest::lib::hermes (
   String[1]            $profile                    = $title,
   Boolean              $select_system_manager      = false,
-  Boolean              $stage_system_manager_templates = false,
+  Boolean              $stage_manager_templates    = false,
   String[1]            $display_name               = $title,
   Optional[String[1]]  $profile_icon               = undef,
   Stdlib::Absolutepath $install_dir                = '/opt/hermes-agent',
@@ -1190,7 +1190,7 @@ define nest::lib::hermes (
     require     => $configure_require,
   }
 
-  if $stage_system_manager_templates and !$select_system_manager and !$facts['is_container'] {
+  if $stage_manager_templates and !$select_system_manager and !$facts['is_container'] {
     ['gateway', 'dashboard'].each |$role| {
       $unit = "hermes-${role}@${profile}.service"
       $peer_check = '/usr/local/bin/hermes-manager-peer-quiesced'
@@ -1214,8 +1214,9 @@ define nest::lib::hermes (
         user    => $user,
         require => File[$peer_check],
       }
+      $desired = $enabled ? { true => 'running', default => 'stopped' }
       service { $unit:
-        ensure   => $enabled ? { true => running, default => stopped },
+        ensure   => $desired,
         enable   => $enabled,
         provider => systemd,
         require  => [
@@ -1248,8 +1249,8 @@ define nest::lib::hermes (
         Exec["configure_hermes_managed_config_${profile}"],
       ],
     }
-
   }
+
   if $gateway_enabled {
     $gateway_refresh_command = $select_system_manager ? {
       true    => "/usr/bin/systemctl try-restart hermes-gateway@${profile}.service",
@@ -1314,8 +1315,8 @@ define nest::lib::hermes (
         Exec["configure_hermes_managed_config_${profile}"],
       ],
     }
-
   }
+
   if $dashboard_enabled {
     $dashboard_refresh_command = $select_system_manager ? {
       true    => "/usr/bin/systemctl try-reload-or-restart hermes-dashboard@${profile}.service",
