@@ -1,6 +1,10 @@
 # Publish board projections locally; the web pods only read the exports.
 class nest::service::flight_deck_snapshot {
+  include nest::app::hermes
+
   $source = '/opt/flight-deck-snapshot'
+  $hermes_home = $nest::app::hermes::managed_home
+  # The serving pods still read this export. Only the source board follows Hermes.
   $root = '/home/joy/.hermes/flight-deck/snapshots'
 
   $launcher = '/usr/local/bin/flight-deck-snapshot-admitted.py'
@@ -33,7 +37,7 @@ class nest::service::flight_deck_snapshot {
   }
   $boards.each |$unit, $slug| {
     $export = "${root}/${slug}"
-    $board = "/home/joy/.hermes/kanban/boards/${slug}/kanban.db"
+    $board = "${hermes_home}/kanban/boards/${slug}/kanban.db"
 
     file { [$export, "${export}/wizard-executions"]:
       ensure => directory,
@@ -55,7 +59,7 @@ class nest::service::flight_deck_snapshot {
       service_overrides => {
         'User'            => 'joy',
         'Group'           => 'joy',
-        'Environment'     => ['HERMES_HOME=/home/joy/.hermes'],
+        'Environment'     => ["HERMES_HOME=${hermes_home}"],
         'UMask'           => '0077',
         'TimeoutStartSec' => '20s',
         'NoNewPrivileges' => true,
