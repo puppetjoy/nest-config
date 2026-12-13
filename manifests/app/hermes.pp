@@ -89,6 +89,7 @@ class nest::app::hermes (
   Boolean                        $stage_kanban_storage           = false,
   Boolean                        $stage_system_manager_templates = false,
   Boolean                        $select_system_manager          = false,
+  Boolean                        $stage_co_located_state_root    = false,
 ) {
   case $facts['os']['family'] {
     'Gentoo': {
@@ -99,17 +100,37 @@ class nest::app::hermes (
         }
         contain nest::app::hermes::admission_layout
       }
-      if $stage_kanban_storage {
+      if $stage_kanban_storage or $stage_co_located_state_root {
         group { 'hermes-kanban-writer':
           ensure => present,
           system => true,
           tag    => 'hermes_kanban_storage_stage',
         }
+      }
+      if $stage_kanban_storage {
         class { 'nest::app::hermes::kanban_storage':
           service_group => 'hermes-kanban-writer',
           require       => Group['hermes-kanban-writer'],
         }
         contain nest::app::hermes::kanban_storage
+      }
+      if $stage_co_located_state_root {
+        unless $stage_kanban_storage {
+          file { '/var/lib/hermes':
+            ensure => directory,
+            owner  => 'root',
+            group  => 'root',
+            mode   => '0755',
+          }
+        }
+        # Stage only. The legacy root remains selected by all consumers.
+        file { '/var/lib/hermes/state':
+          ensure  => directory,
+          owner   => 'root',
+          group   => 'hermes-kanban-writer',
+          mode    => '3770',
+          require => [File['/var/lib/hermes'], Group['hermes-kanban-writer']],
+        }
       }
       contain nest::tool::gitlab_cli
       contain nest::app::hermes::retired_lifecycle
