@@ -7,7 +7,7 @@ define nest::lib::hermes (
   Stdlib::Absolutepath $install_dir                = '/opt/hermes-agent',
   Stdlib::Absolutepath $ca_bundle_file             = '/etc/ssl/certs/ca-certificates.crt',
   String[1]            $user                       = 'joy',
-  Optional[Stdlib::Absolutepath] $managed_home     = undef,
+  Optional[String[1]]  $managed_home               = undef,
   String[1]            $gitlab_url                 = 'https://gitlab.joyfullee.me',
   Array[String[1]]     $gitlab_additional_hosts    = [],
   Any                  $gitlab_token               = undef,
