@@ -683,6 +683,124 @@ class nest::app::hermes::service {
 
 
 
+  $select_system_manager = $nest::app::hermes::select_system_manager
+  $stage_manager = $nest::app::hermes::stage_system_manager_templates and $nest::app::hermes::stage_kanban_storage
+  if $select_system_manager and (!$stage_manager or $facts['is_container']) {
+    fail('Hermes system manager selection requires staged storage and templates on a running host')
+  }
+  if $stage_manager {
+    # Staged only: system-manager templates remain inactive until the coordinated
+    # ownership cutover explicitly stops the matching user-manager instances.
+    $manager_peer_check = '/usr/local/bin/hermes-manager-peer-quiesced'
+    $refuse_manual_start = $select_system_manager ? {
+      true    => 'no',
+      default => 'yes',
+    }
+    $peer_mode = $select_system_manager ? {
+      true    => 'masked-user',
+      default => 'user',
+    }
+    $manager_install = $select_system_manager ? {
+      true    => "[Install]\nWantedBy=multi-user.target",
+      default => '',
+    }
+    systemd::daemon_reload { 'hermes-system-manager-daemon-reload': }
+    file { $manager_peer_check:
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0755',
+      source => 'puppet:///modules/nest/app/hermes/hermes-manager-peer-quiesced.py',
+    }
+
+    file { '/etc/systemd/system/hermes-gateway@.service':
+      ensure  => file,
+      mode    => '0644',
+      owner   => 'root',
+      group   => 'root',
+      content => @("UNIT"),
+      [Unit]
+      Description=Hermes Agent Gateway (%i)
+      After=network-online.target
+      Wants=network-online.target
+      StartLimitIntervalSec=0
+      RefuseManualStart=${refuse_manual_start}
+
+      [Service]
+      Type=simple
+      User=${nest::user}
+      Group=${nest::user}
+      SupplementaryGroups=hermes-kanban-writer
+      ExecStartPre=/usr/bin/python3 -I ${manager_peer_check} ${peer_mode} ${nest::user} %n
+      EnvironmentFile=-${hermes_home_dir}/profiles/%i/systemd.env
+      Environment=PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      Environment=VIRTUAL_ENV=${runtime_venv}
+      Environment=PYTHONPATH=${pythonpath}
+      Environment=HERMES_HOME=${hermes_home_dir}
+      Environment=SSL_CERT_FILE=${ca_bundle_file}
+      Environment=REQUESTS_CA_BUNDLE=${ca_bundle_file}
+      Environment=CURL_CA_BUNDLE=${ca_bundle_file}
+      Environment=SSL_CERT_DIR=/etc/ssl/certs
+      ExecStart=${venv_python} -m hermes_cli.main --profile %i gateway run --replace --force
+      WorkingDirectory=/home/${nest::user}
+      Restart=always
+      RestartSec=5
+      RestartForceExitStatus=75
+      KillMode=mixed
+      KillSignal=SIGTERM
+      ExecReload=/bin/kill -USR1 ${systemd_main_pid}
+      TimeoutStopSec=210
+      StandardOutput=journal
+      StandardError=journal
+      ${manager_install}
+      | UNIT
+      require => [Group['hermes-kanban-writer'], File[$manager_peer_check]],
+      notify  => Systemd::Daemon_reload['hermes-system-manager-daemon-reload'],
+    }
+
+    file { '/etc/systemd/system/hermes-dashboard@.service':
+      ensure  => file,
+      mode    => '0644',
+      owner   => 'root',
+      group   => 'root',
+      content => @("UNIT"),
+      [Unit]
+      Description=Hermes Agent Dashboard (%i)
+      After=network-online.target
+      Wants=network-online.target
+      StartLimitIntervalSec=0
+      RefuseManualStart=${refuse_manual_start}
+
+      [Service]
+      Type=simple
+      User=${nest::user}
+      Group=${nest::user}
+      SupplementaryGroups=hermes-kanban-writer
+      ExecStartPre=/usr/bin/python3 -I ${manager_peer_check} ${peer_mode} ${nest::user} %n
+      EnvironmentFile=${hermes_home_dir}/profiles/%i/systemd.env
+      Environment=PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      Environment=VIRTUAL_ENV=${runtime_venv}
+      Environment=PYTHONPATH=${pythonpath}
+      Environment=HERMES_HOME=${hermes_home_dir}
+      Environment=HERMES_DASHBOARD_TUI=1
+      Environment=HERMES_TUI_DIR=${source_dir}/ui-tui
+      Environment=SSL_CERT_FILE=${ca_bundle_file}
+      Environment=REQUESTS_CA_BUNDLE=${ca_bundle_file}
+      Environment=CURL_CA_BUNDLE=${ca_bundle_file}
+      Environment=SSL_CERT_DIR=/etc/ssl/certs
+      ExecStart=${install_dir}/bin/hermes-dashboard %i
+      WorkingDirectory=/home/${nest::user}
+      Restart=always
+      RestartSec=5
+      StandardOutput=journal
+      StandardError=journal
+      ${manager_install}
+      | UNIT
+      require => [Group['hermes-kanban-writer'], File[$manager_peer_check]],
+      notify  => Systemd::Daemon_reload['hermes-system-manager-daemon-reload'],
+    }
+  }
+
   systemd::daemon_reload { 'hermes-systemd-user-daemon-reload':
     user => $nest::user,
     tag  => 'hermes_native_lifecycle_cutover',

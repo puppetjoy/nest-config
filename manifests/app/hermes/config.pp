@@ -315,6 +315,8 @@ class nest::app::hermes::config {
 
     nest::lib::hermes { $instance_name:
       profile                    => $profile,
+      select_system_manager      => $nest::app::hermes::select_system_manager,
+      stage_manager_templates    => $nest::app::hermes::stage_system_manager_templates and $nest::app::hermes::stage_kanban_storage,
       display_name               => $display_name,
       profile_icon               => $instance_profile_icon,
       install_dir                => $nest::app::hermes::install_dir,

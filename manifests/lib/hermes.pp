@@ -1,5 +1,7 @@
 define nest::lib::hermes (
   String[1]            $profile                    = $title,
+  Boolean              $select_system_manager      = false,
+  Boolean              $stage_manager_templates    = false,
   String[1]            $display_name               = $title,
   Optional[String[1]]  $profile_icon               = undef,
   Stdlib::Absolutepath $install_dir                = '/opt/hermes-agent',
@@ -1188,7 +1190,47 @@ define nest::lib::hermes (
     require     => $configure_require,
   }
 
-  if $gateway_enabled {
+  if $stage_manager_templates and !$select_system_manager and !$facts['is_container'] {
+    ['gateway', 'dashboard'].each |$role| {
+      $unit = "hermes-${role}@${profile}.service"
+      $peer_check = '/usr/local/bin/hermes-manager-peer-quiesced'
+      exec { "verify_hermes_system_peer_${role}_${profile}":
+        command => ['/usr/bin/false'],
+        unless  => [['/usr/bin/python3', '-I', $peer_check, 'system', $user, $unit]],
+        user    => $user,
+        require => [File[$peer_check], Systemd::Daemon_reload['hermes-system-manager-daemon-reload']],
+        before  => Nest::Lib::User_service["hermes-${role}-${profile}"],
+      }
+    }
+  }
+
+  if $select_system_manager {
+    { 'gateway' => $gateway_enabled, 'dashboard' => $dashboard_enabled }.each |$role, $enabled| {
+      $unit = "hermes-${role}@${profile}.service"
+      $peer_check = '/usr/local/bin/hermes-manager-peer-quiesced'
+      exec { "verify_hermes_user_peer_${role}_${profile}":
+        command => ['/usr/bin/false'],
+        unless  => [['/usr/bin/python3', '-I', $peer_check, 'masked-user', $user, $unit]],
+        user    => $user,
+        require => File[$peer_check],
+      }
+      $desired = $enabled ? { true => 'running', default => 'stopped' }
+      service { $unit:
+        ensure   => $desired,
+        enable   => $enabled,
+        provider => systemd,
+        require  => [
+          Exec["verify_hermes_user_peer_${role}_${profile}"],
+          Systemd::Daemon_reload['hermes-system-manager-daemon-reload'],
+          File["/etc/systemd/system/hermes-${role}@.service"],
+          File["${profile_dir}/systemd.env"],
+          Exec["configure_hermes_managed_config_${profile}"],
+        ],
+      }
+    }
+  }
+
+  if $gateway_enabled and !$select_system_manager {
     $gateway_linger_resource = $facts['is_container'] ? {
       true    => File["/var/lib/systemd/linger/${user}"],
       default => Loginctl_user[$user],
@@ -1207,15 +1249,26 @@ define nest::lib::hermes (
         Exec["configure_hermes_managed_config_${profile}"],
       ],
     }
+  }
 
+  if $gateway_enabled {
+    $gateway_refresh_command = $select_system_manager ? {
+      true    => "/usr/bin/systemctl try-restart hermes-gateway@${profile}.service",
+      default => "/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) ${install_dir}/bin/hermes-systemd-user-refresh hermes-gateway@${profile}.service 300'",
+    }
+    $gateway_refresh_user = $select_system_manager ? { true => 'root', default => $user }
+    $gateway_refresh_require = $select_system_manager ? {
+      true    => [Service["hermes-gateway@${profile}.service"]],
+      default => [Nest::Lib::User_service["hermes-gateway-${profile}"], File["${install_dir}/bin/hermes-systemd-user-refresh"]],
+    }
     exec { "restart_hermes_gateway_${profile}":
-      command     => "/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) ${install_dir}/bin/hermes-systemd-user-refresh hermes-gateway@${profile}.service 300'",
+      command     => $gateway_refresh_command,
       # The selected overlay and its importing processes must converge in
       # the same tagged transaction, including source-only checkout updates.
       tag         => ['hermes_firefox_bridge', 'hermes_source'],
       refreshonly => true,
       onlyif      => '/usr/bin/test -d /run/systemd/system',
-      user        => $user,
+      user        => $gateway_refresh_user,
       subscribe   => [
         Exec['install_hermes_agent'],
         Exec['install_hermes_agent_request_broker'],
@@ -1230,12 +1283,9 @@ define nest::lib::hermes (
         File[$hermes_honcho_config_path],
         Exec["configure_hermes_managed_config_${profile}"],
       ],
-      require     => [
-        Nest::Lib::User_service["hermes-gateway-${profile}"],
-        File["${install_dir}/bin/hermes-systemd-user-refresh"],
-      ],
+      require     => $gateway_refresh_require,
     }
-  } else {
+  } elsif !$select_system_manager {
     nest::lib::user_service { "hermes-gateway-${profile}":
       ensure    => stopped,
       enable    => false,
@@ -1246,7 +1296,7 @@ define nest::lib::hermes (
     }
   }
 
-  if $dashboard_enabled {
+  if $dashboard_enabled and !$select_system_manager {
     $dashboard_linger_resource = $facts['is_container'] ? {
       true    => File["/var/lib/systemd/linger/${user}"],
       default => Loginctl_user[$user],
@@ -1265,13 +1315,24 @@ define nest::lib::hermes (
         Exec["configure_hermes_managed_config_${profile}"],
       ],
     }
+  }
 
+  if $dashboard_enabled {
+    $dashboard_refresh_command = $select_system_manager ? {
+      true    => "/usr/bin/systemctl try-reload-or-restart hermes-dashboard@${profile}.service",
+      default => "/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user try-reload-or-restart hermes-dashboard@${profile}.service'",
+    }
+    $dashboard_refresh_user = $select_system_manager ? { true => 'root', default => $user }
+    $dashboard_refresh_require = $select_system_manager ? {
+      true    => [Service["hermes-dashboard@${profile}.service"]],
+      default => [Nest::Lib::User_service["hermes-dashboard-${profile}"]],
+    }
     exec { "restart_hermes_dashboard_${profile}":
-      command     => "/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user try-reload-or-restart hermes-dashboard@${profile}.service'",
+      command     => $dashboard_refresh_command,
       tag         => ['hermes_firefox_bridge', 'hermes_source'],
       refreshonly => true,
       onlyif      => '/usr/bin/test -d /run/systemd/system',
-      user        => $user,
+      user        => $dashboard_refresh_user,
       subscribe   => [
         Exec['install_hermes_agent'],
         File["${install_dir}/src/tools/secure_browser_legacy_support.py"],
@@ -1282,9 +1343,9 @@ define nest::lib::hermes (
         File[$hermes_managed_config_path],
         Exec["configure_hermes_managed_config_${profile}"],
       ],
-      require     => Nest::Lib::User_service["hermes-dashboard-${profile}"],
+      require     => $dashboard_refresh_require,
     }
-  } else {
+  } elsif !$select_system_manager {
     nest::lib::user_service { "hermes-dashboard-${profile}":
       ensure    => stopped,
       enable    => false,
