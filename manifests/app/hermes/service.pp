@@ -713,6 +713,73 @@ class nest::app::hermes::service {
       source => 'puppet:///modules/nest/app/hermes/hermes-manager-peer-quiesced.py',
     }
 
+    if $nest::app::hermes::stage_co_located_state_root {
+      $poller_state_root = '/var/lib/hermes/state'
+      $poller_variants = {
+        'hermes-agent-request-gitlab-mr-notes'     => [$nest::app::hermes::gitlab_mr_note_poller_enabled, $nest::app::hermes::agent_request_kanban_board, $nest::app::hermes::gitlab_url],
+        'hermes-agent-request-gitlab-mr-notes-dev' => [$nest::app::hermes::gitlab_mr_note_dev_enabled, $gitlab_mr_note_dev_board, $gitlab_mr_note_dev_url],
+      }
+      $poller_variants.each |$name, $settings| {
+        $service_path = "/etc/systemd/system/${name}.service"
+        $timer_path = "/etc/systemd/system/${name}.timer"
+        if $settings[0] {
+          file { $service_path:
+            ensure  => file,
+            owner   => 'root',
+            group   => 'root',
+            mode    => '0644',
+            content => @("UNIT"),
+              [Unit]
+              Description=Staged Hermes GitLab note poller (${name})
+              After=network-online.target
+              Wants=network-online.target
+              RefuseManualStart=yes
+
+              [Service]
+              Type=oneshot
+              User=${nest::user}
+              Group=${nest::user}
+              SupplementaryGroups=hermes-kanban-writer
+              EnvironmentFile=${poller_state_root}/profiles/${gitlab_mr_note_poller_profile}/systemd.env
+              Environment=PYTHONPATH=${pythonpath}
+              Environment=SSL_CERT_FILE=${ca_bundle_file}
+              Environment=REQUESTS_CA_BUNDLE=${ca_bundle_file}
+              Environment=CURL_CA_BUNDLE=${ca_bundle_file}
+              Environment=SSL_CERT_DIR=/etc/ssl/certs
+              ExecStartPre=/usr/bin/python3 -I ${manager_peer_check} masked-user ${nest::user} ${name}.timer
+              ExecStartPre=/usr/bin/python3 -I ${manager_peer_check} masked-user ${nest::user} ${name}.service
+              ExecStart=/usr/bin/env HERMES_HOME=${poller_state_root} HERMES_BASE_HOME=${poller_state_root} HERMES_KANBAN_HOME=${poller_state_root} ${venv_python} -m agent_request_broker.gitlab_mr_note_poller --board ${settings[1]} --gitlab-url ${settings[2]} --json
+              WorkingDirectory=/home/${nest::user}
+              StandardOutput=journal
+              StandardError=journal
+              | UNIT
+            require => [File[$poller_state_root], File[$manager_peer_check], Exec['install_hermes_agent_request_broker']],
+            notify  => Systemd::Daemon_reload['hermes-system-manager-daemon-reload'],
+          }
+          file { $timer_path:
+            ensure  => file,
+            owner   => 'root',
+            group   => 'root',
+            mode    => '0644',
+            content => @("UNIT"),
+              [Unit]
+              Description=Staged Hermes GitLab note polling timer (${name})
+              RefuseManualStart=yes
+
+              [Timer]
+              OnBootSec=2min
+              OnUnitInactiveSec=${gitlab_mr_note_poller_interval}
+              RandomizedDelaySec=15s
+              AccuracySec=15s
+              Persistent=false
+              | UNIT
+            require => File[$service_path],
+            notify  => Systemd::Daemon_reload['hermes-system-manager-daemon-reload'],
+          }
+        }
+      }
+    }
+
     file { '/etc/systemd/system/hermes-gateway@.service':
       ensure  => file,
       mode    => '0644',

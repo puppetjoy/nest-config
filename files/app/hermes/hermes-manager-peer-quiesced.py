@@ -8,6 +8,10 @@ import subprocess
 import sys
 
 PROPERTIES = ('Id', 'LoadState', 'ActiveState', 'SubState', 'UnitFileState', 'Job', 'MainPID', 'ControlPID', 'RefuseManualStart')
+PEER_UNIT = re.compile(
+    r'(?:hermes-(?:gateway|dashboard)@[a-z0-9_-]+\.service|'
+    r'hermes-agent-request-gitlab-mr-notes(?:-dev)?\.(?:service|timer))'
+)
 
 
 def quiesced(stdout, unit, *, require_mask=False):
@@ -40,7 +44,7 @@ def main(args):
         return 1
     manager, user, unit = args
     if (manager not in ('user', 'masked-user', 'system') or not re.fullmatch(r'[a-z_][a-z0-9_-]*', user)
-            or not re.fullmatch(r'hermes-(gateway|dashboard)@[a-z0-9_-]+\.service', unit)):
+            or not PEER_UNIT.fullmatch(unit)):
         return 1
     command = ['/usr/bin/systemctl']
     env = {'PATH': '/usr/bin:/usr/sbin', 'LC_ALL': 'C'}
