@@ -178,6 +178,7 @@ stages:
       "$venv/bin/python" spec/files/hermes_frontend_build_test.py
       "$venv/bin/python" spec/files/hermes_source_sync_test.py
       "$venv/bin/python" spec/app/hermes/test_talon_operational_prompt_plugin.py
+      "$venv/bin/python" spec/app/hermes/test_manager_peer_quiesced.py
       FIXTURES
 
 

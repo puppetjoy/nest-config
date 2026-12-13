@@ -26,10 +26,11 @@ def quiesced(stdout, unit, *, require_mask=False):
         and values['MainPID'] == values['ControlPID'] == '0'
         and (
             (values['LoadState'], values['UnitFileState']) in {
-                ('loaded', 'disabled'), ('masked', 'masked'), ('not-found', ''),
+                ('masked', 'masked'), ('not-found', ''),
             }
-            or (values['LoadState'], values['UnitFileState'], values['RefuseManualStart'])
-            == ('loaded', 'static', 'yes')
+            or (values['LoadState'] == 'loaded'
+                and values['UnitFileState'] in {'disabled', 'static'}
+                and values['RefuseManualStart'] == 'yes')
         )
     )
 
