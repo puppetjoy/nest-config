@@ -90,17 +90,23 @@ class nest::app::hermes (
   Boolean                        $stage_system_manager_templates = false,
   Boolean                        $select_system_manager          = false,
   Boolean                        $stage_co_located_state_root    = false,
+  Boolean                        $stage_owl_inventory            = false,
 ) {
   # Keep a single managed root. Changing its value requires a coordinated
   # migration of the runtime, external consumers and backup/restore.
   $managed_home = "/home/${nest::user}/.hermes"
 
+  if $stage_owl_inventory and (!$maintenance_layout_enabled or $trusted['certname'] != 'owl') {
+    fail('The Owl ledger inventory requires the Owl maintenance layout')
+  }
+
   case $facts['os']['family'] {
     'Gentoo': {
       if $maintenance_layout_enabled {
         class { 'nest::app::hermes::admission_layout':
-          service_user  => $nest::user,
-          service_group => $nest::user,
+          service_user        => $nest::user,
+          service_group       => $nest::user,
+          stage_owl_inventory => $stage_owl_inventory,
         }
         contain nest::app::hermes::admission_layout
       }

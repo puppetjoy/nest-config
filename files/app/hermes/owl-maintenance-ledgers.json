@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "target": "owl",
+  "home": "/var/lib/hermes/state",
+  "required_ledgers": [
+    ["kanban", "kanban.db"],
+    ["kanban", "kanban/boards/agent-directory/kanban.db"],
+    ["kanban", "kanban/boards/agent-directory-dev/kanban.db"],
+    ["kanban", "kanban/boards/agent-requests/kanban.db"],
+    ["kanban", "kanban/boards/agent-requests-dev/kanban.db"],
+    ["session", "state.db"],
+    ["session", "profiles/beryl/state.db"],
+    ["session", "profiles/quill/state.db"],
+    ["session", "profiles/star/state.db"],
+    ["session", "profiles/talon/state.db"],
+    ["cron", "cron/executions.db"],
+    ["cron", "profiles/beryl/cron/executions.db"],
+    ["cron", "profiles/quill/cron/executions.db"],
+    ["cron", "profiles/star/cron/executions.db"],
+    ["cron", "profiles/talon/cron/executions.db"],
+    ["cron-delivery", "profiles/star/cron/deliveries.db"],
+    ["cron-delivery", "profiles/talon/cron/deliveries.db"]
+  ]
+}
