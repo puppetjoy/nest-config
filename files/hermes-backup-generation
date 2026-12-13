@@ -51,26 +51,42 @@ def _verify_archive(
     required_profiles: tuple[str, ...],
     *,
     full_crc: bool = False,
+    strict_database_members: bool = False,
 ) -> dict[str, object]:
     if not zipfile.is_zipfile(archive):
         raise RuntimeError(f"not a ZIP archive: {archive}")
     with zipfile.ZipFile(archive) as backup:
         names = {name.rstrip("/") for name in backup.namelist()}
+        database_entries = backup.infolist() if strict_database_members else []
         if full_crc:
             bad_member = backup.testzip()
             if bad_member is not None:
                 raise RuntimeError(f"CRC verification failed at {bad_member}")
 
     missing_shared = [name for name in REQUIRED_SHARED if name not in names]
+    required_database_members = ()
+    if strict_database_members:
+        required_database_members = (
+            'state.db',
+            *(f'profiles/{profile}/state.db' for profile in required_profiles),
+            'kanban/boards/agent-requests/kanban.db',
+            'kanban/boards/agent-requests-dev/kanban.db',
+        )
+    missing_databases = []
+    for name in required_database_members:
+        entries = [entry for entry in database_entries if entry.filename.rstrip('/') == name]
+        if (len(entries) != 1 or entries[0].is_dir()
+                or stat.S_IFMT(entries[0].external_attr >> 16) not in (0, stat.S_IFREG)):
+            missing_databases.append(name)
     missing_profiles = [
         profile
         for profile in required_profiles
         if not any(name.startswith(f"profiles/{profile}/") for name in names)
     ]
-    if missing_shared or missing_profiles:
+    if missing_shared or missing_profiles or missing_databases:
         raise RuntimeError(
             "backup is incomplete: "
-            f"missing shared={missing_shared!r}, profiles={missing_profiles!r}"
+            f"missing shared={missing_shared!r}, profiles={missing_profiles!r}, databases={missing_databases!r}"
         )
     return {
         "archive": str(archive),
@@ -78,6 +94,7 @@ def _verify_archive(
         "members": len(names),
         "required_profiles": list(required_profiles),
         "required_shared": list(REQUIRED_SHARED),
+        **({'required_database_members': list(required_database_members)} if strict_database_members else {}),
     }
 
 
@@ -215,7 +232,13 @@ def create_generation(args: argparse.Namespace) -> dict[str, object]:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         completed = _read_completed_metadata(archive, checkpoint)
         if completed is not None:
-            _verify_archive(archive, tuple(args.required_profile))
+            verification = _verify_archive(archive, tuple(args.required_profile), strict_database_members=args.strict_database_members)
+            if args.strict_database_members and (
+                not completed.get('verified')
+                or completed.get('required_database_members') != verification['required_database_members']
+                or not completed.get('sha256')
+            ):
+                raise RuntimeError('completed generation receipt does not cover strict database members')
             if completed.get('sha256') and _sha256(archive) != completed['sha256']:
                 raise RuntimeError('completed generation digest mismatch')
             return {"action": "reused", **completed}
@@ -234,7 +257,7 @@ def create_generation(args: argparse.Namespace) -> dict[str, object]:
                 env={**os.environ, 'TMPDIR': temporary},
             )
             os.chmod(staged, 0o600)
-            verification = _verify_archive(staged, tuple(args.required_profile), full_crc=True)
+            verification = _verify_archive(staged, tuple(args.required_profile), full_crc=True, strict_database_members=args.strict_database_members)
             digest = _sha256(staged)
             _publish_archive(staged, archive, digest)
         metadata: dict[str, object] = {
@@ -246,6 +269,7 @@ def create_generation(args: argparse.Namespace) -> dict[str, object]:
             "members": verification["members"],
             "required_profiles": verification["required_profiles"],
             "required_shared": verification["required_shared"],
+            **({'required_database_members': verification['required_database_members']} if args.strict_database_members else {}),
             "verified": True,
             "sha256": digest,
             "verified_by": "local full CRC, SHA256 transfer readback and atomic publication",
@@ -307,7 +331,8 @@ def _verify_generation_locked(args: argparse.Namespace, archive: Path) -> dict[s
     if not isinstance(created_text, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', created_text):
         raise ValueError('generation receipt requires a strict UTC publication timestamp')
     created = datetime.strptime(created_text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
-    verification = _verify_archive(archive, tuple(args.required_profile))
+    strict_database_members = getattr(args, 'strict_database_members', False)
+    verification = _verify_archive(archive, tuple(args.required_profile), strict_database_members=strict_database_members)
     if any(type(metadata.get(key)) is not int or metadata[key] != verification[key] for key in ('bytes', 'members')):
         raise RuntimeError('generation receipt counts do not match the archive')
     profiles = metadata.get('required_profiles')
@@ -315,6 +340,8 @@ def _verify_generation_locked(args: argparse.Namespace, archive: Path) -> dict[s
         raise RuntimeError('generation receipt requires a profile list')
     if metadata.get('required_shared') != list(REQUIRED_SHARED) or not set(args.required_profile) <= set(profiles):
         raise RuntimeError('generation receipt does not cover the required shared state and profiles')
+    if strict_database_members and metadata.get('required_database_members') != verification.get('required_database_members'):
+        raise RuntimeError('generation receipt does not cover strict database members')
     if _sha256(archive) != args.expected_sha256:
         raise RuntimeError('generation archive digest mismatch')
     # Hashing can take time. Evaluate freshness after the complete readback,
@@ -517,8 +544,10 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser()
     subparsers = result.add_subparsers(dest="command", required=True)
 
-    def common(subparser: argparse.ArgumentParser) -> None:
+    def common(subparser: argparse.ArgumentParser, *, strict: bool = False) -> None:
         subparser.add_argument("--backup-dir", type=Path, required=True)
+        if strict:
+            subparser.add_argument('--strict-database-members', action='store_true')
         subparser.add_argument(
             "--required-profile",
             action="append",
@@ -527,7 +556,7 @@ def parser() -> argparse.ArgumentParser:
         )
 
     backup = subparsers.add_parser("backup")
-    common(backup)
+    common(backup, strict=True)
     backup.add_argument("--checkpoint")
     backup.add_argument("--hermes-bin", type=Path, required=True)
     backup.add_argument("--stage-dir", type=Path, required=True)
@@ -536,7 +565,7 @@ def parser() -> argparse.ArgumentParser:
     backup.set_defaults(handler=create_generation)
 
     verify = subparsers.add_parser('verify')
-    common(verify)
+    common(verify, strict=True)
     verify.add_argument('--checkpoint', required=True)
     verify.add_argument('--expected-sha256', required=True)
     verify.add_argument('--max-age-seconds', type=int, required=True)
@@ -544,7 +573,7 @@ def parser() -> argparse.ArgumentParser:
 
     for action in ('hold', 'check-hold', 'release-hold'):
         retention = subparsers.add_parser(action)
-        common(retention)
+        common(retention, strict=action != 'release-hold')
         retention.add_argument('--checkpoint', required=True)
         retention.add_argument('--expected-sha256', required=True)
         if action != 'release-hold':

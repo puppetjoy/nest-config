@@ -300,6 +300,79 @@ class HermesBackupGenerationTest(unittest.TestCase):
         self.assertFalse(list(self.backup_dir.glob('*.zip')))
         self.assertFalse(list(self.backup_dir.glob('*.json')))
 
+    def test_strict_database_contract_is_opt_in_and_requires_named_databases(self) -> None:
+        receipt = self.backup('strict-databases')
+        archive_path = self.backup_dir / str(receipt['archive'])
+        with zipfile.ZipFile(archive_path, 'a') as archive:
+            for member in ('state.db', 'profiles/talon/state.db',
+                           'profiles/star/state.db', 'profiles/beryl/state.db',
+                           'profiles/quill/state.db',
+                           'kanban/boards/agent-requests/kanban.db',
+                           'kanban/boards/agent-requests-dev/kanban.db'):
+                archive.writestr(member, 'synthetic database')
+        # Legacy/default verification remains compatible with the same archive.
+        args = self.verify_args(receipt)
+        self.assertEqual(generation._verify_archive(archive_path, tuple(PROFILES))['members'], 14)
+        args.strict_database_members = True
+        self.assertEqual(generation._verify_archive(archive_path, tuple(PROFILES), strict_database_members=True)['members'], 14)
+        deficient = self.root / 'deficient.zip'
+        with zipfile.ZipFile(archive_path) as source, zipfile.ZipFile(deficient, 'w') as target:
+            for member in source.infolist():
+                if member.filename != 'profiles/talon/state.db':
+                    target.writestr(member, source.read(member.filename))
+        with self.assertRaisesRegex(RuntimeError, 'profiles/talon/state.db'):
+            generation._verify_archive(deficient, tuple(PROFILES), strict_database_members=True)
+
+    def test_strict_database_contract_rejects_nonfile_board_member(self) -> None:
+        receipt = self.backup('directory-board')
+        path = self.backup_dir / str(receipt['archive'])
+        with zipfile.ZipFile(path, 'a') as archive:
+            for member in ('state.db', *(f'profiles/{p}/state.db' for p in PROFILES),
+                           'kanban/boards/agent-requests-dev/kanban.db',
+                           'kanban/boards/agent-requests/kanban.db/'):
+                archive.writestr(member, 'fixture' if not member.endswith('/') else '')
+        with self.assertRaisesRegex(RuntimeError, 'kanban/boards/agent-requests/kanban.db'):
+            generation._verify_archive(path, tuple(PROFILES), strict_database_members=True)
+
+    def test_strict_database_capture_verification_uses_real_helper(self) -> None:
+        self.fake_hermes.write_text(textwrap.dedent(f'''\
+            #!{sys.executable}
+            import os, sys, zipfile
+            from pathlib import Path
+            output = Path(sys.argv[3])
+            with zipfile.ZipFile(output, 'w') as archive:
+                archive.writestr('config.yaml', 'x')
+                archive.writestr('auth.json', '{{}}')
+                archive.writestr('kanban.db', 'shared')
+                for profile in {PROFILES!r}:
+                    archive.writestr(f'profiles/{{profile}}/config.yaml', 'x')
+                for member in ('state.db', 'profiles/talon/state.db',
+                               'profiles/star/state.db', 'profiles/beryl/state.db',
+                               'profiles/quill/state.db',
+                               'kanban/boards/agent-requests/kanban.db',
+                               'kanban/boards/agent-requests-dev/kanban.db'):
+                    archive.writestr(member, 'synthetic database')
+        '''))
+        self.fake_hermes.chmod(0o700)
+        result = self.backup('strict-capture', 24, '--strict-database-members')
+        self.assertEqual(result['action'], 'created')
+        receipt = json.loads((self.backup_dir / 'hermes-home-strict-capture.json').read_text())
+        self.assertEqual(receipt['required_database_members'], [
+            'state.db', 'profiles/talon/state.db', 'profiles/star/state.db',
+            'profiles/beryl/state.db', 'profiles/quill/state.db',
+            'kanban/boards/agent-requests/kanban.db',
+            'kanban/boards/agent-requests-dev/kanban.db'])
+        args = self.verify_args(result)
+        args.strict_database_members = True
+        self.assertEqual(generation.verify_generation(args)['action'], 'verified')
+        self.assertEqual(self.backup('strict-capture', 24, '--strict-database-members')['action'], 'reused')
+        del receipt['required_database_members']
+        (self.backup_dir / 'hermes-home-strict-capture.json').write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(RuntimeError, 'does not cover strict database members'):
+            generation.verify_generation(args)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.backup('strict-capture', 24, '--strict-database-members')
+
     def test_same_size_corruption_is_not_reused(self) -> None:
         result = self.backup('corrupt')
         archive = self.backup_dir / str(result['archive'])
