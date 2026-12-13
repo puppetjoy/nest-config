@@ -317,7 +317,7 @@ nest::app::hermes::instances:
     stt_enabled: true
     stt_provider: 'voice-speech'
     stt_voice_speech_endpoint: 'https://voice-speech.eyrie'
-    stt_voice_speech_model: 'whisper-large-v3-turbo'
+    stt_voice_speech_model: 'whisper-medium'
     stt_voice_speech_language: 'en'
     stt_voice_speech_prompt: 'Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro'
     stt_voice_speech_temp: '0.0'
@@ -464,7 +464,7 @@ nest::app::hermes::instances:
     stt_enabled: true
     stt_provider: 'voice-speech'
     stt_voice_speech_endpoint: 'https://voice-speech.eyrie'
-    stt_voice_speech_model: 'whisper-large-v3-turbo'
+    stt_voice_speech_model: 'whisper-medium'
     stt_voice_speech_language: 'en'
     stt_voice_speech_prompt: 'Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro'
     stt_voice_speech_temp: '0.0'
@@ -649,7 +649,7 @@ nest::app::hermes::instances:
     stt_enabled: true
     stt_provider: 'voice-speech'
     stt_voice_speech_endpoint: 'https://voice-speech.eyrie'
-    stt_voice_speech_model: 'whisper-large-v3-turbo'
+    stt_voice_speech_model: 'whisper-medium'
     stt_voice_speech_language: 'en'
     stt_voice_speech_prompt: 'Beryl Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro'
     stt_voice_speech_temp: '0.0'
@@ -820,7 +820,7 @@ nest::app::hermes::instances:
     stt_enabled: true
     stt_provider: 'voice-speech'
     stt_voice_speech_endpoint: 'https://voice-speech.eyrie'
-    stt_voice_speech_model: 'whisper-large-v3-turbo'
+    stt_voice_speech_model: 'whisper-medium'
     stt_voice_speech_language: 'en'
     stt_voice_speech_prompt: 'Quill Joy Puppet Perforce Professional Services PDK Bolt Hiera eyaml Vagrant Hawk GitLab OpenVox customer support technical report'
     stt_voice_speech_temp: '0.0'

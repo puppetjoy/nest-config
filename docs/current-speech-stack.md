@@ -50,7 +50,7 @@ Shared defaults:
 - `voice_auto_tts: true`
 - `stt_provider: voice-speech`
 - `stt_voice_speech_endpoint: https://voice-speech.eyrie`
-- `stt_voice_speech_model: whisper-large-v3-turbo`
+- `stt_voice_speech_model: whisper-medium`
 - `tts_provider: voice-speech`
 - `tts_voice_speech_endpoint: https://voice-speech.eyrie`
 - `tts_voice_speech_model: kokoro`

@@ -87,7 +87,7 @@ resources:
             'ROUNDTRIP_PROMPT',
             'Joy—voice speech monitor. Talon and Star use voice-speech. Request recorded and task recorded.',
         )
-        STT_MODEL = os.environ.get('STT_MODEL', 'whisper-large-v3-turbo')
+        STT_MODEL = os.environ.get('STT_MODEL', 'whisper-medium')
         STT_PROMPT = os.environ.get('STT_PROMPT', 'Talon Star Eyrie KubeCM voice-speech Kokoro')
 
         def fail(message, **details):
@@ -338,7 +338,7 @@ resources:
                     - name: RESTART_WINDOW_SECONDS
                       value: "%{lookup('roundtrip_monitor_restart_window_seconds')}"
                     - name: STT_MODEL
-                      value: 'whisper-large-v3-turbo'
+                      value: 'whisper-medium'
                     - name: STT_PROMPT
                       value: 'Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro'
                   volumeMounts:
