@@ -22,7 +22,7 @@ class nest::app::hermes::service {
   }
   $broker_source_dir            = "${install_dir}/agent-request-broker"
   $pythonpath                   = "${source_dir}:${broker_source_dir}/src"
-  $hermes_home_dir              = "/home/${nest::user}/.hermes"
+  $hermes_home_dir              = $nest::app::hermes::managed_home
   $ca_bundle_file               = $nest::app::hermes::ca_bundle_file
   $systemd_user_dir        = "/home/${nest::user}/.config/systemd/user"
   $systemd_main_pid        = '$MAINPID'

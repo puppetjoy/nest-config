@@ -46,7 +46,7 @@ class nest::app::hermes::config {
   $patternkit_session_enabled       = $nest::app::hermes::patternkit_session_enabled
 
   $hermes_config_dir    = "/home/${nest::user}/.config/hermes"
-  $hermes_home_dir      = "/home/${nest::user}/.hermes"
+  $hermes_home_dir      = $nest::app::hermes::managed_home
   $profiles_dir         = "${hermes_home_dir}/profiles"
   $codex_auth_slots_dir = "${hermes_home_dir}/codex-auth"
   $codex_auth_manager_path = "${nest::app::hermes::install_dir}/bin/hermes-manage-codex-pool"
@@ -58,11 +58,16 @@ class nest::app::hermes::config {
     group  => $nest::user,
   }
 
-  file { $hermes_home_dir:
-    ensure => directory,
-    mode   => '0700',
-    owner  => $nest::user,
-    group  => $nest::user,
+  # The protected root, when staged, has its own root-owned declaration.
+  if $hermes_home_dir != '/var/lib/hermes/state' {
+    file { $hermes_home_dir:
+      ensure => directory,
+      mode   => '0700',
+      owner  => $nest::user,
+      group  => $nest::user,
+    }
+  } elsif !$nest::app::hermes::stage_co_located_state_root {
+    fail('The protected Hermes home must be provisioned before it is selected')
   }
 
   file { $profiles_dir:
@@ -319,6 +324,7 @@ class nest::app::hermes::config {
       stage_manager_templates    => $nest::app::hermes::stage_system_manager_templates and $nest::app::hermes::stage_kanban_storage,
       display_name               => $display_name,
       profile_icon               => $instance_profile_icon,
+      managed_home               => $hermes_home_dir,
       install_dir                => $nest::app::hermes::install_dir,
       ca_bundle_file             => $ca_bundle_file,
       user                       => $nest::user,

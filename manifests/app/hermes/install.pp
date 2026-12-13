@@ -1,5 +1,6 @@
 class nest::app::hermes::install {
   $install_dir       = $nest::app::hermes::install_dir
+  $hermes_home_dir  = $nest::app::hermes::managed_home
   $git_url           = $nest::app::hermes::git_url
   $git_ref           = $nest::app::hermes::git_ref
   $git_commit        = $nest::app::hermes::git_commit
@@ -246,7 +247,7 @@ class nest::app::hermes::install {
     ensure  => file,
     content => epp('nest/app/hermes/pm-python.sh.epp', {
       'install_dir' => $install_dir,
-      'home_dir'    => "/home/${nest::user}/.hermes",
+      'home_dir'    => $hermes_home_dir,
       'pm_enabled'  => $pm_enabled,
       'venv_dir'    => $venv_dir,
     }),
@@ -339,7 +340,7 @@ class nest::app::hermes::install {
       user        => $nest::user,
       environment => [
         "HOME=/home/${nest::user}",
-        "HERMES_HOME=/home/${nest::user}/.hermes",
+        "HERMES_HOME=${hermes_home_dir}",
         "HERMES_RUNTIME_DIR=${install_dir}/tools",
       ],
       path        => ['/bin', '/usr/bin', '/usr/sbin'],
@@ -596,7 +597,7 @@ class nest::app::hermes::install {
   $frontend_build = "${venv_python} ${install_dir}/bin/hermes-frontend-build"
   $frontend_env = [
     "HOME=/home/${nest::user}",
-    "HERMES_HOME=/home/${nest::user}/.hermes",
+    "HERMES_HOME=${hermes_home_dir}",
     "HERMES_RUNTIME_DIR=${install_dir}/tools",
   ]
 
@@ -688,6 +689,7 @@ class nest::app::hermes::install {
         'source_dir'        => $source_dir,
         'broker_source_dir' => $broker_source_dir,
         'profile'           => $wrapper_profile,
+        'managed_home'      => $hermes_home_dir,
         'user'              => $nest::user,
       }),
       require => Exec['install_hermes_agent'],
@@ -705,6 +707,7 @@ class nest::app::hermes::install {
         'source_dir'        => $source_dir,
         'broker_source_dir' => $broker_source_dir,
         'profile'           => $wrapper_profile,
+        'managed_home'      => $hermes_home_dir,
         'user'              => $nest::user,
         'dev_board'         => true,
       }),
