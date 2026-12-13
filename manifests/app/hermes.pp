@@ -91,6 +91,10 @@ class nest::app::hermes (
   Boolean                        $select_system_manager          = false,
   Boolean                        $stage_co_located_state_root    = false,
 ) {
+  # Keep a single managed root. Changing its value requires a coordinated
+  # migration of the runtime, external consumers and backup/restore.
+  $managed_home = "/home/${nest::user}/.hermes"
+
   case $facts['os']['family'] {
     'Gentoo': {
       if $maintenance_layout_enabled {

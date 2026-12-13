@@ -7,6 +7,7 @@ define nest::lib::hermes (
   Stdlib::Absolutepath $install_dir                = '/opt/hermes-agent',
   Stdlib::Absolutepath $ca_bundle_file             = '/etc/ssl/certs/ca-certificates.crt',
   String[1]            $user                       = 'joy',
+  Optional[String[1]]  $managed_home               = undef,
   String[1]            $gitlab_url                 = 'https://gitlab.joyfullee.me',
   Array[String[1]]     $gitlab_additional_hosts    = [],
   Any                  $gitlab_token               = undef,
@@ -124,7 +125,7 @@ define nest::lib::hermes (
     true    => "${install_dir}/bin/hermes-python",
     default => "${venv_dir}/bin/python",
   }
-  $hermes_home_dir                  = "/home/${user}/.hermes"
+  $hermes_home_dir                  = pick($managed_home, "/home/${user}/.hermes")
   $profiles_dir                     = "${hermes_home_dir}/profiles"
   $profile_dir                      = "${profiles_dir}/${profile}"
   $ssh_dir                          = "${profile_dir}/.ssh"
