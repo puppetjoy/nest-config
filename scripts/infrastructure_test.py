@@ -303,7 +303,19 @@ def capture():
     # Fail closed if a test GitLab build or worker is in progress.
     result = kubectl('exec', 'deploy/gitlab-toolbox', '-c', 'toolbox', '--',
                      'gitlab-rails', 'runner',
-                     'abort("active work") if Ci::Build.where(status: ["running", "pending", "preparing", "waiting_for_resource"]).exists? || Sidekiq::Workers.new.size > 0 || Sidekiq::Queue.all.sum(&:size) > 0; puts "idle"')
+                     '''
+abort("active builds") if Ci::Build.where(status: %w[running pending preparing waiting_for_resource]).exists?
+# GitLab 19.6 keeps one authorization poller alive even with no events.
+polling = false
+Sidekiq::Workers.new.each do |_, _, work|
+  payload = JSON.parse(work.fetch("payload"))
+  abort("active worker") unless !polling && payload.fetch("class") == "Authz::ProjectAuthorizations::RefreshWorker" &&
+    payload.fetch("args") == [Authz::ProjectAuthorizations::RefreshWorker::POLLING_SLOT]
+  polling = true
+end
+abort("queued work") if Sidekiq::Queue.all.sum(&:size) > 0 || Authz::ProjectAuthorizations::RefreshEvent.exists?
+puts "idle"
+''')
     assert result.strip() == 'idle'
     items = workloads()
     assert items and any(x['metadata']['name'] == 'rook-ceph-mon-a' for x in items)
