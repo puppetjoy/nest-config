@@ -2,7 +2,6 @@ class nest::base::openvpn {
   case $facts['os']['family'] {
     'Gentoo': {
       $openvpn_package_name = 'net-vpn/openvpn'
-      $openvpn_package_opts = undef
 
       File {
         owner => 'root',
@@ -219,7 +218,6 @@ class nest::base::openvpn {
 
     'Darwin': {
       $openvpn_package_name     = 'openvpn'
-      $openvpn_package_opts     = undef
       $openvpn_config_file      = '/opt/homebrew/etc/openvpn/openvpn.conf'
       $openvpn_config           = epp('nest/openvpn/config.epp')
       $openvpn_service_name     = 'openvpn'
@@ -232,15 +230,6 @@ class nest::base::openvpn {
         group  => 'admin',
         notify => Service[$openvpn_service_name],
       }
-    }
-
-    'windows': {
-      $openvpn_package_name     = 'openvpn'
-      $openvpn_package_opts     = ['--package-parameters', '"', '/Service', '/TapDriver', '"']
-      $openvpn_config_file      = 'C:/Program Files/OpenVPN/config-auto/nest.ovpn'
-      $openvpn_config           = epp('nest/openvpn/config.epp')
-      $openvpn_service_name     = 'OpenVPNService'
-      $openvpn_service_provider = undef
     }
   }
 
@@ -260,8 +249,7 @@ class nest::base::openvpn {
   }
 
   package { $openvpn_package_name:
-    ensure          => installed,
-    install_options => $openvpn_package_opts,
+    ensure => installed,
   }
   ->
   file { $openvpn_config_file:

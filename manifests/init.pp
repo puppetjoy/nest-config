@@ -227,16 +227,6 @@ class nest (
           provider => 'homebrew',
         }
       }
-
-      'windows': {
-        # Avoid dealing with ACLs
-        File { group => 'None' }
-        Concat { group => 'None' }
-
-        Package {
-          provider => 'chocolatey',
-        }
-      }
     }
   }
 

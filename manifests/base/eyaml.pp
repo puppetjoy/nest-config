@@ -60,29 +60,6 @@ class nest::base::eyaml {
         $eyaml_private_key = undef
       }
     }
-
-    'windows': {
-      $conf_dir = 'C:/tools/cygwin/etc/eyaml'
-
-      exec { 'gem-install-hiera-eyaml':
-        command     => shellquote(
-          'C:/tools/cygwin/bin/bash.exe', '-c',
-          '/usr/bin/gem install hiera-eyaml'
-        ),
-        environment => "HOME=/home/${nest::user}",
-        creates     => "C:/tools/cygwin/home/${nest::user}/bin/eyaml",
-        require     => Class['nest::base::ruby'],
-        before      => File[$conf_dir],
-      }
-
-      File {
-        mode  => '0644',
-        owner => 'Administrators',
-        group => 'None',
-      }
-
-      $eyaml_private_key = $nest::eyaml_private_key
-    }
   }
 
   $eyaml_conf = @(CONF)

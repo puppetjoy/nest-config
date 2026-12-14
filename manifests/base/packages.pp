@@ -88,19 +88,5 @@ class nest::base::packages {
         ensure => installed,
       }
     }
-
-    'windows': {
-      package { [
-        'cygutils-extra',
-        'netcat',
-        'procps-ng',
-        'tmux',
-        'vim',
-        'wget',
-      ]:
-        ensure   => installed,
-        provider => 'cygwin',
-      }
-    }
   }
 }

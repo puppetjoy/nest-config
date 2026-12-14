@@ -10,9 +10,7 @@ class nest::base::ssh {
   case $facts['os']['family'] {
     'Gentoo': {
       $package_name     = 'net-misc/openssh'
-      $package_provider = undef
       $sshdir           = '/etc/ssh'
-      $sshdir_unix      = '/etc/ssh'
       $ssh_config_file  = "${sshdir}/ssh_config.d/10-nest.conf"
       $service_name     = 'sshd'
       $service_ensure   = undef
@@ -55,9 +53,7 @@ class nest::base::ssh {
 
     'Darwin': {
       $package_name     = undef
-      $package_provider = undef
       $sshdir           = '/etc/ssh'
-      $sshdir_unix      = '/etc/ssh'
       $ssh_config_file  = "${sshdir}/ssh_config.d/10-nest.conf"
       $service_name     = 'com.openssh.sshd'
       $service_ensure   = running
@@ -68,64 +64,11 @@ class nest::base::ssh {
         mode  => '0644',
       }
     }
-
-    'windows': {
-      $package_name     = 'openssh'
-      $package_provider = 'cygwin'
-      $sshdir           = 'C:/tools/cygwin/etc'
-      $sshdir_unix      = '/etc'
-      $ssh_config_file  = "${sshdir}/ssh_config"
-      $service_name     = 'cygsshd'
-      $service_ensure   = running
-
-      File {
-        owner => 'Administrators',
-        group => 'None',
-        mode  => '0644',
-      }
-
-      exec { 'ssh-host-config':
-        command => shellquote(
-          'C:/tools/cygwin/bin/bash.exe', '-c',
-          'source /etc/profile && /usr/bin/ssh-host-config --yes'
-        ),
-        creates => 'C:/tools/cygwin/etc/sshd_config',
-        require => Package[$package_name],
-      }
-      ->
-      file { 'C:/tools/cygwin/etc/sshd_config':
-        # default mode
-      }
-      ->
-      File_line <| path == "${sshdir}/sshd_config" |>
-
-      file { 'C:/tools/cygwin/etc/ssh_known_hosts':
-        # default mode
-      }
-
-      windows_firewall::exception {
-        default:
-          ensure     => present,
-          protocol   => 'TCP',
-          local_port => 22,
-          action     => allow;
-        'nest-vpn-ssh':
-          display_name => 'Nest VPN SSH',
-          description  => 'Allow SSH from Nest VPN',
-          remote_ip    => '172.22.0.0/24';
-        'nest-secure-ssh':
-          display_name => 'Nest Secure SSH',
-          description  => 'Allow SSH from Nest secure network',
-          remote_ip    => '172.22.4.0/24',
-        ;
-      }
-    }
   }
 
   if $package_name {
     package { $package_name:
-      ensure   => installed,
-      provider => $package_provider,
+      ensure => installed,
     }
     $package_resource = Package[$package_name]
   } else {
@@ -139,9 +82,9 @@ class nest::base::ssh {
     ;
 
     'sshd_config-HostKey-ed25519':
-      after => "^#?HostKey ${sshdir_unix}/ssh_host_ecdsa_key$",
-      line  => "HostKey ${sshdir_unix}/ssh_host_ed25519_key",
-      match => "^#?HostKey ${sshdir_unix}/ssh_host_ed25519_key$",
+      after => "^#?HostKey ${sshdir}/ssh_host_ecdsa_key$",
+      line  => "HostKey ${sshdir}/ssh_host_ed25519_key",
+      match => "^#?HostKey ${sshdir}/ssh_host_ed25519_key$",
     ;
 
     'sshd_config-ChallengeResponseAuthentication':
@@ -178,10 +121,6 @@ class nest::base::ssh {
       content   => $nest::ssh_private_keys['host'],
       show_diff => false,
       notify    => Service[$service_name],
-    }
-
-    if $facts['os']['family'] == 'windows' {
-      Exec['ssh-host-config'] -> File["${sshdir}/ssh_host_ed25519_key"]
     }
   }
 

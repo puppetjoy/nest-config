@@ -50,40 +50,5 @@ class nest::gui::terminals {
         ensure => installed,
       }
     }
-
-    'windows': {
-      package { 'xterm':
-        ensure   => installed,
-        provider => 'cygwin',
-      }
-
-      package { 'alacritty':
-        ensure => installed,
-      }
-      ->
-      file {
-        # For mouse support and other modern conveniences
-        # See: https://github.com/alacritty/alacritty/issues/1663
-        default:
-          replace => false;
-        'C:/Program Files/Alacritty/conpty.dll':
-          source => 'https://github.com/wez/wezterm/raw/main/assets/windows/conhost/conpty.dll';
-        'C:/Program Files/Alacritty/OpenConsole.exe':
-          source => 'https://github.com/wez/wezterm/raw/main/assets/windows/conhost/OpenConsole.exe',
-        ;
-      }
-
-      # Link to dotfiles
-      file {
-        default:
-          owner => $nest::user;
-        "C:/Users/${nest::user}/AppData/Roaming/alacritty":
-          ensure => directory;
-        "C:/Users/${nest::user}/AppData/Roaming/alacritty/alacritty.toml":
-          ensure => link,
-          target => "C:/tools/cygwin/home/${nest::user}/.config/alacritty/alacritty.toml",
-        ;
-      }
-    }
   }
 }

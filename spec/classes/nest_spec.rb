@@ -35,7 +35,6 @@ describe 'nest' do
     'nest::base::scripts',
     'nest::base::ssh',
     'nest::base::sudo',
-    'nest::base::syslog',
     'nest::base::systemd',
     'nest::base::timesyncd',
     'nest::base::users',
@@ -79,29 +78,6 @@ describe 'nest' do
     'nest::gui::terminals',
     'nest::tool::bolt',
     'nest::tool::pdk',
-  ]
-
-  windows = [
-    'nest::base::certs',
-    'nest::base::chocolatey',
-    'nest::base::cygwin',
-    'nest::base::eyaml',
-    'nest::base::firewall',
-    'nest::base::git',
-    'nest::base::openvpn',
-    'nest::base::packages',
-    'nest::base::puppet',
-    'nest::base::qemu',
-    'nest::base::ruby',
-    'nest::base::ssh',
-    'nest::base::syslog',
-    'nest::base::users',
-    'nest::base::vmware',
-    'nest::gui::cursor',
-    'nest::gui::firefox',
-    'nest::gui::fonts',
-    'nest::gui::terminals',
-    'nest::gui::xorg',
   ]
 
   workstation = [
@@ -153,7 +129,7 @@ describe 'nest' do
           facts
         end
 
-        it_should_and_should_not_contain_classes(stage1 + stage2 + stage3, windows + workstation + mobile)
+        it_should_and_should_not_contain_classes(stage1 + stage2 + stage3, workstation + mobile)
 
         context 'with firmware required before mounting the real root' do
           let(:params) { { initramfs_firmware: ['/lib/firmware/i915/dg2_huc_gsc.bin'] } }
@@ -235,7 +211,7 @@ describe 'nest' do
             facts.merge({ build: 'stage0' })
           end
 
-          it_should_and_should_not_contain_classes(stage0, stage1 + stage2 + stage3 + windows + workstation + mobile - stage0)
+          it_should_and_should_not_contain_classes(stage0, stage1 + stage2 + stage3 + workstation + mobile - stage0)
         end
 
         context 'building stage1' do
@@ -243,7 +219,7 @@ describe 'nest' do
             facts.merge({ build: 'stage1' })
           end
 
-          it_should_and_should_not_contain_classes(stage1, stage2 + stage3 + windows + workstation + mobile)
+          it_should_and_should_not_contain_classes(stage1, stage2 + stage3 + workstation + mobile)
 
           { 'arm' => 'lib', 'amd64' => 'lib64', 'arm64' => 'lib64', 'riscv' => 'lib64' }.each do |architecture, libdir|
             context "with the #{architecture} native library directory" do
@@ -301,7 +277,7 @@ describe 'nest' do
             facts.merge({ build: 'stage2' })
           end
 
-          it_should_and_should_not_contain_classes(stage1 + stage2, stage3 + windows + workstation + mobile)
+          it_should_and_should_not_contain_classes(stage1 + stage2, stage3 + workstation + mobile)
 
           context 'and variant => workstation' do # rubocop:disable RSpec/EmptyExampleGroup
             let(:facts) do
@@ -321,7 +297,7 @@ describe 'nest' do
         end
 
         shared_examples 'stage3' do
-          it_should_and_should_not_contain_classes(stage1 + stage2 + stage3, windows + workstation + mobile)
+          it_should_and_should_not_contain_classes(stage1 + stage2 + stage3, workstation + mobile)
         end
 
         context 'building stage3' do
@@ -398,7 +374,7 @@ describe 'nest' do
             facts.merge({ build: 'bolt' })
           end
 
-          it_should_and_should_not_contain_classes(stage1 + ['nest::tool::bolt'], stage2 + stage3 + windows + workstation + mobile)
+          it_should_and_should_not_contain_classes(stage1 + ['nest::tool::bolt'], stage2 + stage3 + workstation + mobile)
         end
 
         context 'building pdk' do # rubocop:disable RSpec/EmptyExampleGroup
@@ -406,7 +382,7 @@ describe 'nest' do
             facts.merge({ build: 'pdk' })
           end
 
-          it_should_and_should_not_contain_classes(stage1 + ['nest::tool::pdk'], stage2 + stage3 + windows + workstation + mobile)
+          it_should_and_should_not_contain_classes(stage1 + ['nest::tool::pdk'], stage2 + stage3 + workstation + mobile)
         end
 
         context 'building r10k' do # rubocop:disable RSpec/EmptyExampleGroup
@@ -414,7 +390,7 @@ describe 'nest' do
             facts.merge({ build: 'r10k' })
           end
 
-          it_should_and_should_not_contain_classes(stage1 + ['nest::tool::r10k'], stage2 + stage3 + windows + workstation + mobile)
+          it_should_and_should_not_contain_classes(stage1 + ['nest::tool::r10k'], stage2 + stage3 + workstation + mobile)
         end
       end
 
@@ -436,15 +412,6 @@ describe 'nest' do
         end
 
         it_should_and_should_not_contain_classes(darwin, stage1 + stage2 + stage3 + workstation + mobile)
-      end
-
-    when %r{^windows-}
-      context 'on Windows' do # rubocop:disable RSpec/EmptyExampleGroup
-        let(:facts) do
-          facts
-        end
-
-        it_should_and_should_not_contain_classes(windows, stage1 + stage2 + stage3 + workstation + mobile)
       end
     end
   end

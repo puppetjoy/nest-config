@@ -27,7 +27,6 @@ nest::classes:
   - 'nest::base::scripts'
   - 'nest::base::ssh'
   - 'nest::base::sudo'
-  - 'nest::base::syslog'
   - 'nest::base::systemd'
   - 'nest::base::timesyncd'
   - 'nest::base::users'

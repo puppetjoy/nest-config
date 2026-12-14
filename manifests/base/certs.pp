@@ -82,31 +82,5 @@ class nest::base::certs {
         require => File[$cert_file],
       }
     }
-
-    'windows': {
-      $cert_file = 'C:/tools/cygwin/etc/pki/ca-trust/source/anchors/eyrie.crt'
-
-      file { $cert_file:
-        mode   => '0644',
-        owner  => 'Administrators',
-        group  => 'None',
-        source => 'puppet:///modules/nest/certs/eyrie.crt',
-      }
-      ~>
-      exec { 'update-ca-trust':
-        command     => shellquote(
-          'C:/tools/cygwin/bin/bash.exe', '-c',
-          'source /etc/profile && /usr/bin/update-ca-trust'
-        ),
-        refreshonly => true,
-      }
-
-      exec { 'certutil-addstore-root':
-        command  => "C:/Windows/System32/certutil.exe -addstore Root ${cert_file}",
-        unless   => "if ((C:/Windows/System32/certutil.exe -verify ${cert_file} | Select-String -Pattern UNTRUSTED).Length -gt 0) { exit 1 }",
-        require  => File[$cert_file],
-        provider => powershell,
-      }
-    }
   }
 }

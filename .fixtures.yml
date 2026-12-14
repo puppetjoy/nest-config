@@ -4,7 +4,6 @@ fixtures:
     stdlib: 'puppetlabs/stdlib'
     concat: 'puppetlabs/concat'
     augeas_core: 'puppetlabs/augeas_core'
-    chocolatey: 'puppetlabs/chocolatey'
     cron_core: 'puppetlabs/cron_core'
     host_core: 'puppetlabs/host_core'
     inifile: 'puppetlabs/inifile'
@@ -14,14 +13,10 @@ fixtures:
     augeasproviders_core: 'puppet/augeasproviders_core'
     augeasproviders_sysctl: 'puppet/augeasproviders_sysctl'
     mysql: 'puppetlabs/mysql'
-    powershell: 'puppetlabs/powershell'
     nodejs: 'puppet/nodejs'
-    windows_env: 'puppet/windows_env'
-    windows_firewall: 'puppet/windows_firewall'
     puppet: 'theforeman/puppet'
     extlib: 'puppet/extlib'
     systemd: 'puppet/systemd'
-    registry: 'puppetlabs/registry'
   repositories:
     vcsrepo: 'https://gitlab.joyfullee.me/nest/forks/puppet-vcsrepo.git'
     firewalld:
