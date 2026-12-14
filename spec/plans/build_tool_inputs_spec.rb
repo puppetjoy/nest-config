@@ -120,7 +120,8 @@ RSpec.describe 'Generic tool frozen inputs and candidate publication' do
 
   it 'preserves a legacy refresh and explicit publication tag' do
     allow_any_command
-    expect_command("podman create --env=GOTOOLCHAIN=local --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-repos:/var/db/repos  registry.example/nest/tools/llama.cpp:retained sleep infinity\n")
+    expect_command('podman create --env=GOTOOLCHAIN=local --init --name=fixture --pull=always --volume=/nest:/nest  ' \
+                   "--volume=fixture-repos:/var/db/repos  registry.example/nest/tools/llama.cpp:retained sleep infinity\n")
     expect_command('podman commit --change CMD=/bin/zsh fixture registry.example/nest/tools/llama.cpp:retained')
     expect_command('podman push registry.example/nest/tools/llama.cpp:retained')
     expect(run_plan('nest::build::tool', options.merge('candidate' => nil, 'from_image' => nil, 'repo_revisions' => nil,

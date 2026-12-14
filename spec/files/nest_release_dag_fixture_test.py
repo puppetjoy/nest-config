@@ -69,7 +69,7 @@ class ReleaseDagFixtureTest(unittest.TestCase):
 
     def test_all_existing_jobs_suppressed_even_with_malformed_fixture(self):
         for name, job in self.config.items():
-            if not isinstance(job, dict) or name in ('default',) or name.startswith('.'):
+            if not isinstance(job, dict) or name in ('default', 'variables') or name.startswith('.'):
                 continue
             if job.get('extends') == '.all-branch-ci':
                 rules = self.config['.all-branch-ci']['rules']
