@@ -24,10 +24,229 @@ index fe8d9e5..650f279 100644
  }
 
  void prepare_host_graph_plan(const ExecutionContext & execution_context, ggml_cgraph * graph, HostGraphPlan & plan) {
+diff --git a/src/models/kokoro_tts/frontend.cpp b/src/models/kokoro_tts/frontend.cpp
+index 28447a5..2cd6845 100644
+--- a/src/models/kokoro_tts/frontend.cpp
++++ b/src/models/kokoro_tts/frontend.cpp
+@@ -38,7 +38,7 @@ std::string resolve_language_code_alias(const std::string & value) {
+     for (const auto & pair : std::vector<std::pair<std::string, std::string>>{
+         {"e", "e"}, {"es", "e"}, {"es-es", "e"}, {"f", "f"}, {"fr", "f"}, {"fr-fr", "f"},
+         {"h", "h"}, {"hi", "h"}, {"hi-in", "h"}, {"i", "i"}, {"it", "i"}, {"it-it", "i"},
+-        {"j", "j"}, {"ja", "j"}, {"ja-jp", "j"}, {"p", "p"}, {"pt", "p"}, {"pt-br", "p"},
++        {"p", "p"}, {"pt", "p"}, {"pt-br", "p"},
+         {"z", "z"}, {"zh", "z"}, {"zh-cn", "z"}, {"cmn", "z"}})
+         if (normalized == pair.first) return pair.second;
+     throw std::runtime_error("unsupported Kokoro language: " + value);
+diff --git a/src/models/kokoro_tts/g2p_multilingual.cpp b/src/models/kokoro_tts/g2p_multilingual.cpp
+index f6e4ee2..5429d09 100644
+--- a/src/models/kokoro_tts/g2p_multilingual.cpp
++++ b/src/models/kokoro_tts/g2p_multilingual.cpp
+@@ -35,50 +35,6 @@ std::string spaces(const std::string & s) {
+     return start == std::string::npos ? "" : out.substr(start, out.find_last_not_of(' ') - start + 1);
+ }
+
+-class Library {
+-#ifdef _WIN32
+-    HMODULE handle_ = nullptr;
+-#else
+-    void * handle_ = nullptr;
+-#endif
+-public:
+-    Library(const char * env, const char * windows_name, const char * unix_name) {
+-        const char * override_path = std::getenv(env);
+-#ifdef _WIN32
+-        std::filesystem::path path;
+-        if (override_path && *override_path) path = std::filesystem::u8path(override_path);
+-        else {
+-            std::wstring exe(32768, L'\0');
+-            const auto n = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
+-            if (!n || n >= exe.size()) throw std::runtime_error("Cannot locate the audio.cpp executable");
+-            exe.resize(n);
+-            path = std::filesystem::path(exe).parent_path() / windows_name;
+-        }
+-        handle_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+-#else
+-        (void) windows_name;
+-        handle_ = dlopen(override_path && *override_path ? override_path : unix_name, RTLD_NOW | RTLD_LOCAL);
+-#endif
+-        if (!handle_) throw std::runtime_error(std::string("Missing Kokoro pronunciation library; set ") + env);
+-    }
+-    ~Library() {
+-#ifdef _WIN32
+-        if (handle_) FreeLibrary(handle_);
+-#else
+-        if (handle_) dlclose(handle_);
+-#endif
+-    }
+-    template<class F> F symbol(const char * name) {
+-#ifdef _WIN32
+-        auto p = GetProcAddress(handle_, name);
+-#else
+-        auto p = dlsym(handle_, name);
+-#endif
+-        if (!p) throw std::runtime_error(std::string("Missing pronunciation API: ") + name);
+-        return reinterpret_cast<F>(p);
+-    }
+-};
+-
+ /// Phonemizes through eSpeak and returns its output WITH the tie characters intact, so that a
+ /// caller can still see `a^ɪ` and `ə^l` as units. The two mapping arms below both need that:
+ /// upstream applies its tables to eSpeak's raw output, not to an already-collapsed string.
+@@ -251,125 +207,9 @@ std::string normalize_numbers(const std::string & text, bool ja) {
+
+ struct MultilingualG2P::Impl {
+     std::filesystem::path root;
+-    mutable std::once_flag ja_once, zh_once;
+-    mutable std::unordered_map<U, U> kana;
+-    mutable std::set<std::string> ja_words;
++    mutable std::once_flag zh_once;
+     mutable Value zh;
+     explicit Impl(std::filesystem::path path) : root(std::move(path)) {}
+-    void load_ja() const {
+-        std::call_once(ja_once, [&] {
+-            const auto g2p_path = root / "g2p/ja.json";
+-            if (!std::filesystem::is_regular_file(g2p_path)) {
+-                throw std::runtime_error(
+-                    "Kokoro Japanese G2P resources are not bundled in this GGUF; "
+-                    "re-export the model with --embed-multilingual-resources to use Japanese voices");
+-            }
+-            const auto unidic_path = root / "unidic";
+-            if (!std::filesystem::is_regular_file(unidic_path / "dicrc")) {
+-                throw std::runtime_error(
+-                    "Kokoro UniDic resources are not bundled in this GGUF; "
+-                    "re-export the model with --embed-multilingual-resources to use Japanese voices");
+-            }
+-            auto value = engine::io::json::parse_file(g2p_path);
+-            for (const auto & [k, v] : value.require("kana").as_object()) kana.emplace(engine::text::utf8_to_utf32(k), engine::text::utf8_to_utf32(v.as_string()));
+-            for (const auto & v : value.require("words").as_array()) ja_words.insert(v.as_string());
+-        });
+-    }
+-    std::string japanese(const std::string & text) const {
+-        load_ja();
+-        static Library lib("AUDIOCPP_MECAB_LIBRARY", "libmecab.dll", "libmecab.so.2");
+-        auto create = lib.symbol<void * (*)(int, char **)>("mecab_new");
+-        auto destroy = lib.symbol<void (*)(void *)>("mecab_destroy");
+-        // Prefix of MeCab's stable C node ABI; later cost fields are not accessed.
+-        struct Node {
+-            Node * prev; Node * next; Node * enext; Node * bnext;
+-            void * rpath; void * lpath;
+-            const char * surface; const char * feature;
+-            unsigned int id;
+-            unsigned short length, rlength, rcAttr, lcAttr, posid;
+-            unsigned char char_type, stat;
+-        };
+-        auto parse = lib.symbol<const Node * (*)(void *, const char *)>("mecab_sparse_tonode");
+-        auto error = lib.symbol<const char * (*)(void *)>("mecab_strerror");
+-        std::vector<std::string> args = {"mecab", "-r", (root / "unidic/dicrc").u8string(),
+-            "-d", (root / "unidic").u8string()};
+-        std::vector<char *> argv; for (auto & arg : args) argv.push_back(arg.data());
+-        void * tagger = create(static_cast<int>(argv.size()), argv.data());
+-        if (!tagger) throw std::runtime_error(std::string("Cannot load Japanese dictionary: ") + error(nullptr));
+-        struct End { void * p; void (*fn)(void *); ~End() { fn(p); } } end{tagger, destroy};
+-        const auto normalized = normalize_numbers(text, true);
+-        const Node * result = parse(tagger, normalized.c_str());
+-        if (!result) throw std::runtime_error("Japanese tokenization failed");
+-        struct Word { std::string surface; U reading; int type; };
+-        std::vector<Word> words;
+-        for (auto * node = result; node; node = node->next) {
+-            if (node->stat >= 2) continue;
+-            std::string surface(node->surface, node->length);
+-            auto fields = split(node->feature, ',');
+-            auto reading_field = [&](size_t index) {
+-                return index < fields.size() ? fields[index] : std::string{};
+-            };
+-            auto pron = reading_field(9); if (pron.empty()) pron = reading_field(17);
+-            if (pron.empty()) pron = surface;
+-            if (pron == "*") continue; // UniDic's no-pronunciation marker, as in Misaki.
+-            U reading = engine::text::utf8_to_utf32(pron);
+-            for (auto & c : reading) if (text::katakana_with_hiragana_offset.contains(c)) c -= 0x60;
+-            int type = node->char_type;
+-            words.push_back({surface, std::move(reading), type == 7 || node->stat == 0 ? 6 : type});
+-        }
+-        // Preserve Misaki's lexical grouping before inserting spaces.
+-        for (size_t i = 0; i < words.size(); ++i) {
+-            std::string combined; size_t last = i;
+-            for (size_t j = i; j < words.size() && words[j].type == words[i].type; ++j) {
+-                combined += words[j].surface;
+-                if (ja_words.count(combined)) last = j;
+-            }
+-            while (last > i) {
+-                words[i].surface += words[i + 1].surface;
+-                words[i].reading += words[i + 1].reading;
+-                words.erase(words.begin() + i + 1); --last;
+-            }
+-        }
+-        auto mapping = [&](const U & key) { auto it = kana.find(key); return it == kana.end() ? U{} : it->second; };
+-        U output;
+-        for (const auto & w : words) {
+-            U phonemes;
+-            auto surface = engine::text::utf8_to_utf32(w.surface);
+-            bool ascii = std::all_of(surface.begin(), surface.end(), [](char32_t c) { return c < 128; });
+-            if (ascii) phonemes = surface;
+-            else if (w.type != 6 && w.type != 3) continue;
+-            else for (size_t i = 0; i < w.reading.size(); ++i) {
+-                auto c = w.reading[i]; U key(1, c);
+-                auto prev = i ? w.reading.substr(i - 1, 2) : U{};
+-                auto next = w.reading.substr(i, 2);
+-                if (prev.size() == 2 && kana.count(prev)) { phonemes += mapping(prev); continue; }
+-                if (next.size() == 2 && kana.count(next)) continue;
+-                if (c == U'ー') { phonemes += U"ː"; continue; }
+-                if (c == U'っ') { phonemes += U"ʔ"; continue; }
+-                if (c == U'ん') {
+-                    auto after = i + 1 < w.reading.size() ? mapping(w.reading.substr(i + 1, 1)) : U{};
+-                    phonemes += after.empty() ? U"ɴ" : U(U"mpb").find(after[0]) != U::npos ? U"m" :
+-                        U(U"kɡ").find(after[0]) != U::npos ? U"ŋ" : U(U"ɲʨʥ").find(after[0]) != U::npos ? U"ɲ" :
+-                        U(U"ntdɾz").find(after[0]) != U::npos ? U"n" : U"ɴ";
+-                    continue;
+-                }
+-                if (U(U"ゃゅょぁぃぅぇぉ").find(c) != U::npos) continue;
+-                auto ps = mapping(key);
+-                if (ps.empty() && c != U' ' && c != 0x3099 && c != 0x309a)
+-                    throw std::runtime_error("Japanese pronunciation missing for: " + engine::text::utf32_to_utf8(key));
+-                phonemes += ps;
+-            }
+-            if (phonemes.empty()) continue;
+-            if (phonemes.size() == 1 && U(U"]).,?!:").find(phonemes[0]) != U::npos)
+-                while (!output.empty() && output.back() == U' ') output.pop_back();
+-            output += phonemes;
+-            if (!(phonemes.size() == 1 && U(U"([“").find(phonemes[0]) != U::npos)) output += U' ';
+-        }
+-        auto out = spaces(engine::text::utf32_to_utf8(output));
+-        replace(out, "(", u8"«"); replace(out, ")", u8"»");
+-        return out;
+-    }
+-
+     std::string chinese(const std::string & text) const {
+         std::call_once(zh_once, [&] {
+             const auto g2p_path = root / "g2p/zh.json";
+@@ -481,7 +321,6 @@ struct MultilingualG2P::Impl {
+ MultilingualG2P::MultilingualG2P(const std::filesystem::path & root) : impl_(std::make_unique<Impl>(root)) {}
+ MultilingualG2P::~MultilingualG2P() = default;
+ std::string MultilingualG2P::phonemize(const std::string & text, const std::string & language) const {
+-    if (language == "j") return impl_->japanese(text);
+     if (language == "z") return impl_->chinese(text);
+     static const std::map<std::string, std::string> langs = {{"a", "en-us"}, {"b", "en"},
+         {"e", "es"}, {"f", "fr-fr"}, {"h", "hi"}, {"i", "it"}, {"p", "pt-br"}};
+@@ -493,4 +332,4 @@ std::string MultilingualG2P::phonemize(const std::string & text, const std::stri
+     }
+     return espeak_text(text, it->second, impl_->root);
+ }
+-}
++}
+\ No newline at end of file
 diff --git a/src/models/kokoro_tts/session.cpp b/src/models/kokoro_tts/session.cpp
-index b3d8ad0..e8851d3 100644
+index b3d8ad0..6913207 100644
 --- a/src/models/kokoro_tts/session.cpp
 +++ b/src/models/kokoro_tts/session.cpp
+@@ -37,7 +37,7 @@ constexpr const char * kModelName = "Kokoro TTS";
+ // Chinese and Japanese phonemize to several symbols per character, so a 240-character chunk exceeds the 510-symbol
+ // input limit (Chinese does from about 150 characters) and the request fails. 100 characters leave room for denser text.
+ int64_t default_text_chunk_size(const KokoroFrontendSessionState & state) {
+-    return state.language_code == "z" || state.language_code == "j" ? 100 : kDefaultTextChunkSize;
++    return state.language_code == "z" ? 100 : kDefaultTextChunkSize;
+ }
+
+ }  // namespace
 @@ -731,6 +731,11 @@ runtime::TaskResult KokoroTTSSession::synthesize(const runtime::TaskRequest & re
              }
          });
