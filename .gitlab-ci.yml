@@ -44,7 +44,7 @@ stages:
 
 'Validate':
   extends: .all-branch-ci
-  image: 'registry.gitlab.joyfullee.me/nest/tools/pdk@sha256:7a4e1fcb8b186055e35c232af8273997023839246f712408178d8e725a134673'
+  image: 'registry.gitlab.joyfullee.me/nest/tools/pdk@sha256:d6eb35eb736a5be1cc2b11f4ef3f8fe1ca2f8473c8ad8caf5dd49f1902959da7'
   stage: 'Test'
   script:
     - 'pdk validate'
@@ -52,7 +52,7 @@ stages:
 
 'Unit Test':
   extends: .all-branch-ci
-  image: 'registry.gitlab.joyfullee.me/nest/tools/pdk@sha256:7a4e1fcb8b186055e35c232af8273997023839246f712408178d8e725a134673'
+  image: 'registry.gitlab.joyfullee.me/nest/tools/pdk@sha256:d6eb35eb736a5be1cc2b11f4ef3f8fe1ca2f8473c8ad8caf5dd49f1902959da7'
   stage: 'Test'
   script:
     - 'PARALLEL_TEST_PROCESSORS=8 pdk test unit --parallel'
