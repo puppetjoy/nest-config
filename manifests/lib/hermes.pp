@@ -1,5 +1,6 @@
 define nest::lib::hermes (
   String[1]            $profile                    = $title,
+  Boolean              $shared_gateway             = false,
   Boolean              $select_system_manager      = false,
   Boolean              $stage_manager_templates    = false,
   String[1]            $display_name               = $title,
@@ -1245,7 +1246,7 @@ define nest::lib::hermes (
     }
   }
 
-  if $gateway_enabled and !$select_system_manager {
+  if $gateway_enabled and !$select_system_manager and !$shared_gateway {
     $gateway_linger_resource = $facts['is_container'] ? {
       true    => File["/var/lib/systemd/linger/${user}"],
       default => Loginctl_user[$user],
@@ -1266,7 +1267,17 @@ define nest::lib::hermes (
     }
   }
 
-  if $gateway_enabled {
+  if $shared_gateway {
+    $profile_inputs = [
+      $hermes_env_change_resource,
+      File[$hermes_managed_config_path],
+      File[$hermes_honcho_config_path],
+      Exec["configure_hermes_managed_config_${profile}"],
+    ] + $glab_config_subscribe + $kubeconfig_subscribe
+    $profile_inputs ~> Exec['restart_hermes_host_gateway']
+  }
+
+  if $gateway_enabled and !$shared_gateway {
     $gateway_refresh_command = $select_system_manager ? {
       true    => "/usr/bin/systemctl try-restart hermes-gateway@${profile}.service",
       default => "/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) ${install_dir}/bin/hermes-systemd-user-refresh hermes-gateway@${profile}.service 300'",
