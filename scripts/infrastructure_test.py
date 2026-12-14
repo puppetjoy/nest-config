@@ -365,7 +365,8 @@ def stop(state):
     wait_stopped(databases)
     inventory()
     clean()
-    sessions = json.loads(ceph('tell', 'mds.ceph-test-filesystem-a', 'client', 'ls', '-f', 'json'))
+    # Standby replay lacks the manager's authenticated identity. Query active rank 0.
+    sessions = json.loads(ceph('tell', 'mds.ceph-test-filesystem:0', 'client', 'ls', '-f', 'json'))
     managers = {p['metadata']['name'] for p in get('pod')['items'] if p['metadata'].get('labels', {}).get('app') == 'rook-ceph-mgr'}
     assert all(s.get('auth_name', {}).get('type') == 16 and s.get('client_metadata', {}).get('hostname') in managers and not s.get('requests_in_flight') for s in sessions), 'External CephFS clients remain mounted'
     images = json.loads(kubectl('exec', 'deploy/rook-ceph-tools', '--', 'rbd', 'ls', 'ceph-test-blockpool', '--format', 'json'))
