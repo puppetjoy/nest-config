@@ -1,0 +1,58 @@
+# @summary Build the Gufo inference server for Owl's Strix Halo GPU.
+class nest::tool::gufo (
+  Pattern[/\A[0-9a-f]{40}\z/] $revision,
+) {
+  nest::lib::package { [
+    'dev-build/cmake',
+    'dev-build/ninja',
+    'dev-lang/rust-bin',
+    'dev-libs/icu',
+    'dev-util/hip',
+    'dev-util/hipcc',
+    'media-libs/libwebp',
+    'sci-libs/hipBLAS',
+    'sci-libs/hipBLASLt',
+    'sci-libs/hipCUB',
+    'sci-libs/rocBLAS',
+  ]:
+    ensure => installed,
+    before => Nest::Lib::Build['gufo'],
+  }
+
+  nest::lib::src_repo { '/usr/src/gufo':
+    url => 'https://github.com/gufo-org/gufo.git',
+    ref => $revision,
+  }
+  ~>
+  nest::lib::build { 'gufo':
+    dir     => '/usr/src/gufo',
+    distcc  => false,
+    command => [
+      "test $(git rev-parse HEAD) = ${revision}",
+      ['cmake -S . -B build -G Ninja',
+        '-DCMAKE_BUILD_TYPE=Release',
+        '-DCMAKE_HIP_ARCHITECTURES=gfx1151',
+        '-DENGINE_ENABLE_HIP=ON',
+        '-DGUFO_EXTENSIONS=qwen4_35b_a3b',
+        '-DGUFO_RELEASE_VERSION=0.42.0',
+        "-DGUFO_REVISION=${revision}",
+      ].join(' '),
+      'cmake --build build --target gufo',
+      'build/gufo --version',
+    ],
+  }
+
+  file { '/usr/local/bin/gufo':
+    ensure  => file,
+    source  => '/usr/src/gufo/build/gufo',
+    mode    => '0755',
+    require => Nest::Lib::Build['gufo'],
+  }
+
+  file { '/usr/src/gufo/build':
+    ensure  => absent,
+    force   => true,
+    recurse => true,
+    require => File['/usr/local/bin/gufo'],
+  }
+}
