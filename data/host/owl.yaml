@@ -164,11 +164,12 @@ nest::app::hermes::instances:
     profile_icon: '🦉'
     model_provider: 'openai-codex'
     # Canonical Codex IDs resolve the authenticated maximum context in Hermes.
-    model_name: 'gpt-6.2-sol'
+    model_name: 'gpt-6.3-astra'
+    delegation_model: 'gpt-6.3-astra'
     auxiliary_compress_model: 'gpt-6-luna-900k'
     model_base_url: 'https://chatgpt.com/backend-api/codex'
     compression_thresholds:
-      'openai-codex:gpt-6.2-sol': 0.98
+      'openai-codex:gpt-6.3-astra': 0.98
     compression_tokens: 840000
     responses_threshold: 800000
     compression_message_limit: 5000
@@ -288,7 +289,7 @@ nest::app::hermes::instances:
       integrations: ['agent_requests']
       model:
         provider: 'openai-codex'
-        model: 'gpt-6.2-sol'
+        model: 'gpt-6.3-astra'
         base_url: 'https://chatgpt.com/backend-api/codex'
         api_mode: 'codex_responses'
     dashboard_enabled: true
