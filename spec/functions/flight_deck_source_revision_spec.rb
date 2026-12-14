@@ -91,6 +91,17 @@ describe 'nest::kubernetes::flight_deck_source_revision' do
       expect(mounts).to include('name' => 'hermes-profile', 'mountPath' => '/hermes/profiles', 'readOnly' => true)
     end
 
+    it 'binds only the corresponding board log directory for each release' do
+      ['', '-dev'].each do |suffix|
+        file = File.join(root, "data/kubernetes/service/flight-deck#{suffix}.yaml")
+        allow(YAML).to receive(:safe_load_file).with(file).and_call_original
+        service = YAML.safe_load_file(file)
+        logs = "/home/joy/.hermes/kanban/boards/agent-requests#{suffix}/logs"
+        expect(service.fetch('flight_deck_board_mounts')).to include('name' => 'worker-logs', 'mountPath' => logs, 'readOnly' => true)
+        expect(service.fetch('flight_deck_board_volumes')).to include('name' => 'worker-logs', 'hostPath' => { 'path' => logs, 'type' => 'Directory' })
+      end
+    end
+
     it 'checks out and records the exact accepted source even when main has advanced' do
       output, status = checkout(accepted)
       expect(status.success?).to be(true), output
