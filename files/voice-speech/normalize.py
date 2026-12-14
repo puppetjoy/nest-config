@@ -8,7 +8,6 @@ VOICE_LANG_CODES = {
     'ff': 'f',
     'hf': 'h', 'hm': 'h',
     'if': 'i', 'im': 'i',
-    'jf': 'j', 'jm': 'j',
     'pf': 'p', 'pm': 'p',
     'zf': 'z', 'zm': 'z',
 }

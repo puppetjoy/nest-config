@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 from normalize import RECOMMENDED_VOICES, VOICE_LANG_CODES, normalize_for_tts
 
 VOICES = Path(__file__).with_name('voices.txt').read_text().split()
-LANG = dict(a='en-us', b='en-gb', e='es', f='fr-fr', h='hi', i='it', j='ja', p='pt-br', z='zh')
+LANG = dict(a='en-us', b='en-gb', e='es', f='fr-fr', h='hi', i='it', p='pt-br', z='zh')
 MODEL = 'whisper-large-v3-turbo'
 workers = {}
 evidence = {}

@@ -36,11 +36,6 @@ hm_omega
 hm_psi
 if_sara
 im_nicola
-jf_alpha
-jf_gongitsune
-jf_nezumi
-jf_tebukuro
-jm_kumo
 pf_dora
 pm_alex
 pm_santa
