@@ -5,6 +5,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,45 @@ CERTIFIED = '8199b2592b3ad4efd5c7ad8fcf861cffc5514b17'
 
 def git(repo, *args):
     return manager.git(repo, *args)
+
+
+@unittest.skipUnless(shutil.which('uv'), 'requires uv')
+class ExportTests(unittest.TestCase):
+    def test_locked_export_checks_inputs_and_output_without_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            metadata = project / 'pyproject.toml'
+            metadata.write_text('[project]\nname="fixture"\nversion="1"\nrequires-python=">=3.10"\n')
+            subprocess.run(['uv', 'lock', '--offline', '--project', tmp], check=True)
+            output = project / 'requirements.txt'
+            helper = [sys.executable, str(ROOT / 'files/app/hermes/hermes-export.py')]
+            args = [str(output), 'uv', 'export', '--project', tmp, '--locked', '--offline']
+
+            def current():
+                return subprocess.run(helper + ['--check'] + args).returncode == 0
+
+            self.assertFalse(current())
+            subprocess.run(helper + args, check=True)
+            original = output.read_bytes()
+            self.assertEqual(original.partition(b'\n')[2], subprocess.check_output(args[1:]))
+            mtime = output.stat().st_mtime_ns
+            self.assertTrue(current())
+            self.assertTrue(current())
+            self.assertEqual(output.stat().st_mtime_ns, mtime)
+            output.write_bytes(original + b'bad\n')
+            self.assertFalse(current())
+            output.write_bytes(original)
+            args.append('--no-hashes')
+            self.assertFalse(current())
+            args.pop()
+            metadata.write_text(metadata.read_text() + 'dependencies=["missing-fixture"]\n')
+            self.assertFalse(current())
+            self.assertNotEqual(subprocess.run(helper + args, capture_output=True).returncode, 0)
+            self.assertEqual(output.read_bytes(), original)
+            metadata.write_text(metadata.read_text().split('dependencies=')[0])
+            self.assertTrue(current())
+            (project / 'uv.lock').write_text('invalid')
+            self.assertFalse(current())
 
 
 class SourceSyncTests(unittest.TestCase):
@@ -64,6 +104,35 @@ class SourceSyncTests(unittest.TestCase):
         self.assertEqual((self.repo / 'tools/private-local-tool.py').read_text(), 'unknown untracked: preserve\n')
         self.assertFalse((self.repo / '.git/nest-source-transition.json').exists())
         self.assertEqual(git(self.repo, 'diff', '--cached', '--name-only'), '')
+
+    def test_read_only_probe_tracks_remote_pin_and_dirty_state(self):
+        def current(*extra):
+            return subprocess.run([sys.executable, str(manager.__file__), str(self.repo), 'nest', '--check', *extra]).returncode == 0
+
+        self.assertFalse(current())
+        manager.sync(self.repo, 'nest')
+        before = {f: f.lstat().st_mtime_ns for f in self.repo.rglob('*')}
+        self.assertTrue(current())
+        self.assertTrue(current())
+        self.assertEqual(before, {f: f.lstat().st_mtime_ns for f in self.repo.rglob('*')})
+        git(self.origin, 'commit', '--allow-empty', '-m', 'new tip')
+        self.assertFalse(current())
+        self.assertEqual(git(self.repo, 'rev-parse', 'origin/nest'), self.target)
+        manager.sync(self.repo, 'nest', self.legacy)
+        self.assertTrue(current('--commit', self.legacy))
+        self.assertFalse(current())
+        (self.repo / 'core.py').write_text('local edit')
+        self.assertFalse(current('--commit', self.legacy))
+        self.assert_preserved(self.legacy)
+
+    def test_release_probe_compares_tag_objects_not_peeled_commits(self):
+        git(self.origin, 'tag', '-a', 'v1', '-m', 'release')
+        self.assertFalse(manager.tags_current(self.repo, str(self.origin)))
+        git(self.repo, 'fetch', '--no-tags', str(self.origin), 'refs/tags/v*:refs/tags/v*')
+        git(self.repo, 'tag', 'vlocal')
+        self.assertTrue(manager.tags_current(self.repo, str(self.origin)))
+        git(self.origin, 'tag', '-f', 'v1')
+        self.assertFalse(manager.tags_current(self.repo, str(self.origin)))
 
     def test_upgrade_repeat_rolling_update_and_explicit_rollback(self):
         manager.sync(self.repo, 'nest')
@@ -223,10 +292,10 @@ class SourceSyncTests(unittest.TestCase):
         git(real, 'checkout', '--detach', LEGACY)
         # Local fixture origin only; never fetch the installed runtime's remote.
         git(real, 'update-ref', 'refs/remotes/origin/nest', CERTIFIED)
-        git(real, 'config', 'remote.origin.fetch', '+refs/heads/fixture-nest:refs/remotes/origin/nest')
+        git(real, 'config', 'remote.origin.fetch', '+refs/heads/nest:refs/remotes/origin/nest')
         origin = self.root / 'real-origin.git'
         subprocess.run(['git', 'clone', '-q', '--bare', '--shared', str(real), str(origin)], check=True)
-        git(origin, 'update-ref', 'refs/heads/fixture-nest', CERTIFIED)
+        git(origin, 'update-ref', 'refs/heads/nest', CERTIFIED)
         git(real, 'remote', 'set-url', 'origin', str(origin))
         for name in manager.OVERLAYS:
             path = real / name

@@ -158,8 +158,10 @@ class nest::app::hermes::install {
     default => " --commit ${git_commit}",
   }
 
+  $source_sync = "/usr/bin/python3.13 ${install_dir}/bin/hermes-source-sync ${source_dir}"
   exec { 'sync_hermes_source':
-    command => "/usr/bin/python3.13 ${install_dir}/bin/hermes-source-sync ${source_dir} ${git_ref}${source_pin_arg}",
+    command => "${source_sync} ${git_ref}${source_pin_arg}",
+    unless  => "${source_sync} ${git_ref}${source_pin_arg} --check",
     tag     => 'hermes_source',
     timeout => 600,
     require => [
@@ -277,11 +279,21 @@ class nest::app::hermes::install {
       'ensure' => 'present',
     })
 
-    # Export the accepted lock without resolving a replacement dependency graph
+    file { "${install_dir}/bin/hermes-export":
+      ensure  => file,
+      source  => 'puppet:///modules/nest/app/hermes/hermes-export.py',
+      mode    => '0755',
+      require => File["${install_dir}/bin"],
+    }
+
+    # Export the accepted lock without resolving a replacement dependency graph.
+    $export_helper = "/usr/bin/python3.14 ${install_dir}/bin/hermes-export"
+    $export_args = "${external_requirements} /usr/bin/uv export --project ${source_dir} --locked --extra all --extra telegram --extra firecrawl --no-default-groups --no-emit-project --no-hashes --no-python-downloads"
     exec { 'export_hermes_external_requirements':
-      command     => "/usr/bin/uv export --project ${source_dir} --locked --extra all --extra telegram --extra firecrawl --no-default-groups --no-emit-project --no-hashes --no-python-downloads --output-file ${external_requirements} >/dev/null",
+      command     => "${export_helper} ${export_args}",
+      unless      => "${export_helper} --check ${export_args}",
       environment => $external_environment,
-      require     => [$python_ready, $source_ready, Nest::Lib::Package['dev-python/uv']],
+      require     => [$python_ready, $source_ready, Nest::Lib::Package['dev-python/uv'], File["${install_dir}/bin/hermes-export"]],
     }
 
     exec { 'install_hermes_agent':
@@ -603,13 +615,20 @@ class nest::app::hermes::install {
 
   # Source installs need upstream release tags: the fork remote carries only
   # rolling branches. VersionInfo reads the package version at the reachable tag.
+  $release_remote = 'https://github.com/NousResearch/hermes-agent.git'
   exec { 'fetch_hermes_release_metadata':
-    command => "/usr/sbin/git -C ${source_dir} fetch --no-tags https://github.com/NousResearch/hermes-agent.git 'refs/tags/v*:refs/tags/v*'",
-    require => $source_ready,
-    timeout => 600,
+    command  => "/usr/sbin/git -C ${source_dir} fetch --no-tags ${release_remote} 'refs/tags/v*:refs/tags/v*' && ${source_sync} --check-tags ${release_remote}",
+    provider => 'shell',
+    unless   => "${source_sync} --check-tags ${release_remote}",
+    require  => $source_ready,
+    timeout  => 600,
   }
 
   $frontend_build = "${venv_python} ${install_dir}/bin/hermes-frontend-build"
+  $frontend_path = $pm_enabled ? {
+    true    => ['/bin', '/usr/bin', '/usr/sbin'],
+    default => [$pnpm_bin, '/usr/bin', '/bin', '/usr/sbin'],
+  }
   $frontend_env = [
     "HOME=/home/${nest::user}",
     "HERMES_HOME=${hermes_home_dir}",
@@ -630,7 +649,7 @@ class nest::app::hermes::install {
 
   $build_hermes_tui_environment = $pm_enabled ? {
     true    => $frontend_env,
-    default => $external_environment + ['HOME=/root', 'CI=1', "PATH=${pnpm_bin}:/usr/bin:/bin:/usr/sbin", 'NPM_CONFIG_CACHE=/root/.npm'],
+    default => $external_environment + ['HOME=/root', 'CI=1', 'NPM_CONFIG_CACHE=/root/.npm'],
   }
 
   exec { 'build_hermes_tui':
@@ -638,7 +657,7 @@ class nest::app::hermes::install {
     cwd         => "${source_dir}/ui-tui",
     unless      => $build_hermes_tui_unless,
     environment => $build_hermes_tui_environment,
-    path        => ['/bin', '/usr/bin', '/usr/sbin'],
+    path        => $frontend_path,
     timeout     => 600,
     require     => [
       Vcsrepo[$source_dir],
@@ -767,7 +786,7 @@ class nest::app::hermes::install {
 
     $webapp_environment = $pm_enabled ? {
       true    => $frontend_env,
-      default => $external_environment + ['HOME=/root', 'CI=1', "PATH=${pnpm_bin}:/usr/bin:/bin:/usr/sbin"],
+      default => $external_environment + ['HOME=/root', 'CI=1'],
     }
 
     if $trusted['certname'] == 'owl' {
@@ -776,7 +795,7 @@ class nest::app::hermes::install {
         unless      => "${frontend_build} check ${source_dir} webapp",
         environment => $webapp_environment,
         cwd         => $source_dir,
-        path        => ['/bin', '/usr/bin', '/usr/sbin'],
+        path        => $frontend_path,
         timeout     => 900,
         require     => Exec['build_hermes_tui'],
       }

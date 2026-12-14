@@ -109,6 +109,32 @@ describe 'nest::app::hermes' do
         expect(guard).to eq("/bin/sh -c \"test -x /opt/hermes-agent/venv/bin/python && /opt/hermes-agent/venv/bin/python -c 'import sys; assert sys.version_info[:2] == (3, 14)'\"")
       end
       it { is_expected.to contain_exec('build_hermes_tui').that_requires('Class[nodejs]') }
+      it 'checks the source, upstream releases and locked export before doing work' do
+        expect(catalogue.resource('Exec', 'sync_hermes_source')[:unless]).to end_with(' --check')
+        expect(catalogue.resource('Exec', 'fetch_hermes_release_metadata')[:unless]).to include('--check-tags https://github.com/NousResearch/hermes-agent.git')
+        export = catalogue.resource('Exec', 'export_hermes_external_requirements')
+        expect(export[:unless]).to eq(export[:command].sub('hermes-export ', 'hermes-export --check '))
+      end
+
+      context 'on Owl' do
+        let(:node) { 'owl' }
+
+        [true, false].each do |pm|
+          context "with pm_enabled set to #{pm}" do
+            let(:params) { super().merge(pm_enabled: pm, instances: super()[:instances].merge('star' => { 'soul_content' => 'test star' })) }
+
+            it 'sets the frontend search path only through the exec path' do
+              expected = pm ? ['/bin', '/usr/bin', '/usr/sbin'] : ['/opt/hermes-agent/pnpm/node_modules/.bin', '/usr/bin', '/bin', '/usr/sbin']
+              ['build_hermes_tui', 'build_hermes_webapp'].each do |name|
+                build = catalogue.resource('Exec', name)
+                expect(build[:path]).to eq(expected)
+                expect(build[:environment].grep(%r{^PATH=})).to be_empty
+              end
+            end
+          end
+        end
+      end
+
       it 'uses the shared frontend builder for pnpm source revisions' do
         expect(catalogue).to contain_exec('install_hermes_pnpm').that_requires('Exec[sync_hermes_source]').that_comes_before('Exec[build_hermes_tui]')
         build = catalogue.resource('Exec', 'build_hermes_tui')
