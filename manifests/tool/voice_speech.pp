@@ -8,9 +8,16 @@ class nest::tool::voice_speech {
     'dev-util/glslang',
     'dev-util/spirv-headers',
     'media-libs/shaderc',
-    'x11-libs/libdrm',
   ]:
     ensure => installed,
+    before => Exec['build_voice_speech'],
+  }
+
+  # The generic RISC-V binary lacks the AMDGPU library required by RADV.
+  nest::lib::package { 'x11-libs/libdrm':
+    ensure => installed,
+    binpkg => false,
+    use    => 'video_cards_amdgpu',
     before => Exec['build_voice_speech'],
   }
 

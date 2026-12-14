@@ -29,6 +29,14 @@ cp -L vk/local/lib/libvulkan_radeon.so vk/local/lib*/libvulkan.so.1 "$app/lib/"
 sed "s|$work/vk/local/lib/|$app/lib/|" vk/local/share/vulkan/icd.d/radeon_icd.riscv64.json > "$app/radv.json"
 grep -F "$app/lib/libvulkan_radeon.so" "$app/radv.json"
 export LD_LIBRARY_PATH=$app/lib
+# Resolve the installed ICD and its dependencies eagerly without a GPU.
+python3 - "$app/radv.json" <<'PY'
+import ctypes, json, sys
+with open(sys.argv[1]) as manifest:
+    driver = json.load(manifest)['ICD']['library_path']
+ctypes.CDLL(driver).vk_icdGetInstanceProcAddr
+print('Loaded RADV:', driver)
+PY
 export CMAKE_PREFIX_PATH=$work/vk/local
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
