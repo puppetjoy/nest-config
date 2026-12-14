@@ -40,6 +40,11 @@ case $build in
     bolt|pdk|agent|camofox|firefox)
         extra_args=("cpu=${name}")
         ;;
+    eyrie-control)
+        [[ $name == sifive-u74 ]] || exit 1
+        extra_args=("cpu=${name}" "tool=${build}" 'image_changes=["CMD=/opt/eyrie-control/bin/kube-apiserver --version","USER=65534:65534"]')
+        build=tool
+        ;;
     voice-speech)
         [[ $name == sifive-u74 ]] || exit 1
         extra_args=("cpu=${name}" "tool=${build}" 'image_changes=["CMD=/opt/voice-speech/start.sh","USER=65534:65534"]')
