@@ -56,7 +56,13 @@ cmake -G Ninja -S espeak -B phonemes -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_L
 ninja -C phonemes -j"$jobs"
 cp -a phonemes/espeak-ng-data "$app/"
 cp -L phonemes/src/libespeak-ng/libespeak-ng.so.1 "$app/lib/"
-(cd mecab/mecab; autoconf; ./configure --disable-static --with-charset=utf8 CXXFLAGS='-O2 -std=gnu++14'; make -C src -j"$jobs" libmecab.la)
+(
+  cd mecab/mecab
+  autoconf
+  # The pinned config.guess predates RISC-V. This builder is native riscv64.
+  ./configure --build=riscv64-unknown-linux-gnu --disable-static --with-charset=utf8 CXXFLAGS='-O2 -std=gnu++14'
+  make -C src -j"$jobs" libmecab.la
+)
 cp -L mecab/mecab/src/.libs/libmecab.so.2 "$app/lib/"
 bash "$app/build-decoder.sh"
 install ffmpeg-src/ffmpeg "$app/bin/ffmpeg"
