@@ -565,6 +565,22 @@ class nest::app::hermes::install {
     }
   }
 
+  # v1 source builds share a frozen pnpm workspace. Keep npm for rollback
+  # to pre-v1 while Owl follows the rolling source branch.
+  $pnpm_dir = "${install_dir}/pnpm"
+  $pnpm_bin = "${pnpm_dir}/node_modules/.bin"
+  unless $pm_enabled {
+    exec { 'install_hermes_pnpm':
+      command     => "${nodejs::npm_path} install --prefix ${pnpm_dir} --no-save --package-lock=false --no-fund --no-audit pnpm@12.15.0",
+      onlyif      => "test -f ${source_dir}/pnpm-lock.yaml",
+      unless      => "test \"$(${pnpm_bin}/pnpm --version)\" = 12.15.0",
+      environment => ['HOME=/root'],
+      path        => ['/bin', '/usr/bin'],
+      require     => [Class['nodejs'], Exec['sync_hermes_source']],
+      before      => Exec['build_hermes_tui'],
+    }
+  }
+
   $npm_ready = $pm_enabled ? {
     true    => Exec['install_hermes_npm'],
     default => Class['nodejs'],
@@ -605,17 +621,17 @@ class nest::app::hermes::install {
   # identifiers, establish whether the last successful build is still valid.
   $build_hermes_tui_command = $pm_enabled ? {
     true    => "${frontend_build} build ${source_dir} tui",
-    default => "${npm_command} ci --silent --no-fund --no-audit --progress=false && ${npm_command} run build && ${build_state} record ${source_dir} tui ${tui_revision_file}.json ${npm_cli} && git -C ${source_dir} rev-parse HEAD > ${tui_revision_file}",
+    default => "/bin/sh -c 'if test -f ${source_dir}/pnpm-lock.yaml; then ${frontend_build} build ${source_dir} tui; else ${npm_command} ci --silent --no-fund --no-audit --progress=false && ${npm_command} run build && ${build_state} record ${source_dir} tui ${tui_revision_file}.json ${npm_cli} && git -C ${source_dir} rev-parse HEAD > ${tui_revision_file}; fi'",
   }
 
   $build_hermes_tui_unless = $pm_enabled ? {
     true    => "${frontend_build} check ${source_dir} tui",
-    default => "${build_state} check ${source_dir} tui ${tui_revision_file}.json ${npm_cli}",
+    default => "/bin/sh -c 'if test -f ${source_dir}/pnpm-lock.yaml; then ${frontend_build} check ${source_dir} tui; else ${build_state} check ${source_dir} tui ${tui_revision_file}.json ${npm_cli}; fi'",
   }
 
   $build_hermes_tui_environment = $pm_enabled ? {
     true    => $frontend_env,
-    default => ['HOME=/root', 'NPM_CONFIG_CACHE=/root/.npm'],
+    default => $external_environment + ['HOME=/root', 'CI=1', "PATH=${pnpm_bin}:/usr/bin:/bin:/usr/sbin", 'NPM_CONFIG_CACHE=/root/.npm'],
   }
 
   exec { 'build_hermes_tui':
@@ -761,17 +777,17 @@ class nest::app::hermes::install {
 
     $build_hermes_dashboard_web_command = $pm_enabled ? {
       true    => "${frontend_build} build ${source_dir} web",
-      default => "${npm_command} ci --silent --no-fund --no-audit --progress=false && ${npm_command} run build && ${build_state} record ${source_dir} web ${web_revision_file}.json ${npm_cli} && git -C ${source_dir} rev-parse HEAD > ${web_revision_file}",
+      default => "/bin/sh -c 'if test -f ${source_dir}/pnpm-lock.yaml; then ${frontend_build} build ${source_dir} web; else ${npm_command} ci --silent --no-fund --no-audit --progress=false && ${npm_command} run build && ${build_state} record ${source_dir} web ${web_revision_file}.json ${npm_cli} && git -C ${source_dir} rev-parse HEAD > ${web_revision_file}; fi'",
     }
 
     $build_hermes_dashboard_web_unless = $pm_enabled ? {
       true    => "${frontend_build} check ${source_dir} web",
-      default => "${build_state} check ${source_dir} web ${web_revision_file}.json ${npm_cli}",
+      default => "/bin/sh -c 'if test -f ${source_dir}/pnpm-lock.yaml; then ${frontend_build} check ${source_dir} web; else ${build_state} check ${source_dir} web ${web_revision_file}.json ${npm_cli}; fi'",
     }
 
     $build_hermes_dashboard_web_environment = $pm_enabled ? {
       true    => $frontend_env,
-      default => ['HOME=/root'],
+      default => $external_environment + ['HOME=/root', 'CI=1', "PATH=${pnpm_bin}:/usr/bin:/bin:/usr/sbin"],
     }
 
     exec { 'build_hermes_dashboard_web':
