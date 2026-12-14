@@ -790,6 +790,18 @@ class nest::app::hermes::install {
       default => $external_environment + ['HOME=/root', 'CI=1', "PATH=${pnpm_bin}:/usr/bin:/bin:/usr/sbin"],
     }
 
+    if $trusted['certname'] == 'owl' {
+      exec { 'build_hermes_webapp':
+        command     => "${frontend_build} build ${source_dir} webapp",
+        unless      => "${frontend_build} check ${source_dir} webapp",
+        environment => $build_hermes_dashboard_web_environment,
+        cwd         => $source_dir,
+        path        => ['/bin', '/usr/bin', '/usr/sbin'],
+        timeout     => 900,
+        require     => Exec['build_hermes_tui'],
+      }
+    }
+
     exec { 'build_hermes_dashboard_web':
       # Both workspaces consume the root lockfile. Do not rewrite a shared
       # build input with npm install after recording the TUI build state.

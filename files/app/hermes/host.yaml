@@ -1,0 +1,17 @@
+---
+gateway:
+  multiplex_profiles: true
+kanban:
+  dispatcher_profile: talon
+  dispatch_in_gateway: true
+  notify_in_gateway: true
+webapp:
+  enabled: true
+  host: 172.22.4.4
+  port: 9137
+  public_url: https://hermes.eyrie
+dashboard:
+  # Compute Envoy and the login pod use Calico addresses. The gateway still
+  # requires authenticated sessions and checks Host and Origin itself.
+  trusted_proxies:
+    - 192.168.0.0/16

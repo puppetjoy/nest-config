@@ -570,6 +570,68 @@ class nest::app::hermes::service {
     }
   }
 
+  # Stage the host unit without enabling it. The standalone stores must be
+  # rekeyed offline before changing the service owner.
+  if $trusted['certname'] == 'owl' {
+    file { "${install_dir}/bin/hermes-webapp-password":
+      ensure  => file,
+      mode    => '0755',
+      content => epp('nest/app/hermes/webapp-password.sh.epp', { 'venv_python' => $venv_python }),
+    }
+
+    file { "${install_dir}/host.yaml":
+      ensure => file,
+      mode   => '0644',
+      source => 'puppet:///modules/nest/app/hermes/host.yaml',
+    }
+
+    systemd::manage_unit { 'hermes-gateway.service':
+      ensure        => present,
+      path          => $systemd_user_dir,
+      owner         => $nest::user,
+      group         => $nest::user,
+      mode          => '0644',
+      daemon_reload => false,
+      unit_entry    => {
+        'Description'           => 'Hermes Agent Gateway',
+        'After'                 => 'network-online.target hermes-gateway@talon.service hermes-gateway@star.service hermes-gateway@beryl.service hermes-gateway@quill.service',
+        'Conflicts'             => 'hermes-gateway@talon.service hermes-gateway@star.service hermes-gateway@beryl.service hermes-gateway@quill.service',
+        'Wants'                 => 'network-online.target',
+        'StartLimitIntervalSec' => '0',
+      },
+      service_entry => {
+        'Type'                   => 'simple',
+        'ExecStartPre'           => "${install_dir}/bin/hermes-webapp-password",
+        'ExecStart'              => "${venv_python} -m hermes_cli.main --profile default gateway run",
+        'WorkingDirectory'       => "/home/${nest::user}",
+        'Environment'            => [
+          "PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "VIRTUAL_ENV=${runtime_venv}",
+          "PYTHONPATH=${pythonpath}",
+          "HERMES_HOME=${hermes_home_dir}",
+          "SSL_CERT_FILE=${ca_bundle_file}",
+          "REQUESTS_CA_BUNDLE=${ca_bundle_file}",
+          "CURL_CA_BUNDLE=${ca_bundle_file}",
+          'SSL_CERT_DIR=/etc/ssl/certs',
+        ],
+        'Restart'                => 'always',
+        'RestartSec'             => '5',
+        'RestartForceExitStatus' => '75',
+        'KillMode'               => 'mixed',
+        'KillSignal'             => 'SIGTERM',
+        'ExecReload'             => "/bin/kill -USR1 ${systemd_main_pid}",
+        'TimeoutStopSec'         => '210',
+        'StandardOutput'         => 'journal',
+        'StandardError'          => 'journal',
+      },
+      install_entry => {
+        'WantedBy' => 'default.target',
+      },
+      require       => [Exec['install_hermes_agent'], Exec['build_hermes_webapp'], File["${install_dir}/bin/hermes-webapp-password"]],
+      notify        => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
+    }
+  }
+
   systemd::manage_unit { 'hermes-gateway@.service':
     ensure        => present,
     path          => $systemd_user_dir,

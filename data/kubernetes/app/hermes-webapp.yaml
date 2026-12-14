@@ -1,0 +1,236 @@
+---
+cert_issuer: eyrie-ca
+cert_issuer_kind: ClusterIssuer
+ingress_class: contour-compute
+node_role: compute
+backend_ip: 172.22.4.4
+backend_port: 9137
+
+.tolerations: &tolerations
+  - key: "node-role.kubernetes.io/%{lookup('node_role')}"
+    operator: Exists
+    effect: NoSchedule
+
+resources:
+  registry_auths: {}
+
+  certs:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: "%{nest::kubernetes::service}-certs"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      secretName: "%{nest::kubernetes::service}-certs"
+      issuerRef:
+        name: "%{lookup('cert_issuer')}"
+        kind: "%{lookup('cert_issuer_kind')}"
+      dnsNames:
+        - "%{nest::kubernetes::fqdn}"
+
+  service:
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: "%{nest::kubernetes::service}"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      ports:
+        - name: http
+          port: 80
+          protocol: TCP
+          targetPort: "%{alias('backend_port')}"
+
+  endpoints:
+    apiVersion: v1
+    kind: Endpoints
+    metadata:
+      name: "%{nest::kubernetes::service}"
+      namespace: "%{nest::kubernetes::namespace}"
+    subsets:
+      - addresses:
+          - ip: "%{lookup('backend_ip')}"
+        ports:
+          - name: http
+            port: "%{alias('backend_port')}"
+            protocol: TCP
+
+  # Only Compute Envoy can reach the browser sign-in handler. Keep every API
+  # request and WebSocket on Hermes itself, including its normal cookie checks.
+  login_policy:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: &login "%{nest::kubernetes::service}-webapp-login"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      podSelector:
+        matchLabels: &login_labels
+          app: *login
+      policyTypes: [Ingress, Egress]
+      egress:
+        - to:
+            - ipBlock:
+                cidr: "%{lookup('backend_ip')}/32"
+          ports:
+            - port: "%{alias('backend_port')}"
+              protocol: TCP
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: projectcontour
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: envoy
+                  app.kubernetes.io/instance: ingress-compute
+          ports:
+            - port: 8080
+              protocol: TCP
+
+  login_service:
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: *login
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      selector: *login_labels
+      ports:
+        - port: 8080
+          name: http
+
+  login_deployment:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: *login
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: *login_labels
+      template:
+        metadata:
+          labels: *login_labels
+        spec:
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: owl
+          tolerations: *tolerations
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: login
+              image: registry.eyrie/nest/stage1/server@sha256:7b2313387f960d0639783ba76a70c582688ee876f2f6abdf23002f889ac312e6
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: session
+                  mountPath: /session
+                  readOnly: true
+              readinessProbe:
+                tcpSocket:
+                  port: 8080
+              command:
+                - python3
+                - -IBc
+                - |
+                  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+                  from pathlib import Path
+                  from http.client import HTTPConnection, HTTPException
+                  import json
+                  from re import fullmatch
+
+                  host = "%{nest::kubernetes::fqdn}"
+
+                  class Login(BaseHTTPRequestHandler):
+                      def log_message(self, *args):
+                          pass
+
+                      def do_GET(self):
+                          if (self.path.partition('?')[0] != '/login'
+                                  or self.headers.get_all('Host') != [host]
+                                  or self.headers.get_all('X-Forwarded-Proto') != ['https']
+                                  or self.headers.get('Sec-Fetch-Dest') != 'document'
+                                  or self.headers.get('Sec-Fetch-Site') not in ('same-origin', 'none')
+                                  or self.headers.get('Origin', 'https://' + host) != 'https://' + host):
+                              return self.send_error(403)
+                          try:
+                              password = Path('/session/password').read_text().strip()
+                              if not fullmatch('[A-Za-z0-9_-]{43}', password):
+                                  return self.send_error(503)
+                              # No browser-supplied body, redirect, PKCE cookie or forwarded headers.
+                              conn = HTTPConnection("%{lookup('backend_ip')}", %{lookup('backend_port')}, timeout=5)
+                              try:
+                                  conn.request('POST', '/auth/password-login', json.dumps({
+                                      'provider': 'basic', 'username': 'admin', 'password': password,
+                                  }), {'Host': host, 'Origin': 'https://' + host, 'X-Forwarded-Proto': 'https',
+                                       'Content-Type': 'application/json'})
+                                  response = conn.getresponse()
+                                  cookies = response.headers.get_all('Set-Cookie', [])
+                                  if response.status != 200 or not cookies or not all(
+                                          c.startswith('__Host-') and '; Secure' in c and '; HttpOnly' in c
+                                          for c in cookies):
+                                      return self.send_error(503)
+                              finally:
+                                  conn.close()
+                          except (OSError, HTTPException):
+                              return self.send_error(503)
+                          self.send_response(303)
+                          self.send_header('Cache-Control', 'no-store')
+                          for cookie in cookies:
+                              self.send_header('Set-Cookie', cookie)
+                          self.send_header('Location', '/')
+                          self.end_headers()
+
+                  ThreadingHTTPServer(('', 8080), Login).serve_forever()
+          volumes:
+            - name: session
+              hostPath:
+                path: "/run/user/1000/hermes-webapp"
+                type: Directory
+
+  ingress:
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      annotations:
+        ingress.kubernetes.io/force-ssl-redirect: 'true'
+        projectcontour.io/response-timeout: infinity
+        projectcontour.io/websocket-routes: /
+      name: "%{nest::kubernetes::service}"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      ingressClassName: "%{lookup('ingress_class')}"
+      rules:
+        - host: "%{nest::kubernetes::fqdn}"
+          http:
+            paths:
+              - path: /login
+                pathType: Exact
+                backend:
+                  service:
+                    name: *login
+                    port:
+                      number: 8080
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: "%{nest::kubernetes::service}"
+                    port:
+                      number: 80
+      tls:
+        - secretName: "%{nest::kubernetes::service}-certs"
+          hosts:
+            - "%{nest::kubernetes::fqdn}"
+
+values: {}
