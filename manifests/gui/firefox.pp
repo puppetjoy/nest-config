@@ -78,27 +78,5 @@ class nest::gui::firefox (
         ;
       }
     }
-
-    'windows': {
-      package { 'firefox':
-        ensure => installed,
-      }
-
-      file {
-        default:
-          owner => $nest::user,
-        ;
-
-        "C:/Users/${nest::user}/AppData/Roaming/Mozilla":
-          ensure => directory,
-        ;
-
-        "C:/Users/${nest::user}/AppData/Roaming/Mozilla/Firefox":
-          ensure => link,
-          force  => true,
-          target => "C:/tools/cygwin/home/${nest::user}/.mozilla/firefox",
-        ;
-      }
-    }
   }
 }

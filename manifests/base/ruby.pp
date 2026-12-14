@@ -56,24 +56,6 @@ class nest::base::ruby {
       $gemrc_path = '/opt/homebrew/opt/ruby@3.4/etc/gemrc'
       $gemrc_require = [Package['ruby@3.4']]
     }
-
-    'windows': {
-      File {
-        owner => 'Administrators',
-        group => 'None',
-      }
-
-      package { ['ruby', 'rubygems']:
-        ensure   => installed,
-        provider => 'cygwin',
-      }
-
-      $gemrc_path = 'C:/tools/cygwin/etc/gemrc'
-      $gemrc_require = [
-        Package['ruby'],
-        Package['rubygems'],
-      ]
-    }
   }
 
   if $gemrc_content {

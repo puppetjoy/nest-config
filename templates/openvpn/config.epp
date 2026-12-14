@@ -8,11 +8,6 @@ if $nest::openvpn_ssl_directory {
   $cert = "${nest::openvpn_ssl_directory}/certs/${trusted['certname']}.pem"
   $key = "${nest::openvpn_ssl_directory}/private_keys/${trusted['certname']}.pem"
   $crl = "${nest::openvpn_ssl_directory}/crl.pem"
-} elsif $facts['os']['family'] == 'windows' {
-  $ca = 'C:/ProgramData/PuppetLabs/puppet/etc/ssl/certs/ca.pem'
-  $cert = "C:/ProgramData/PuppetLabs/puppet/etc/ssl/certs/${trusted['certname']}.pem"
-  $key = "C:/ProgramData/PuppetLabs/puppet/etc/ssl/private_keys/${trusted['certname']}.pem"
-  $crl = 'C:/ProgramData/PuppetLabs/puppet/etc/ssl/crl.pem'
 } else {
   $ca = '/etc/puppetlabs/puppet/ssl/certs/ca.pem'
   $cert = "/etc/puppetlabs/puppet/ssl/certs/${trusted['certname']}.pem"
@@ -40,7 +35,7 @@ case $server {
   }
 }
 -%>
-<%- if $facts['os']['family'] in ['Darwin', 'windows'] { -%>
+<%- if $facts['os']['family'] == 'Darwin' { -%>
 dev tun
 persist-tun
 ca <%= $ca %>
@@ -107,11 +102,9 @@ ifconfig-pool-persist <%= $ipp_file %>
 <%- unless $server { -%>
 client
 nobind
-  <%- if $facts['os']['family'] in ['Darwin', 'windows'] { -%>
+  <%- if $facts['os']['family'] == 'Darwin' { -%>
 remote-cert-tls server
 verify-x509-name kestrel name
-  <%- } -%>
-  <%- if $facts['os']['family'] == 'Darwin' { -%>
 log-append /opt/homebrew/var/log/openvpn.log
   <%- } -%>
 connect-retry 2 30
@@ -132,12 +125,5 @@ remote <%= $server %> 1194<% if $nest::vpn_transport == tcp { %> tcp<% } %>
 remote <%= $ip %> 1194<% if $nest::vpn_transport == tcp { %> tcp<% } %>
       <%- } -%>
     <%- } -%>
-  <%- } -%>
-  <%- if $facts['os']['family'] == 'windows' { -%>
-
-# Windows needs a default route to recognize the network
-# Preferred route metrics are < 100
-route-metric 100
-route 0.0.0.0 0.0.0.0
   <%- } -%>
 <%- } -%>

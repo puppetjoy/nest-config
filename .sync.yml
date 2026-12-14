@@ -20,12 +20,6 @@
     - '/rollout-evidence/'
     - '/.validation-run*/'
 
-.rubocop.yml:
-  default_configs:
-    AllCops:
-      Exclude:
-        - 'lib/puppet/provider/package/cygwin.rb'
-
 .puppet-lint.rc:
   unmanaged: true
 
@@ -38,7 +32,6 @@ spec/default_module_facts.yml:
 
 spec/default_facts.yml:
   extra_facts:
-    chocolateyversion: '1.2.1'
     memory:
       system:
         total_bytes: 16484859904

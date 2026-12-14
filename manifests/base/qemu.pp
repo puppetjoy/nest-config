@@ -6,9 +6,8 @@ class nest::base::qemu {
   }
 
   $package_name = $facts['os']['family'] ? {
-    'Gentoo'  => 'app-emulation/qemu-guest-agent',
-    'windows' => 'virtio-drivers',
-    default   => undef,
+    'Gentoo' => 'app-emulation/qemu-guest-agent',
+    default  => undef,
   }
 
   if $package_name {

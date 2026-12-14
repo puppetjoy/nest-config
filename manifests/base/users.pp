@@ -96,61 +96,16 @@ class nest::base::users {
         $nest::user => "/Users/${nest::user}",
       }
     }
-
-    'windows': {
-      package { 'zsh':
-        ensure   => installed,
-        provider => 'cygwin',
-      }
-
-      windows_env { "${nest::user}-SHELL":
-        user     => $nest::user,
-        variable => 'SHELL',
-        value    => '/bin/zsh',
-        require  => Package['zsh'],
-      }
-
-      $homes = {
-        $nest::user => "/home/${nest::user}",
-      }
-    }
   }
 
   $dotfiles_git_source = 'https://gitlab.joyfullee.me/joy/dotfiles.git'
 
-  $homes.each |$user, $dir| {
-    case $facts['os']['family'] {
-      'windows': {
-        # Use the same Cygwin identity switch as the native vcsrepo Git shim.
-        # Calling /usr/bin/git directly bypasses it under the SYSTEM service.
-        $exec_user          = undef
-        $home_dir           = "C:/tools/cygwin${dir}"
-        # .refresh itself switches to Joy before running refresh-dotfiles.
-        $refresh_cmd        = shellquote('C:/tools/cygwin/bin/bash.exe', '-c', "source /etc/profile && HOME='${dir}' '${dir}/.refresh'")
-        $test_cmd           = shellquote('C:/tools/cygwin/bin/test.exe', '-x', "${home_dir}/.refresh")
-        $remote_set_command = shellquote('C:/tools/cygwin/bin/bash.exe', '-c', shellquote('/usr/local/bin/git', '-C', $dir, 'remote', 'set-url', 'origin', $dotfiles_git_source))
-        $remote_onlyif      = shellquote('C:/tools/cygwin/bin/bash.exe', '-c', shellquote('/usr/bin/test', '-d', "${dir}/.git"))
-        $remote_unless      = shellquote('C:/tools/cygwin/bin/bash.exe', '-c', "${shellquote('/usr/local/bin/git', '-C', $dir, 'remote', 'get-url', 'origin')} | /usr/bin/grep -Fx '${dotfiles_git_source}'")
-
-        Class['nest::base::git'] -> Exec["set-dotfiles-remote-${home_dir}"]
-      }
-
-      default: {
-        $exec_user          = $user
-        $home_dir           = $dir
-        $refresh_cmd        = "${home_dir}/.refresh"
-        $test_cmd           = "/bin/test -x ${home_dir}/.refresh"
-        $remote_set_command = "/usr/bin/git -C ${home_dir} remote set-url origin ${dotfiles_git_source}"
-        $remote_onlyif      = "/bin/test -d ${home_dir}/.git"
-        $remote_unless      = "/bin/test \"$(/usr/bin/git -C ${home_dir} remote get-url origin)\" = '${dotfiles_git_source}'"
-      }
-    }
-
+  $homes.each |$user, $home_dir| {
     exec { "set-dotfiles-remote-${home_dir}":
-      command => $remote_set_command,
-      onlyif  => $remote_onlyif,
-      unless  => $remote_unless,
-      user    => $exec_user,
+      command => "/usr/bin/git -C ${home_dir} remote set-url origin ${dotfiles_git_source}",
+      onlyif  => "/bin/test -d ${home_dir}/.git",
+      unless  => "/bin/test \"$(/usr/bin/git -C ${home_dir} remote get-url origin)\" = '${dotfiles_git_source}'",
+      user    => $user,
       before  => Vcsrepo[$home_dir],
     }
 
@@ -159,14 +114,14 @@ class nest::base::users {
       provider => git,
       source   => $dotfiles_git_source,
       revision => 'main',
-      user     => $exec_user,
+      user     => $user,
     }
     ~>
     exec { "refresh-${home_dir}":
       environment => "HOME=${home_dir}",
-      command     => $refresh_cmd,
-      user        => $exec_user,
-      onlyif      => $test_cmd,
+      command     => "${home_dir}/.refresh",
+      user        => $user,
+      onlyif      => "/bin/test -x ${home_dir}/.refresh",
       refreshonly => true,
       subscribe   => Class['nest::base::puppet'],
     }

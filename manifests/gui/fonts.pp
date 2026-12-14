@@ -35,24 +35,6 @@ class nest::gui::fonts {
         ensure => installed,
       }
     }
-
-    'windows': {
-      require 'nest::gui::xorg'
-
-      $fontconfig_local_conf = 'C:/tools/cygwin/etc/fonts/local.conf'
-
-      File {
-        owner => 'Administrators',
-        group => 'None',
-        mode  => '0644',
-      }
-
-      file { 'C:/tools/cygwin/usr/share/fonts/hack':
-        ensure  => directory,
-        source  => 'puppet:///modules/nest/fonts/hack',
-        recurse => true,
-      }
-    }
   }
 
   # The intention here is to express configurations that are related to the

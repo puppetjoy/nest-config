@@ -8,7 +8,6 @@ networking:
   mac: "AA:AA:AA:AA:AA:AA"
   fqdn: "test.example.com"
 is_pe: false
-chocolateyversion: 1.2.1
 memory:
   system:
     total_bytes: 16484859904

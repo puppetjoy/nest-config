@@ -1,22 +1,11 @@
 class nest::gui::cursor {
-  case $facts['os']['family'] {
-    'Gentoo': {
-      $icons_dir = '/usr/share/icons'
+  if $facts['os']['family'] == 'Gentoo' {
+    $icons_dir = '/usr/share/icons'
 
-      File {
-        owner   => 'root',
-        group   => 'root',
-        require => Class['nest::gui::plasma'],
-      }
-    }
-
-    'windows': {
-      $icons_dir = 'C:/tools/cygwin/usr/share/icons'
-
-      File {
-        owner => 'Administrators',
-        group => 'None',
-      }
+    File {
+      owner   => 'root',
+      group   => 'root',
+      require => Class['nest::gui::plasma'],
     }
   }
 

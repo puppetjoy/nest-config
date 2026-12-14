@@ -26,8 +26,7 @@ plan nest::puppet::run (
     fail_plan('Expected revision and catalog digest must be provided together')
   }
   $nodes = get_targets($targets)
-  $windows_targets = get_targets('windows')
-  if $expected_revision != undef and ($nodes.length != 1 or $nodes[0] in $windows_targets or
+  if $expected_revision != undef and ($nodes.length != 1 or
       $environment != "accepted_${expected_revision}" or empty($tags) or $build != undef or $force_kernel_install) {
     fail_plan('Guarded catalogs require one Unix target, the exact accepted environment, and explicit tags')
   }
@@ -78,15 +77,11 @@ plan nest::puppet::run (
   }
 
   $nodes.each |$target| {
-    $run_as = $target in $windows_targets ? {
-      true    => undef,
-      default => 'root',
-    }
     run_script('nest/scripts/run_puppet.sh', $target, 'Run Puppet', {
       _env_vars => $catalog_env + $build_env + $install_env + $skip_env + {
         'PUPPET_EXTRA_ARGS' => shellquote($environment_args + $noop_args + $tags_args + $skip_tags_args),
       },
-      _run_as   => $run_as,
+      _run_as   => 'root',
     })
   }
 }

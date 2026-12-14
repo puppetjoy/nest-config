@@ -179,54 +179,6 @@ class nest::base::puppet {
         unavailable_runmodes => ['systemd.timer'],
       }
     }
-
-    'windows': {
-      $puppetcore_env_path = 'C:/tools/cygwin/etc/profile.d/puppetcore.sh'
-
-      $facter_conf = @(FACTER_CONF)
-        global : {
-            external-dir : [ "C:/ProgramData/PuppetLabs/facter/facts.d" ]
-        }
-        | FACTER_CONF
-
-      file {
-        default:
-          mode  => '0644',
-          owner => 'Administrators',
-          group => 'None',
-        ;
-
-        'C:/ProgramData/PuppetLabs/facter/etc':
-          ensure => directory,
-        ;
-
-        'C:/ProgramData/PuppetLabs/facter/etc/facter.conf':
-          content => $facter_conf,
-        ;
-
-        'C:/ProgramData/PuppetLabs/facter/facts.d/fqdn.yaml':
-          content => $fqdn_yaml,
-        ;
-      }
-
-      file { 'C:/ProgramData/PuppetLabs/facter/facts.d/outputs.yaml':
-        mode    => '0644',
-        owner   => 'Administrators',
-        group   => 'None',
-        content => epp('nest/puppet/outputs.yaml.epp'),
-      }
-
-      if $nest::puppet {
-        $puppet_runmode = 'service'
-      } else {
-        $puppet_runmode = 'none'
-      }
-
-      class { 'puppet':
-        dns_alt_names => $dns_alt_names,
-        runmode       => $puppet_runmode,
-      }
-    }
   }
 
   if $puppetcore_env_content {

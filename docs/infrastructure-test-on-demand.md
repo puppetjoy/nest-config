@@ -132,16 +132,9 @@ redeploy the existing Ceph KubeCM plan, and verify effective daemon config;
 retain measured production/storage headroom rather than blindly restoring the
 old node-scale fallback.
 
-Falcon's boot configuration reserves 4096 pages per NUMA node, each 2 MiB:
-`hugepagesz=2M hugepages=0:4096,1:4096`, a total of 16 GiB for Caracara. Caracara's
-persistent libvirt `memory` and `currentMemory` are 16777216 KiB; its two NUMA
-cells are 8388608 KiB each. Other guest configuration is unchanged. Its private
-original XML remains on Falcon; do not publish it. Restoring the old 32 GiB
-allocation requires the guest off and verified sufficient hugepages on both
-nodes **before** restoring that XML. A reboot is not part of this lifecycle or
-an authorized rollback shortcut. Boot-time command-line activation can only be
-verified at a separately authorized reboot; live page accounting can be checked
-without rebooting.
+Falcon no longer reserves hugepages for Caracara. The retired guest's storage
+and private XML remain archived; do not restore or start it as part of this
+lifecycle. See [Falcon graphics and guest retirement](falcon-nvidia.md).
 
 GitLab's bundled production Prometheus remains enabled: the shared stack does
 not currently scrape GitLab's application targets, so equivalent coverage has
