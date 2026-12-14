@@ -40,7 +40,7 @@ case $build in
     bolt|pdk|agent|camofox|firefox)
         extra_args=("cpu=${name}")
         ;;
-    llama.cpp|r10k)
+    gufo|llama.cpp|r10k)
         extra_args=("cpu=${name}" "tool=${build}")
         build=tool
         ;;
