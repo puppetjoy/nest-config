@@ -14,21 +14,21 @@ postgres_storage_class: owl-crypt
 postgres_storage_size: 16Gi
 redis_storage_class: owl-crypt
 redis_storage_size: 1Gi
-honcho_llama_qwen_limiter_service: llama-qwen-honcho
-honcho_llama_qwen_base_url: "http://%{lookup('honcho_llama_qwen_limiter_service')}/v1"
-honcho_llama_qwen_upstream: llama-qwen
-honcho_llama_qwen_max_concurrent: '2'
+honcho_llm_limiter_service: llm-honcho
+honcho_llm_base_url: "http://%{lookup('honcho_llm_limiter_service')}/v1"
+honcho_llm_upstream: llm
+honcho_llm_max_concurrent: '2'
 # Absorb short Honcho bursts without increasing GPU concurrency. 60s stays well
 # below the OpenAI-compatible client/upstream timeouts while reducing queue expiry
 # and upstream-restart 503 churn during dream/tool-loop bursts.
-honcho_llama_qwen_queue_timeout_seconds: '60'
-# Do not raise Honcho's limiter concurrency first.  When the shared llama-qwen
+honcho_llm_queue_timeout_seconds: '60'
+# Do not raise Honcho's limiter concurrency first.  When the shared llm
 # service briefly returns 503 because its slots are busy or the pod is restarting,
 # retry inside the Honcho limiter with bounded jittered backoff so Honcho clients
 # do not immediately fan retry traffic back into the same recovering backend.
-honcho_llama_qwen_upstream_503_retry_attempts: '5'
-honcho_llama_qwen_upstream_503_retry_base_delay_seconds: '1.0'
-honcho_llama_qwen_upstream_503_retry_max_delay_seconds: '8.0'
+honcho_llm_upstream_503_retry_attempts: '5'
+honcho_llm_upstream_503_retry_base_delay_seconds: '1.0'
+honcho_llm_upstream_503_retry_max_delay_seconds: '8.0'
 representation_batch_max_tokens: '1024'
 # Keep the 1024-token quality gate for processable representation batches, but
 # do not let low-context work units sit near a week and drag down freshness/noise
@@ -102,7 +102,7 @@ backup_job_active_deadline_seconds: 1800
     value: 'not-a-real-key'
 
   # Keep Honcho's local Qwen calls bounded so slow generations do not hold the
-  # two allowed llama-qwen slots for long 1000+ token responses.  The model,
+  # two allowed llm slots for long 1000+ token responses.  The model,
   # endpoint, and 2-of-4 slot topology stay unchanged; these caps only apply
   # downward pressure to generated output length, input context, dialectic
   # prefetch/history volume, and common-path tool loops.  Recurrent limiter 503s
@@ -194,9 +194,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DERIVER_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DERIVER_MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DERIVER_MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DERIVER_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DERIVER_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -206,9 +206,9 @@ backup_job_active_deadline_seconds: 1800
   - name: SUMMARY_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: SUMMARY_MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: SUMMARY_MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: SUMMARY_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: SUMMARY_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -218,9 +218,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -228,9 +228,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -238,9 +238,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -248,9 +248,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -258,9 +258,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -268,9 +268,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DREAM_DEDUCTION_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DREAM_DEDUCTION_MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -280,9 +280,9 @@ backup_job_active_deadline_seconds: 1800
   - name: DREAM_INDUCTION_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DREAM_INDUCTION_MODEL_CONFIG__MODEL
-    value: 'llama-qwen'
+    value: 'Qwen4-35B-A3B'
   - name: DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__BASE_URL
-    value: "%{lookup('honcho_llama_qwen_base_url')}"
+    value: "%{lookup('honcho_llm_base_url')}"
   - name: DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
   - name: DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
@@ -599,12 +599,12 @@ resources:
     apiVersion: v1
     kind: ConfigMap
     metadata:
-      name: "%{lookup('honcho_llama_qwen_limiter_service')}-script"
+      name: "%{lookup('honcho_llm_limiter_service')}-script"
       namespace: "%{nest::kubernetes::namespace}"
       labels:
-        app: "%{lookup('honcho_llama_qwen_limiter_service')}"
+        app: "%{lookup('honcho_llm_limiter_service')}"
         component: qwen-limiter
-    data:
+    data: &limiter_data
       limiter.py: |-
         import http.client
         import json
@@ -617,7 +617,7 @@ resources:
 
         MAX_CONCURRENT = int(os.environ.get('MAX_CONCURRENT', '2'))
         QUEUE_TIMEOUT_SECONDS = float(os.environ.get('QUEUE_TIMEOUT_SECONDS', '30'))
-        UPSTREAM_HOST = os.environ.get('UPSTREAM_HOST', 'llama-qwen')
+        UPSTREAM_HOST = os.environ.get('UPSTREAM_HOST', 'llm')
         UPSTREAM_PORT = int(os.environ.get('UPSTREAM_PORT', '80'))
         UPSTREAM_TIMEOUT_SECONDS = float(os.environ.get('UPSTREAM_TIMEOUT_SECONDS', '600'))
         UPSTREAM_503_RETRY_ATTEMPTS = int(os.environ.get('UPSTREAM_503_RETRY_ATTEMPTS', '0'))
@@ -778,7 +778,7 @@ resources:
                 if not acquired:
                     log(f'reject method={self.command} path={self.path} content_length={content_length} active={active_upstream}/{MAX_CONCURRENT}')
                     self.send_json(503, {
-                        'error': 'honcho llama-qwen concurrency limit reached',
+                        'error': 'honcho llm concurrency limit reached',
                         'max_concurrent': MAX_CONCURRENT,
                     }, close=True, extra_headers={
                         'Retry-After': str(int(QUEUE_TIMEOUT_SECONDS)),
@@ -853,7 +853,7 @@ resources:
                 except Exception as exc:
                     log(f'upstream_error method={self.command} path={self.path} error={exc!r}')
                     if not sent_response:
-                        self.send_json(502, {'error': 'honcho llama-qwen limiter upstream error'}, close=True)
+                        self.send_json(502, {'error': 'honcho llm limiter upstream error'}, close=True)
                 finally:
                     if conn is not None:
                         conn.close()
@@ -869,25 +869,25 @@ resources:
         if __name__ == '__main__':
             bind = ('0.0.0.0', int(os.environ.get('PORT', '8000')))
             server = ThreadingHTTPServer(bind, LimiterHandler)
-            log(f'honcho llama-qwen limiter listening on {bind[0]}:{bind[1]} max_concurrent={MAX_CONCURRENT}')
+            log(f'honcho llm limiter listening on {bind[0]}:{bind[1]} max_concurrent={MAX_CONCURRENT}')
             server.serve_forever()
 
   qwen-limiter-deployment:
     apiVersion: apps/v1
     kind: Deployment
     metadata:
-      name: "%{lookup('honcho_llama_qwen_limiter_service')}"
+      name: "%{lookup('honcho_llm_limiter_service')}"
       namespace: "%{nest::kubernetes::namespace}"
     spec:
       replicas: 1
       selector:
         matchLabels:
-          app: "%{lookup('honcho_llama_qwen_limiter_service')}"
+          app: "%{lookup('honcho_llm_limiter_service')}"
           component: qwen-limiter
       template:
         metadata:
           labels:
-            app: "%{lookup('honcho_llama_qwen_limiter_service')}"
+            app: "%{lookup('honcho_llm_limiter_service')}"
             component: qwen-limiter
         spec:
           affinity: *affinity
@@ -901,19 +901,19 @@ resources:
                 - /opt/honcho-qwen-limiter/limiter.py
               env:
                 - name: MAX_CONCURRENT
-                  value: "%{alias('honcho_llama_qwen_max_concurrent')}"
+                  value: "%{alias('honcho_llm_max_concurrent')}"
                 - name: QUEUE_TIMEOUT_SECONDS
-                  value: "%{alias('honcho_llama_qwen_queue_timeout_seconds')}"
+                  value: "%{alias('honcho_llm_queue_timeout_seconds')}"
                 - name: UPSTREAM_HOST
-                  value: "%{lookup('honcho_llama_qwen_upstream')}"
+                  value: "%{lookup('honcho_llm_upstream')}"
                 - name: UPSTREAM_PORT
                   value: '80'
                 - name: UPSTREAM_503_RETRY_ATTEMPTS
-                  value: "%{alias('honcho_llama_qwen_upstream_503_retry_attempts')}"
+                  value: "%{alias('honcho_llm_upstream_503_retry_attempts')}"
                 - name: UPSTREAM_503_RETRY_BASE_DELAY_SECONDS
-                  value: "%{alias('honcho_llama_qwen_upstream_503_retry_base_delay_seconds')}"
+                  value: "%{alias('honcho_llm_upstream_503_retry_base_delay_seconds')}"
                 - name: UPSTREAM_503_RETRY_MAX_DELAY_SECONDS
-                  value: "%{alias('honcho_llama_qwen_upstream_503_retry_max_delay_seconds')}"
+                  value: "%{alias('honcho_llm_upstream_503_retry_max_delay_seconds')}"
               ports:
                 - name: http
                   containerPort: 8000
@@ -936,21 +936,118 @@ resources:
           volumes:
             - name: limiter-script
               configMap:
-                name: "%{lookup('honcho_llama_qwen_limiter_service')}-script"
+                name: "%{lookup('honcho_llm_limiter_service')}-script"
 
   qwen-limiter-service:
     apiVersion: v1
     kind: Service
     metadata:
-      name: "%{lookup('honcho_llama_qwen_limiter_service')}"
+      name: "%{lookup('honcho_llm_limiter_service')}"
       namespace: "%{nest::kubernetes::namespace}"
       labels:
-        app: "%{lookup('honcho_llama_qwen_limiter_service')}"
+        app: "%{lookup('honcho_llm_limiter_service')}"
         component: qwen-limiter
     spec:
       type: ClusterIP
       selector:
-        app: "%{lookup('honcho_llama_qwen_limiter_service')}"
+        app: "%{lookup('honcho_llm_limiter_service')}"
+        component: qwen-limiter
+      ports:
+        - name: http
+          port: 80
+          targetPort: 8000
+
+  # Retain the original adapter until both consumers have rolled.
+  previous-limiter-script:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: "llama-qwen-honcho-script"
+      namespace: "%{nest::kubernetes::namespace}"
+      labels:
+        app: "llama-qwen-honcho"
+        component: qwen-limiter
+    data: *limiter_data
+
+  previous-limiter-deployment:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: "llama-qwen-honcho"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app: "llama-qwen-honcho"
+          component: qwen-limiter
+      template:
+        metadata:
+          labels:
+            app: "llama-qwen-honcho"
+            component: qwen-limiter
+        spec:
+          affinity: *affinity
+          tolerations: *tolerations
+          containers:
+            - name: limiter
+              image: "%{lookup('honcho_image')}"
+              imagePullPolicy: Always
+              command:
+                - /app/.venv/bin/python
+                - /opt/honcho-qwen-limiter/limiter.py
+              env:
+                - name: MAX_CONCURRENT
+                  value: "%{alias('honcho_llm_max_concurrent')}"
+                - name: QUEUE_TIMEOUT_SECONDS
+                  value: "%{alias('honcho_llm_queue_timeout_seconds')}"
+                - name: UPSTREAM_HOST
+                  value: "llama-qwen"
+                - name: UPSTREAM_PORT
+                  value: '80'
+                - name: UPSTREAM_503_RETRY_ATTEMPTS
+                  value: "%{alias('honcho_llm_upstream_503_retry_attempts')}"
+                - name: UPSTREAM_503_RETRY_BASE_DELAY_SECONDS
+                  value: "%{alias('honcho_llm_upstream_503_retry_base_delay_seconds')}"
+                - name: UPSTREAM_503_RETRY_MAX_DELAY_SECONDS
+                  value: "%{alias('honcho_llm_upstream_503_retry_max_delay_seconds')}"
+              ports:
+                - name: http
+                  containerPort: 8000
+              readinessProbe:
+                httpGet:
+                  path: /limiter/status
+                  port: 8000
+                periodSeconds: 5
+                timeoutSeconds: 2
+              livenessProbe:
+                httpGet:
+                  path: /limiter/status
+                  port: 8000
+                periodSeconds: 10
+                timeoutSeconds: 2
+              volumeMounts:
+                - name: limiter-script
+                  mountPath: /opt/honcho-qwen-limiter
+                  readOnly: true
+          volumes:
+            - name: limiter-script
+              configMap:
+                name: "llama-qwen-honcho-script"
+
+  previous-limiter-service:
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: "llama-qwen-honcho"
+      namespace: "%{nest::kubernetes::namespace}"
+      labels:
+        app: "llama-qwen-honcho"
+        component: qwen-limiter
+    spec:
+      type: ClusterIP
+      selector:
+        app: "llama-qwen-honcho"
         component: qwen-limiter
       ports:
         - name: http

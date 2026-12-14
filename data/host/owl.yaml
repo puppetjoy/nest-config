@@ -547,23 +547,27 @@ nest::app::hermes::instances:
         gitlab: '🦊'
     providers:
       llama-qwen:
-        name: 'llama-qwen'
-        api: 'https://llama-qwen.eyrie/v1'
-        default_model: 'qwen-3.6'
+        __managed_absent__: true
+      llm:
+        name: 'llm'
+        api: 'https://llm.eyrie/v1'
+        default_model: 'Qwen4-35B-A3B'
         models:
-          qwen-3.6: {}
+          Qwen4-35B-A3B:
+            context_length: 262144
         discover_models: true
-    model_provider: 'custom:llama-qwen'
-    model_name: 'qwen-3.6'
-    model_base_url: 'https://llama-qwen.eyrie/v1'
-    auxiliary_provider: 'custom:llama-qwen'
-    auxiliary_compress_model: 'qwen-3.6'
-    auxiliary_extract_model: 'qwen-3.6'
-    auxiliary_title_model: 'qwen-3.6'
-    delegation_provider: 'custom:llama-qwen'
-    delegation_model: 'qwen-3.6'
+    model_provider: 'custom:llm'
+    model_name: 'Qwen4-35B-A3B'
+    model_base_url: 'https://llm.eyrie/v1'
+    auxiliary_provider: 'custom:llm'
+    auxiliary_compress_model: 'Qwen4-35B-A3B'
+    auxiliary_extract_model: 'Qwen4-35B-A3B'
+    auxiliary_title_model: 'Qwen4-35B-A3B'
+    delegation_provider: 'custom:llm'
+    delegation_model: 'Qwen4-35B-A3B'
     # Cap local-Qwen worker generations so thinking tokens cannot run until the
     # 262K slot fills when a request omits max_tokens/max_completion_tokens.
+    model_context_length: 262144
     model_max_tokens: 4096
     terminal:
       backend: 'docker'

@@ -40,8 +40,8 @@ MAX_OUTPUT_EXPECTATIONS = {
 }
 
 PRESSURE_BUDGET_EXPECTATIONS = {
-    "honcho_llama_qwen_max_concurrent": 2,
-    "honcho_llama_qwen_queue_timeout_seconds": 60,
+    "honcho_llm_max_concurrent": 2,
+    "honcho_llm_queue_timeout_seconds": 60,
     "DIALECTIC_MAX_INPUT_TOKENS": 8000,
     "DIALECTIC_HISTORY_TOKEN_LIMIT": 1536,
     "DIALECTIC_SESSION_HISTORY_MAX_TOKENS": 1024,
@@ -138,7 +138,7 @@ def test_local_qwen_pressure_budget_reduces_common_dialectic_bursts_without_more
     }
 
     assert pressure_budget == PRESSURE_BUDGET_EXPECTATIONS
-    assert pressure_budget["honcho_llama_qwen_max_concurrent"] == 2
+    assert pressure_budget["honcho_llm_max_concurrent"] == 2
     assert pressure_budget["DIALECTIC_PREFETCH_OBSERVATIONS_DEFAULT"] > pressure_budget["DIALECTIC_PREFETCH_OBSERVATIONS_MINIMAL"]
     assert pressure_budget["DIALECTIC_LEVELS__high__MAX_TOOL_ITERATIONS"] < 3
     assert pressure_budget["DIALECTIC_LEVELS__max__MAX_TOOL_ITERATIONS"] < 4

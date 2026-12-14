@@ -6,7 +6,7 @@ The Owl Hermes profiles use explicit primary-model assignments:
 - Star: `openai-codex/gpt-6.3-astra`
 - Quill: `copilot/gpt-6.1-terra` with `agent.reasoning_effort: max` and
   `model.api_mode: codex_responses`
-- Beryl: `custom:llama-qwen/qwen-3.6`
+- Beryl: `custom:llm/Qwen4-35B-A3B`
 
 Talon and Star inherit the shared hosted helper policy. Web extraction and title
 generation use `openai-codex/gpt-6-luna`, as do Star's delegated children. Talon
@@ -23,7 +23,7 @@ must not be copied into auxiliary or delegation configuration.
 Beryl is deliberately isolated from the hosted GPT policy. Its per-instance
 auxiliary and delegation overrides keep primary inference, compression, web
 extraction, title generation, and delegated children entirely on
-`custom:llama-qwen/qwen-3.6`. New local-only profiles must set every auxiliary
+`custom:llm/Qwen4-35B-A3B`. New local-only profiles must set every auxiliary
 and delegation override rather than inheriting the application defaults.
 
 The deployed Hermes source follows the managed `nest` branch or its temporary

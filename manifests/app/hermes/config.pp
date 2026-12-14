@@ -384,6 +384,7 @@ class nest::app::hermes::config {
       model_name                 => $instance_model_name,
       model_base_url             => $instance_model_base_url,
       model_api_mode             => $instance_model_api_mode,
+      model_context_length       => $config['model_context_length'],
       model_max_tokens           => $instance_model_max_tokens,
       agent_max_turns            => $instance_agent_max_turns,
       agent_reasoning_effort     => $instance_agent_reasoning,

@@ -60,8 +60,8 @@ def test_beryl_local_qwen_model_has_output_cap() -> None:
     host_config = load_yaml(OWL_DATA)
     beryl = host_config["nest::app::hermes::instances"]["beryl"]
 
-    assert beryl["model_provider"] == "custom:llama-qwen"
-    assert beryl["model_name"] == "qwen-3.6"
+    assert beryl["model_provider"] == "custom:llm"
+    assert beryl["model_name"] == "Qwen4-35B-A3B"
     assert beryl["model_max_tokens"] == EXPECTED_BERYL_MODEL_MAX_TOKENS
 
 
