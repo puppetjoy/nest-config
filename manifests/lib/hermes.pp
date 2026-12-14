@@ -864,8 +864,12 @@ define nest::lib::hermes (
     true    => {},
     default => { 'disabled_toolsets' => ['agent_requests'] },
   }
+  # Keep Talon's skill editing deliberate while leaving memory review enabled
   $agent_request_skill_policy = $agent_requests_enabled ? {
-    true    => {},
+    true    => $profile ? {
+      'talon' => { 'skills' => { 'creation_nudge_interval' => 0 } },
+      default => {},
+    },
     default => {
       'skills' => {
         'disabled' => ['agent-request-program-orchestration', 'agent-request-gitlab-canary-operations', 'sdlc-review'],
