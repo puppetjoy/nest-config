@@ -134,6 +134,7 @@ nest::cnames:
   registry.gitlab-test.eyrie: 'ingress-test.eyrie'
 
   # AI services
+  hermes.eyrie: 'ingress-compute.eyrie'
   honcho.eyrie: 'ingress-compute.eyrie'
   talon.eyrie: 'ingress-compute.eyrie'
   star.eyrie: 'ingress-compute.eyrie'
