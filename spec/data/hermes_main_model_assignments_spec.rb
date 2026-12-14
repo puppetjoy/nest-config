@@ -22,7 +22,7 @@ RSpec.describe 'Hermes main model assignments' do
   end
 
   it 'uses stock compression and inherits the canonical Luna helper on Codex' do
-    %w[talon star].each do |profile|
+    ['talon', 'star'].each do |profile|
       instance = instances.fetch(profile)
       expect(instance.fetch('stock_compression')).to be(true)
       expect(instance).not_to have_key('auxiliary_compress_model')
