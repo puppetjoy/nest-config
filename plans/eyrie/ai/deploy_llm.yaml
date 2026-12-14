@@ -1,0 +1,35 @@
+---
+description: 'Deploy the Qwen4 local LLM'
+
+parameters:
+  namespace:
+    description: 'Kubernetes namespace'
+    type: String
+    default: 'ai'
+
+  deploy:
+    description: 'Run or skip the deployment'
+    type: Boolean
+    default: true
+
+  init:
+    description: 'Deploy initial revision'
+    type: Boolean
+    default: false
+
+  render_to:
+    description: 'Just render the template'
+    type: String
+    default: ''
+
+steps:
+  - description: 'Publish the Gufo endpoint'
+    plan: nest::kubernetes::deploy
+    parameters:
+      service: 'llm'
+      app: 'llm'
+      wait: $init
+      namespace: $namespace
+      deploy: $deploy
+      init: $init
+      render_to: $render_to
