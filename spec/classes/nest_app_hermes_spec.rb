@@ -124,6 +124,15 @@ describe 'nest::app::hermes' do
         expect(guard).to eq("/bin/sh -c \"test -x /opt/hermes-agent/venv/bin/python && /opt/hermes-agent/venv/bin/python -c 'import sys; assert sys.version_info[:2] == (3, 14)'\"")
       end
       it { is_expected.to contain_exec('build_hermes_tui').that_requires('Class[nodejs]') }
+      it 'uses the shared frontend builder for pnpm source revisions' do
+        expect(catalogue).to contain_exec('install_hermes_pnpm').that_requires('Exec[sync_hermes_source]').that_comes_before('Exec[build_hermes_tui]')
+        ['build_hermes_tui', 'build_hermes_dashboard_web'].each do |name|
+          build = catalogue.resource('Exec', name)
+          expect(build[:command]).to include('pnpm-lock.yaml', 'hermes-frontend-build build', 'npm ci')
+          expect(build[:unless]).to include('pnpm-lock.yaml', 'hermes-frontend-build check')
+          expect(build[:environment]).to include('UV_PYTHON_DOWNLOADS=never', 'UV_PYTHON_PREFERENCE=only-system')
+        end
+      end
       it 'installs and checks the accepted lock with system UV instead of re-resolving plain pip extras' do
         export = catalogue.resource('Exec', 'export_hermes_external_requirements')[:command]
         install = catalogue.resource('Exec', 'install_hermes_agent')
