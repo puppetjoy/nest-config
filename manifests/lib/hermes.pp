@@ -816,8 +816,19 @@ define nest::lib::hermes (
     },
   }
   $tts_custom_providers = $tts_provider ? {
-    'voice-speech' => $tts_voice_speech_providers,
-    default        => {},
+    'voice-speech'    => $tts_voice_speech_providers,
+    'openai-realtime' => {
+      'openai-realtime' => {
+        'type'             => 'command',
+        'command'          => "${venv_python} ${install_dir}/bin/hermes-realtime-tts ${hermes_env_path} {voice} {input_path} {output_path}",
+        'voice'            => $tts_openai_voice,
+        'output_format'    => 'ogg',
+        'voice_compatible' => true,
+        'max_text_length'  => 600,
+        'timeout'          => 120,
+      },
+    },
+    default           => {},
   }
   $tts_openai_config = $tts_provider ? {
     'openai' => {
@@ -1112,9 +1123,14 @@ define nest::lib::hermes (
 
   # Allow Talon's prompt assets and plugin enablement to converge without
   # selecting unrelated profiles or gateway restart resources.
-  $managed_config_tags = $profile ? {
+  $profile_config_tags = $profile ? {
     'talon' => ['hermes_managed_config', 'talon_operational_prompt'],
     default => ['hermes_managed_config'],
+  }
+
+  $managed_config_tags = $tts_provider ? {
+    'openai-realtime' => $profile_config_tags + ['hermes_realtime_tts'],
+    default           => $profile_config_tags,
   }
 
   file { $hermes_managed_config_path:

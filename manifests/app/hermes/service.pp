@@ -70,6 +70,16 @@ class nest::app::hermes::service {
     require => File["${install_dir}/bin"],
   }
 
+  file { "${install_dir}/bin/hermes-realtime-tts":
+    ensure  => file,
+    mode    => '0644',
+    owner   => 'root',
+    group   => 'root',
+    source  => 'puppet:///modules/nest/app/hermes/realtime-tts.py',
+    tag     => 'hermes_realtime_tts',
+    require => File["${install_dir}/bin"],
+  }
+
   file { "${install_dir}/bin/hermes-dashboard":
     ensure  => file,
     mode    => '0755',
