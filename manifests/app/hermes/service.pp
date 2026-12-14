@@ -584,11 +584,13 @@ class nest::app::hermes::service {
       source => 'puppet:///modules/nest/app/hermes/host.yaml',
     }
 
+    # Hermes tries to rewrite its user unit on boot. Keep the Puppet
+    # definition readable but not writable by the gateway process.
     systemd::manage_unit { 'hermes-gateway.service':
       ensure        => present,
       path          => $systemd_user_dir,
-      owner         => $nest::user,
-      group         => $nest::user,
+      owner         => 'root',
+      group         => 'root',
       mode          => '0644',
       daemon_reload => false,
       unit_entry    => {
