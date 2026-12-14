@@ -1,11 +1,12 @@
 # @summary Build the Gufo inference server for Owl's Strix Halo GPU.
 class nest::tool::gufo (
   Pattern[/\A[0-9a-f]{40}\z/] $revision,
+  Array[String[1], 1]         $rocm_keywords,
 ) {
-  nest::lib::package { [
+  $packages = [
     'dev-build/cmake',
     'dev-build/ninja',
-    'dev-lang/rust-bin',
+    'dev-lang/rust',
     'dev-libs/icu',
     'dev-util/hip',
     'dev-util/hipcc',
@@ -14,7 +15,30 @@ class nest::tool::gufo (
     'sci-libs/hipBLASLt',
     'sci-libs/hipCUB',
     'sci-libs/rocBLAS',
-  ]:
+  ]
+
+  # Install the entire closure's policy before even the first emerge.
+  package_accept_keywords { $rocm_keywords:
+    accept_keywords => '~amd64',
+    before          => Nest::Lib::Package[$packages],
+  }
+
+  # Stage1 carries the builder's parallelism and multi-GPU defaults.
+  $settings = {
+    'MAKEOPTS'            => '-j2',
+    'EMERGE_DEFAULT_OPTS' => '--jobs=1',
+    'AMDGPU_TARGETS'      => 'gfx1151',
+  }
+  $settings.each |$key, $value| {
+    file_line { "gufo-${key}":
+      path   => '/etc/portage/make.conf',
+      match  => "^${key}=",
+      line   => "${key}=\"${value}\"",
+      before => Nest::Lib::Package[$packages],
+    }
+  }
+
+  nest::lib::package { $packages:
     ensure => installed,
     before => Nest::Lib::Build['gufo'],
   }

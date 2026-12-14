@@ -356,6 +356,21 @@ describe 'nest' do
           it_behaves_like 'stage3'
         end
 
+        context 'building Gufo on Zen 5 Stage1' do
+          let(:facts) { facts.merge(build: 'gufo', is_container: true, profile: { cpu: 'zen5', variant: 'server' }) }
+
+          it { is_expected.to compile.with_all_deps }
+          it { is_expected.to contain_package('dev-lang/rust') }
+          it { is_expected.not_to contain_package('dev-lang/rust-bin') }
+          it { is_expected.not_to contain_package_accept_keywords('llvm-core/llvm') }
+
+          it 'enables HIP and its transitive dependencies before emerging HIP', :aggregate_failures do
+            %w[dev-util/hip dev-util/hipcc sci-libs/hipBLAS sci-libs/hipBLASLt sci-libs/hipCUB sci-libs/rocBLAS dev-util/Tensile sci-libs/rocPRIM].each do |atom|
+              is_expected.to contain_package_accept_keywords(atom).with_accept_keywords('~amd64').that_comes_before('Nest::Lib::Package[dev-util/hip]')
+            end
+          end
+        end
+
         context 'building bolt' do # rubocop:disable RSpec/EmptyExampleGroup
           let(:facts) do
             facts.merge({ build: 'bolt' })
