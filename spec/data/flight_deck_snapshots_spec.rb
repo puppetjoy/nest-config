@@ -13,7 +13,7 @@ RSpec.describe 'Flight Deck snapshot isolation' do
 
   { 'flight-deck-dev' => 'agent-requests-dev', 'flight-deck' => 'agent-requests' }.each do |service, board|
     context service do
-      let(:config) { YAML.safe_load(File.read(File.join(root, "data/kubernetes/service/#{service}.yaml"))) }
+      let(:config) { YAML.safe_load_file(File.join(root, "data/kubernetes/service/#{service}.yaml")) }
       let(:mounts) { config.fetch('flight_deck_board_mounts') }
       let(:volumes) { config.fetch('flight_deck_board_volumes') }
 
