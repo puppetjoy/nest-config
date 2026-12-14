@@ -118,6 +118,56 @@ class nest::app::hermes::config {
     }
   }
 
+  $shared_gateway = $trusted['certname'] == 'owl'
+  $star_refresh = $shared_gateway ? {
+    true    => Exec['restart_hermes_host_gateway'],
+    default => Exec['restart_hermes_gateway_star'],
+  }
+  if $shared_gateway {
+    if $nest::app::hermes::select_system_manager {
+      fail('The shared Hermes gateway requires the user manager')
+    }
+    $install_dir = $nest::app::hermes::install_dir
+    $manager = "${install_dir}/venv/bin/python ${install_dir}/bin/manage-hermes-config"
+    $configs = "${hermes_home_dir}/config.yaml ${install_dir}/host.yaml"
+    exec { 'configure_hermes_host':
+      command     => "${manager} apply ${configs}",
+      unless      => "${manager} check ${configs}",
+      user        => $nest::user,
+      environment => ["HOME=/home/${nest::user}"],
+      require     => [File["${install_dir}/host.yaml"], File["${install_dir}/bin/manage-hermes-config"]],
+    }
+
+    # Order startup after all standalone instances have stopped and their
+    # profile-local settings are ready. Coalesce refreshes across profiles.
+    nest::lib::user_service { 'hermes-host-gateway':
+      ensure  => running,
+      enable  => true,
+      unit    => 'hermes-gateway.service',
+      user    => $nest::user,
+      require => [Exec['configure_hermes_host'], Systemd::Manage_unit['hermes-gateway.service'], Nest::Lib::Hermes[$instances.keys]],
+    }
+    exec { 'restart_hermes_host_gateway':
+      command     => '/bin/sh -c \'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user try-restart hermes-gateway.service\'',
+      tag         => ['hermes_firefox_bridge', 'hermes_source'],
+      refreshonly => true,
+      onlyif      => '/usr/bin/test -d /run/systemd/system',
+      user        => $nest::user,
+      subscribe   => [
+        Exec['configure_hermes_host'],
+        Exec['install_hermes_agent'],
+        Exec['install_hermes_agent_request_broker'],
+        Exec['build_hermes_webapp'],
+        Systemd::Manage_unit['hermes-gateway.service'],
+        File["${install_dir}/bin/hermes-webapp-password"],
+        File["${install_dir}/src/tools/secure_browser_legacy_support.py"],
+        File["${install_dir}/src/tools/secure_browser_tool.py"],
+        File["${install_dir}/src/tools/secure_browser_bidi.py"],
+      ],
+      require     => Nest::Lib::User_service['hermes-host-gateway'],
+    }
+  }
+
   $instances.each |String[1] $instance_name, Hash $instance_config| {
     $secrets = $instance_secrets[$instance_name] ? {
       undef   => {},
@@ -320,6 +370,7 @@ class nest::app::hermes::config {
 
     nest::lib::hermes { $instance_name:
       profile                    => $profile,
+      shared_gateway             => $shared_gateway,
       select_system_manager      => $nest::app::hermes::select_system_manager,
       stage_manager_templates    => $nest::app::hermes::stage_system_manager_templates and $nest::app::hermes::stage_kanban_storage,
       display_name               => $display_name,
@@ -501,7 +552,7 @@ class nest::app::hermes::config {
         group   => $nest::user,
         source  => "puppet:///modules/nest/app/hermes/star_command_policy_plugin/${plugin_file}",
         require => File[$star_command_policy_plugin_dir],
-        notify  => Exec['restart_hermes_gateway_star'],
+        notify  => $star_refresh,
       }
     }
   }
@@ -523,7 +574,7 @@ class nest::app::hermes::config {
         group   => $nest::user,
         source  => "puppet:///modules/nest/app/hermes/patternkit_session_plugin/${plugin_file}",
         require => File[$patternkit_plugin_dir],
-        notify  => Exec['restart_hermes_gateway_star'],
+        notify  => $star_refresh,
       }
     }
   } else {

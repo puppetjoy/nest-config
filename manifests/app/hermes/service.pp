@@ -570,8 +570,7 @@ class nest::app::hermes::service {
     }
   }
 
-  # Stage the host unit without enabling it. The standalone stores must be
-  # rekeyed offline before changing the service owner.
+  # The config class owns startup after the served profiles converge.
   if $trusted['certname'] == 'owl' {
     file { "${install_dir}/bin/hermes-webapp-password":
       ensure  => file,
