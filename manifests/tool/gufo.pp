@@ -37,7 +37,8 @@ class nest::tool::gufo (
         '-DGUFO_RELEASE_VERSION=0.42.0',
         "-DGUFO_REVISION=${revision}",
       ].join(' '),
-      'cmake --build build --target gufo',
+      # HIP translation units share Owl's RAM with the running inference service.
+      'CARGO_BUILD_JOBS=2 cmake --build build --parallel 2 --target gufo',
       'build/gufo --version',
     ],
   }
