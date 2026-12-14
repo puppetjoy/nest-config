@@ -13,7 +13,7 @@ RSpec.describe 'Hermes main model assignments' do
     )
     expect(instances.fetch('star')).to include(
       'model_provider' => 'openai-codex',
-      'model_name' => 'gpt-6.2-astra',
+      'model_name' => 'gpt-6.3-astra',
     )
     expect(instances.fetch('quill')).to include(
       'model_provider' => 'copilot',
@@ -21,14 +21,13 @@ RSpec.describe 'Hermes main model assignments' do
     )
   end
 
-  it 'preserves maximum-window native policy for both canonical Codex models' do
-    { 'talon' => 'gpt-6.3-astra', 'star' => 'gpt-6.2-astra' }.each do |profile, model|
-      expect(instances.fetch(profile)).to include(
-        'compression_thresholds' => { "openai-codex:#{model}" => 0.98 },
-        'compression_tokens' => 840_000,
-        'responses_threshold' => 800_000,
-      )
+  it 'uses stock compression and inherits the canonical Luna helper on Codex' do
+    ['talon', 'star'].each do |profile|
+      instance = instances.fetch(profile)
+      expect(instance.fetch('stock_compression')).to be(true)
+      expect(instance).not_to have_key('auxiliary_compress_model')
     end
+    expect(owl_data.fetch('nest::app::hermes::auxiliary_compress_model')).to eq('gpt-6-luna')
   end
 
   it 'aligns the Talon Wizard and delegation with its primary model without changing shared delegation' do
@@ -44,10 +43,6 @@ RSpec.describe 'Hermes main model assignments' do
       'nest::app::hermes::delegation_model' => 'gpt-6-luna',
     )
     expect(instances.fetch('star')).not_to have_key('delegation_model')
-  end
-
-  it 'keeps the Star fallback compressor large enough not to clamp native compaction' do
-    expect(instances.fetch('star')).to include('auxiliary_compress_model' => 'gpt-6-luna-900k')
   end
 
   it 'moves hosted helper routes to GPT-6 Luna while leaving Beryl local' do

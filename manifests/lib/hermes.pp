@@ -45,9 +45,7 @@ define nest::lib::hermes (
   Array[String[1]]     $enabled_plugins            = [],
   Boolean              $agent_requests_enabled     = true,
   Integer[1]           $compression_timeout        = 120,
-  Hash[String[1], Any] $compression_thresholds     = {},
-  Optional[Integer[1]] $compression_tokens         = undef,
-  Optional[Integer[1]] $compression_message_limit  = undef,
+  Boolean              $stock_compression          = false,
   Boolean              $responses_native           = true,
   Integer[1]           $responses_threshold        = 200000,
   Integer[1]           $web_extract_timeout        = 360,
@@ -882,17 +880,13 @@ define nest::lib::hermes (
     default => { 'agent' => $agent_values },
   }
 
-  $compression_tokens_config = $compression_tokens ? {
-    undef   => {},
-    default => { 'threshold_tokens' => $compression_tokens },
-  }
-  $compression_message_config = $compression_message_limit ? {
-    undef   => {},
-    default => { 'hygiene_hard_message_limit' => $compression_message_limit },
-  }
-  $compression_thresholds_config = empty($compression_thresholds) ? {
-    true    => {},
-    default => { 'model_thresholds' => $compression_thresholds },
+  # Remove the merged section as a unit: omitted keys otherwise survive deep merge.
+  $compression_config = $stock_compression ? {
+    true    => { '__managed_absent__' => true },
+    default => {
+      'codex_responses_native'            => $responses_native,
+      'codex_responses_compact_threshold' => $responses_threshold,
+    },
   }
 
   $managed_config = {
@@ -953,10 +947,7 @@ define nest::lib::hermes (
       'provider' => $delegation_provider,
       'model'    => $delegation_model,
     },
-    'compression'      => {
-      'codex_responses_native'            => $responses_native,
-      'codex_responses_compact_threshold' => $responses_threshold,
-    } + $compression_thresholds_config + $compression_tokens_config + $compression_message_config,
+    'compression'      => $compression_config,
     'platform_toolsets' => $platform_toolsets,
     'gateway'          => $telegram_gateway_config,
     'telegram'          => $telegram_config,
