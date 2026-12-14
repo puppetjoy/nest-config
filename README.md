@@ -10,6 +10,8 @@ This is a standard [Puppet module](https://www.puppet.com/docs/puppet/latest/mod
 
 ## Usage
 
+**[Nest tool build and qualification rules](docs/tool-provenance.md)** apply to every experiment, CI build and delegated trial. Build from source with Nest-built compilers, runtimes and dependencies. Use only verified Nest-built binary caches. Verify the actual tools and output, not just the base image.
+
 This module defines three main stages to progressively build server and workstation images for OCI containers, VMs, and bare metal systems.
 
 ### Supported Platforms

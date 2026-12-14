@@ -1,4 +1,7 @@
 ---
+variables:
+  GOTOOLCHAIN: 'local'
+
 default:
   interruptible: true
 
@@ -41,6 +44,13 @@ stages:
   artifacts:
     paths: ['runner-smoke.txt']
     expire_in: 1 week
+
+'Go provenance':
+  extends: .all-branch-ci
+  image: 'registry.eyrie/nest/stage1/server'
+  stage: 'Test'
+  script:
+    - 'python3 scripts/check-go-policy.py'
 
 'Validate':
   extends: .all-branch-ci

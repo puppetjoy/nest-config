@@ -42,6 +42,7 @@ RSpec.describe 'Generic tool frozen inputs and candidate publication' do
     expect_command(%r{podman }).not_be_called
     [{ 'candidate' => '' }, { 'candidate' => 'x;touch /unsafe' }, { 'build' => false }, { 'deploy' => false },
      { 'init' => false }, { 'from_image' => nil }, { 'from_image' => '' }, { 'from_image' => 'base:latest' },
+     { 'image_changes' => ['ENV=GOTOOLCHAIN=auto'] }, { 'image_changes' => ['ENV=GOROOT=/cache'] },
      { 'registry' => 'localhost' }, { 'tag' => 'latest' }, { 'repo_revisions' => {} },
      { 'repo_revisions' => pins.merge('extra' => 'f' * 40) }, { 'repo_revisions' => pins.merge('nest' => 'main') },
      { 'repo_revisions' => pins.reject { |key, _| key == 'haskell' } },
@@ -62,7 +63,7 @@ RSpec.describe 'Generic tool frozen inputs and candidate publication' do
   [false, true].each do |refresh|
     it "consumes exact isolated inputs and returns a candidate digest with refresh=#{refresh}" do
       prepare_mocks
-      expect_command("podman create --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-frozen-repos:/var/db/repos:nocopy  #{base} sleep infinity\n")
+      expect_command("podman create --env=GOTOOLCHAIN=local --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-frozen-repos:/var/db/repos:nocopy  #{base} sleep infinity\n")
       expect_command('podman commit --change CMD=/bin/zsh fixture registry.example/nest/tools/llama.cpp:zen5').not_be_called
       expect_command("podman commit --change CMD=/bin/zsh fixture #{image}")
       expect_command(%r{podman push }).not_be_called
@@ -109,7 +110,7 @@ RSpec.describe 'Generic tool frozen inputs and candidate publication' do
     allow_apply_prep
     allow_apply
     expect_command('eix-sync -aq')
-    expect_command("podman create --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-repos:/var/db/repos  nest/stage1/server:zen5 sleep infinity\n")
+    expect_command("podman create --env=GOTOOLCHAIN=local --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-repos:/var/db/repos  nest/stage1/server:zen5 sleep infinity\n")
     expect_command('podman commit --change CMD=/bin/zsh fixture registry.example/nest/tools/llama.cpp:zen5')
     expect_command('podman push registry.example/nest/tools/llama.cpp:zen5')
     expect_script('nest/build/freeze-repos.py').not_be_called
@@ -119,7 +120,7 @@ RSpec.describe 'Generic tool frozen inputs and candidate publication' do
 
   it 'preserves a legacy refresh and explicit publication tag' do
     allow_any_command
-    expect_command("podman create --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-repos:/var/db/repos  registry.example/nest/tools/llama.cpp:retained sleep infinity\n")
+    expect_command("podman create --env=GOTOOLCHAIN=local --init --name=fixture --pull=always --volume=/nest:/nest  --volume=fixture-repos:/var/db/repos  registry.example/nest/tools/llama.cpp:retained sleep infinity\n")
     expect_command('podman commit --change CMD=/bin/zsh fixture registry.example/nest/tools/llama.cpp:retained')
     expect_command('podman push registry.example/nest/tools/llama.cpp:retained')
     expect(run_plan('nest::build::tool', options.merge('candidate' => nil, 'from_image' => nil, 'repo_revisions' => nil,

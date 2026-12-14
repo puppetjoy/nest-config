@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 [[ $(uname -m) == riscv64 ]]
-export CGO_ENABLED=0 GOTOOLCHAIN=local GORISCV64=rva20u64
+export CGO_ENABLED=0 GOTOOLCHAIN=${GOTOOLCHAIN-local} GORISCV64=rva20u64
+go() { /opt/eyrie-control/nest-go "$@"; }
+go version
 jobs=$(nproc)
 export GOMAXPROCS=$jobs
 printf 'Go build CPUs=%s GOMAXPROCS=%s package jobs=%s\n' "$jobs" "$GOMAXPROCS" "$jobs"
@@ -30,6 +32,7 @@ for module in server etcdctl etcdutl; do
   echo "Building $output"
   (cd "$tag/$module" && go build -p "$jobs" -mod=readonly -trimpath -installsuffix=cgo \
     -ldflags "-X=go.etcd.io/etcd/api/v3/version.GitSHA=$sha" -o "$output" .)
+  go version -m "$output"
   sha256sum "$output"
 done
 ETCD_UNSUPPORTED_ARCH=riscv64 "$dest/etcd" --version
@@ -47,6 +50,7 @@ components=(kube-apiserver kube-controller-manager kube-scheduler)
 printf 'Go build CPUs=%s GOMAXPROCS=%s package jobs=%s\n' "$jobs" "$GOMAXPROCS" "$jobs"
 go build -p "$jobs" -mod=vendor -trimpath -ldflags "$flags" -o "$dest/" "${components[@]/#/.\/cmd\/}"
 for name in "${components[@]}"; do
+  go version -m "$dest/$name"
   sha256sum "$dest/$name"
   "$dest/$name" --version | grep -Fx "Kubernetes $version"
 done

@@ -64,7 +64,7 @@ define nest::lib::build (
   $build_script = @("SCRIPT")
     #!/bin/bash
     set -ex -o pipefail
-    export HOME=/root PATH=${path}
+    export HOME=/root PATH=${path} GOTOOLCHAIN=local
     cd ${dir}
     ${build_command} 2>&1 | tee build.log
     | SCRIPT
