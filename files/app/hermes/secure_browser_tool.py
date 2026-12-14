@@ -59,6 +59,24 @@ def _session_env(key: str) -> str:
         return ""
 
 
+def _setting(key: str, standalone: str) -> str:
+    # Built-in tools are imported once. Only resolve account settings at call time.
+    try:
+        from agent.secret_scope import UnscopedSecretError, get_secret, is_multiplex_active, serves_routed_profile
+    except ImportError:
+        return standalone
+    if not is_multiplex_active() and not serves_routed_profile():
+        return standalone
+    try:
+        return get_secret(key) or ""
+    except UnscopedSecretError:
+        return ""
+
+
+def _control_mode() -> str:
+    return _setting("SECURE_BROWSER_CONTROL_MODE", CONTROL_MODE)
+
+
 def _telegram_chat_id(value: str) -> str:
     normalized = value.removeprefix("telegram:").strip()
     return normalized.split(":", 1)[0]
@@ -72,7 +90,7 @@ def _workflow_id(args: dict[str, Any], task_id: str | None = None) -> str:
     supplied = str(args.get("workflow_id") or "").strip()
     if supplied:
         return WORKFLOW_RE.sub("-", supplied)[:160]
-    profile = os.environ.get("HERMES_PROFILE", "star")
+    profile = get_hermes_home().name
     stable = task_id or os.environ.get("HERMES_SESSION_ID") or "default"
     return WORKFLOW_RE.sub("-", f"{profile}:{stable}")[:160]
 
@@ -83,21 +101,22 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _bridge(command: str, payload: dict[str, Any], *, timeout: int | None = None) -> dict[str, Any]:
-    if CONTROL_MODE not in {"firefox-ui-v1", "firefox-bidi-ui-v2", "firefox-windows-v3"}:
-        raise RuntimeError(f"unsupported secure browser control mode: {CONTROL_MODE}")
-    if CONTROL_MODE == "firefox-windows-v3":
+    if _control_mode() not in {"firefox-ui-v1", "firefox-bidi-ui-v2", "firefox-windows-v3"}:
+        raise RuntimeError(f"unsupported secure browser control mode: {_control_mode()}")
+    if _control_mode() == "firefox-windows-v3":
         # Dispatcher/session context, never model workflow_id or tool task_id.
         task = _session_env("HERMES_KANBAN_TASK") or os.environ.get("HERMES_KANBAN_TASK", "")
         board = _session_env("HERMES_KANBAN_BOARD") or os.environ.get("HERMES_KANBAN_BOARD", "")
         if task and (not re.fullmatch(r"t_[A-Za-z0-9_-]+", task) or not re.fullmatch(r"[A-Za-z0-9_.-]+", board)):
             raise RuntimeError("authoritative Kanban window scope unavailable")
         payload = {**payload, "scope": f"kanban:{board}:{task}" if task else "owner"}
-    endpoint = urllib.parse.urlsplit(PUBLIC_URL)
+    public_url = _setting("SECURE_BROWSER_PUBLIC_URL", PUBLIC_URL)
+    endpoint = urllib.parse.urlsplit(public_url)
     if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password
             or endpoint.query or endpoint.fragment or endpoint.path not in {"", "/"}):
         raise RuntimeError("Firefox endpoint requires a credential-free HTTPS origin")
     try:
-        token = BRIDGE_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        token = Path(_setting("SECURE_BROWSER_BRIDGE_TOKEN_FILE", str(BRIDGE_TOKEN_FILE))).read_text(encoding="utf-8").strip()
     except OSError as exc:
         raise RuntimeError("Firefox endpoint authentication file is unavailable") from exc
     if len(token) < 20 or any(char.isspace() for char in token):
@@ -109,7 +128,7 @@ def _bridge(command: str, payload: dict[str, Any], *, timeout: int | None = None
         urllib.request.HTTPSHandler(context=ssl.create_default_context()),
     )
     request = urllib.request.Request(
-        PUBLIC_URL.rstrip("/") + "/_nest/bridge/v1",
+        public_url.rstrip("/") + "/_nest/bridge/v1",
         data=_json({"command": command, "payload": payload}).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
         method="POST",
@@ -147,13 +166,13 @@ def _bridge(command: str, payload: dict[str, Any], *, timeout: int | None = None
         if parsed.get("error") in CONTROL_ERRORS:
             raise FirefoxControlError(parsed)
         raise RuntimeError(str(parsed.get("message") or "Firefox endpoint operation failed")[:1000])
-    if CONTROL_MODE == "firefox-windows-v3" and str(parsed.get("owner_window_url", "")).startswith("/_nest/bridge/window/#"):
-        parsed["owner_window_url"] = PUBLIC_URL.rstrip("/") + parsed["owner_window_url"]
+    if _control_mode() == "firefox-windows-v3" and str(parsed.get("owner_window_url", "")).startswith("/_nest/bridge/window/#"):
+        parsed["owner_window_url"] = public_url.rstrip("/") + parsed["owner_window_url"]
     return parsed
 
 
 def _check_secure_browser() -> bool:
-    return CONTROL_MODE in {"firefox-ui-v1", "firefox-bidi-ui-v2", "firefox-windows-v3"} and bool(PUBLIC_URL)
+    return _control_mode() in {"firefox-ui-v1", "firefox-bidi-ui-v2", "firefox-windows-v3"} and bool(_setting("SECURE_BROWSER_PUBLIC_URL", PUBLIC_URL))
 
 
 @contextlib.contextmanager
@@ -196,9 +215,9 @@ def _safe_call(operation: str, callback: Any) -> str:
             "error": exc.code if isinstance(exc, FirefoxControlError) else "FIREFOX_UI_CONTROL_FAILED",
             "outcome": exc.outcome if isinstance(exc, FirefoxControlError) else "uncertain",
             "message": str(exc)[:1000],
-            "protocol": CONTROL_MODE,
+            "protocol": _control_mode(),
         }
-        if (CONTROL_MODE == "firefox-windows-v3" and isinstance(exc, FirefoxControlError)
+        if (_control_mode() == "firefox-windows-v3" and isinstance(exc, FirefoxControlError)
                 and exc.code in {"FIREFOX_NATIVE_OUTCOME_UNCERTAIN", "FIREFOX_CREATION_UNCERTAIN", "FIREFOX_CREATE_REJECTED"}
                 and operation not in {"status", "tab_lifecycle"}):
             # One supported, read-only reconciliation, never the failed command
@@ -229,7 +248,7 @@ def _save_screenshot(result: dict[str, Any], *, owner_only: bool = False) -> dic
     path.write_bytes(content)
     os.chmod(path, 0o600)
     result["image_path"] = str(path)
-    result["protocol"] = CONTROL_MODE
+    result["protocol"] = _control_mode()
     if owner_only:
         result.update({
             "owner_only": True,
@@ -247,27 +266,27 @@ def secure_browser_status_tool(args: dict[str, Any], **_kw: Any) -> str:
     def run() -> dict[str, Any]:
         bridge_status = _bridge("status", {})
         live_v2 = False
-        if CONTROL_MODE in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and bridge_status.get("launch_protocol") == CONTROL_MODE:
+        if _control_mode() in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and bridge_status.get("launch_protocol") == _control_mode():
             live_v2 = bool(bridge_status.get("bidi_available"))
         return {
             **bridge_status,
-            "protocol": CONTROL_MODE,
-            "control_mode_matches_browser": (live_v2 and bool(bridge_status.get("native_element_available")) if CONTROL_MODE in {"firefox-bidi-ui-v2", "firefox-windows-v3"} else bridge_status.get("launch_protocol") == CONTROL_MODE),
+            "protocol": _control_mode(),
+            "control_mode_matches_browser": (live_v2 and bool(bridge_status.get("native_element_available")) if _control_mode() in {"firefox-bidi-ui-v2", "firefox-windows-v3"} else bridge_status.get("launch_protocol") == _control_mode()),
             "instrumentation": {
                 "webdriver": bool(bridge_status.get("native_element_available")), "marionette": bool(bridge_status.get("native_element_available")),
                 "bidi": live_v2, "cdp": False, "dom": live_v2,
             },
-            "public_browser_url": PUBLIC_URL,
+            "public_browser_url": _setting("SECURE_BROWSER_PUBLIC_URL", PUBLIC_URL),
             "control_transport": "authenticated HTTPS bridge",
-            "protocol_session_owner": "resident Firefox bridge" if CONTROL_MODE == "firefox-windows-v3" else "bounded legacy bridge worker",
+            "protocol_session_owner": "resident Firefox bridge" if _control_mode() == "firefox-windows-v3" else "bounded legacy bridge worker",
             "adapter_source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "authorization_boundary": "Joy-directed workflow; login, credentials and security challenges remain owner-only",
             "sensitive_state_boundary": "Secrets remain in Firefox/Bitwarden and must not be passed as tool text or exposed from profile storage",
             "compatibility": {
-                "version": CONTROL_MODE,
+                "version": _control_mode(),
                 "dom_selectors": live_v2 and bool(bridge_status.get("native_element_available")),
                 "javascript_query": False,
-                "accessibility_locators": CONTROL_MODE != "firefox-windows-v3",
+                "accessibility_locators": _control_mode() != "firefox-windows-v3",
                 "coordinate_input": True,
             },
         }
@@ -300,7 +319,7 @@ def secure_browser_current_page_summary_tool(args: dict[str, Any], **_kw: Any) -
         return {
             "operation": "current_page_summary",
             "status": "ok",
-            "protocol": CONTROL_MODE,
+            "protocol": _control_mode(),
             "title": snapshot.get("title", ""),
             "url": snapshot.get("url", ""),
             "tab_count": snapshot.get("tab_count", 0),
@@ -348,7 +367,7 @@ def secure_browser_owner_review_capture_tool(args: dict[str, Any], **_kw: Any) -
         platform = _session_env("HERMES_SESSION_PLATFORM").lower()
         if platform != "telegram":
             raise ValueError("Owner-review captures are restricted to Joy's trusted Telegram owner channel")
-        owner_chat = _telegram_chat_id(os.environ.get("SECURE_BROWSER_OWNER_TELEGRAM_CHAT", "") or os.environ.get("TELEGRAM_HOME_CHANNEL", ""))
+        owner_chat = _telegram_chat_id(_setting("SECURE_BROWSER_OWNER_TELEGRAM_CHAT", os.getenv("SECURE_BROWSER_OWNER_TELEGRAM_CHAT", "")) or _setting("TELEGRAM_HOME_CHANNEL", os.getenv("TELEGRAM_HOME_CHANNEL", "")))
         session_chat = _telegram_chat_id(_session_env("HERMES_SESSION_CHAT_ID"))
         if not owner_chat or not session_chat or session_chat != owner_chat:
             raise ValueError("Owner-review captures require the active trusted Telegram owner chat")
@@ -369,7 +388,7 @@ def secure_browser_owner_review_capture_tool(args: dict[str, Any], **_kw: Any) -
 
 
 def secure_browser_query_tool(args: dict[str, Any], **_kw: Any) -> str:
-    if CONTROL_MODE in {"firefox-bidi-ui-v2", "firefox-windows-v3"}:
+    if _control_mode() in {"firefox-bidi-ui-v2", "firefox-windows-v3"}:
         def run() -> dict[str, Any]:
             return _bridge("query", {"expression": str(args.get("expression") or ""), "cursor": args.get("cursor")})
         return _safe_call("query", run)
@@ -384,7 +403,7 @@ def secure_browser_query_tool(args: dict[str, Any], **_kw: Any) -> str:
 
 def secure_browser_download_tool(args: dict[str, Any], **_kw: Any) -> str:
     def run() -> dict[str, Any]:
-        if CONTROL_MODE != "firefox-windows-v3":
+        if _control_mode() != "firefox-windows-v3":
             raise ValueError("file retrieval requires the resident Firefox window")
         result = _bridge("download", {"selector": args.get("selector")})
         raw = base64.b64decode(result.pop("data"), validate=True)
@@ -411,15 +430,15 @@ def secure_browser_visual_evidence_tool(args: dict[str, Any], **_kw: Any) -> str
     return _safe_call("visual_evidence", lambda: {
         **_save_screenshot(_bridge("screenshot", {})),
         "operation": "visual_evidence",
-        "capture_mode": "bound native window viewport" if CONTROL_MODE == "firefox-windows-v3" else "visible Firefox window through X11",
+        "capture_mode": "bound native window viewport" if _control_mode() == "firefox-windows-v3" else "visible Firefox window through X11",
         "full_page": False,
-        "compatibility_note": "Window mode captures only its bound rendered page viewport, not native chrome or the global desktop" if CONTROL_MODE == "firefox-windows-v3" else "firefox-ui-v1 captures the visible owner-shared desktop; DOM full-document capture and script-derived crops are intentionally unavailable",
+        "compatibility_note": "Window mode captures only its bound rendered page viewport, not native chrome or the global desktop" if _control_mode() == "firefox-windows-v3" else "firefox-ui-v1 captures the visible owner-shared desktop; DOM full-document capture and script-derived crops are intentionally unavailable",
     })
 
 
 def secure_browser_click_tool(args: dict[str, Any], task_id: str | None = None, **_kw: Any) -> str:
     def run() -> dict[str, Any]:
-        if CONTROL_MODE in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and args.get("selector"):
+        if _control_mode() in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and args.get("selector"):
             # A selector can resolve to a purchase or destructive control on
             # any site. Require the UI bridge's durable action journal before
             # resolving or delivering that click; never guess intent from CSS.
@@ -463,9 +482,9 @@ def secure_browser_type_tool(args: dict[str, Any], task_id: str | None = None, *
         mode = str(args.get("mode", "insert"))
         if mode not in {"insert", "replace"}:
             raise ValueError("typing mode must be insert or replace")
-        if mode == "replace" and not (CONTROL_MODE in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and args.get("selector")):
+        if mode == "replace" and not (_control_mode() in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and args.get("selector")):
             raise ValueError("explicit replacement requires a guarded v2 selector; coordinate and locator typing only insert")
-        if CONTROL_MODE in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and args.get("selector"):
+        if _control_mode() in {"firefox-bidi-ui-v2", "firefox-windows-v3"} and args.get("selector"):
             # Input events may themselves trigger page actions (including
             # auto-submit). Journal selector-backed typing just like clicks.
             action_key = str(args.get("action_key") or args.get("idempotency_key") or "").strip()
@@ -508,7 +527,7 @@ def secure_browser_tab_lifecycle_tool(args: dict[str, Any], task_id: str | None 
         "mark_keep_open": "keep_open",
     }
     action = aliases.get(str(args.get("action") or "status"), str(args.get("action") or "status"))
-    if CONTROL_MODE == "firefox-windows-v3" and action in {"status", "recover"}:
+    if _control_mode() == "firefox-windows-v3" and action in {"status", "recover"}:
         return _safe_call("tab_lifecycle", lambda: _bridge("tabs", {"action": action}))
     return _safe_call("tab_lifecycle", lambda: _bridge("tabs", {
         "action": action,
@@ -522,15 +541,15 @@ def secure_browser_guardrail_check_tool(args: dict[str, Any], **_kw: Any) -> str
     if operation in {"cookies", "storage", "profile", "raw_profile", "cdp", "webdriver", "bidi", "marionette", "javascript_query"}:
         return _json({
             "operation": "guardrail_check", "status": "blocked", "requested_operation": operation,
-            "protocol": CONTROL_MODE,
+            "protocol": _control_mode(),
             "reason": ("Raw profile/session state and arbitrary scripts bypass the visible UI action-key journal; "
                        "v2 supports bounded DOM reads and selector-backed UI actions only"
-                       if CONTROL_MODE == "firefox-bidi-ui-v2" else
+                       if _control_mode() == "firefox-bidi-ui-v2" else
                        "browser-internal automation and raw profile/session state are outside the v1 architecture boundary"),
         })
     return _json({
         "operation": "guardrail_check", "status": "allowed", "requested_operation": operation,
-        "protocol": CONTROL_MODE,
+        "protocol": _control_mode(),
         "authorization_boundary": "Joy's direction to Star for the workflow; no redundant platform approval gate",
         "correctness": "Use accessibility/visual readback after every mutation and an action_key for exactly-once destructive or financial controls.",
     })

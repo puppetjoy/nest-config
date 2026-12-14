@@ -52,6 +52,13 @@ def check_requirements() -> bool:
 
 
 def _current_profile() -> str:
+    try:
+        from hermes_constants import get_hermes_home
+    except ImportError:
+        pass  # Standalone source checks outside Hermes.
+    else:
+        home = get_hermes_home().resolve()
+        return "star" if home == (Path.home() / ".hermes/profiles/star").resolve() else ""
     configured = (os.environ.get("HERMES_PROFILE") or os.environ.get("HERMES_PROFILE_NAME") or "").strip().lower()
     if configured:
         return configured

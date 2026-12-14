@@ -174,6 +174,15 @@ class PatternKitSessionPluginTest(unittest.TestCase):
             try:
                 cgroup.write_text("0::/user.slice/hermes-gateway@star.service\n")
                 self.assertTrue(BROKER._peer_is_star_gateway(PeerSocket()))
+                manager = "0::/user.slice/user-1000.slice/user@1000.service"
+                cgroup.write_text(manager + "/app.slice/hermes-gateway.service\n")
+                (cgroup.parent / "status").write_text("PPid:\t111\n")
+                parent = BROKER.PROC_ROOT / "111"
+                parent.mkdir()
+                (parent / "cgroup").write_text(cgroup.read_text())
+                self.assertFalse(BROKER._peer_is_star_gateway(PeerSocket()))
+                (parent / "cgroup").write_text(manager + "/init.scope\n")
+                self.assertTrue(BROKER._peer_is_star_gateway(PeerSocket()))
                 cgroup.write_text("0::/user.slice/hermes-gateway@talon.service\n")
                 self.assertFalse(BROKER._peer_is_star_gateway(PeerSocket()))
                 cgroup.write_text("0::/user.slice/x-hermes-gateway@star.service\n")

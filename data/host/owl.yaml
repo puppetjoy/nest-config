@@ -306,6 +306,7 @@ nest::app::hermes::instances:
       SECURE_BROWSER_PUBLIC_URL: 'https://browser.eyrie/'
       SECURE_BROWSER_OPERATOR_URL: 'https://browser.eyrie'
       SECURE_BROWSER_CONTROL_MODE: 'firefox-windows-v3'
+      SECURE_BROWSER_BRIDGE_TOKEN_FILE: '/opt/hermes-agent/firefox-bridge-token'
       SECURE_BROWSER_UI_BRIDGE: '/opt/nest/firefox/bin/firefox-ui-bridge.py'
       AGENT_REQUEST_BROWSER_WINDOW_LIFECYCLE_ENABLED: '1'
     voice_auto_tts: true
@@ -448,6 +449,7 @@ nest::app::hermes::instances:
       SECURE_BROWSER_PUBLIC_URL: 'https://browser.eyrie/'
       SECURE_BROWSER_OPERATOR_URL: 'https://browser.eyrie'
       SECURE_BROWSER_CONTROL_MODE: 'firefox-windows-v3'
+      SECURE_BROWSER_BRIDGE_TOKEN_FILE: '/opt/hermes-agent/firefox-bridge-token'
       SECURE_BROWSER_UI_BRIDGE: '/opt/nest/firefox/bin/firefox-ui-bridge.py'
       AGENT_REQUEST_BROWSER_WINDOW_LIFECYCLE_ENABLED: '1'
       GITLAB_HOST: 'gitlab.joyfullee.me'
