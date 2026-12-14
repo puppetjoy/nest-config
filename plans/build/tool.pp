@@ -128,6 +128,11 @@ plan nest::build::tool (
       run_command("podman volume rm -f ${container}-frozen-repos", 'localhost', 'Remove previous isolated build repositories')
     }
 
+    # Isolate Go builds from the router's latency-sensitive storage.
+    $mount_args = $tool ? {
+      'eyrie-control' => "--tmpfs=/scratch:rw,exec,size=12g ${extra_volume_args}",
+      default         => $extra_volume_args,
+    }
     $podman_create_cmd = @("CREATE"/L)
       podman create \
       --init \
@@ -136,7 +141,7 @@ plan nest::build::tool (
       --volume=/nest:/nest \
       ${qemu_user_targets.map |$arch| { "--volume=/usr/bin/qemu-${arch}:/usr/bin/qemu-${arch}:ro" }.join(' ')} \
       ${repos_volume_arg} \
-      ${extra_volume_args} \
+      ${mount_args} \
       ${base_image.shellquote} \
       sleep infinity
       | CREATE
