@@ -109,6 +109,7 @@ plan nest::build::stage2 (
 
     $podman_create_cmd = @("CREATE"/L)
       podman create \
+      --env=GOTOOLCHAIN=local \
       --init \
       --name=${container} \
       --pull=always \

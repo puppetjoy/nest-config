@@ -90,6 +90,7 @@ plan nest::build::stage0 (
     # Note: initial LANG applies to all downstream containers
     $podman_create_cmd = @("CREATE"/L)
       podman create \
+      --env=GOTOOLCHAIN=local \
       --dns=172.22.4.3 \
       --env=LANG \
       --init \

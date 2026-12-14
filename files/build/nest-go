@@ -1,0 +1,53 @@
+#!/usr/bin/python3 -I
+"""Run only the Stage1 Portage Go toolchain, including in a disposable trial."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+def refuse(reason):
+    sys.exit('nest-go: ' + reason)
+
+
+if os.environ.get('GOTOOLCHAIN', 'local') != 'local':
+    refuse('expected GOTOOLCHAIN=local')
+os.environ['GOTOOLCHAIN'] = 'local'
+root = Path('/usr/lib/go')
+driver = root / 'bin/go'
+if Path(shutil.which('go') or '.').resolve() != driver or driver.resolve() != driver:
+    refuse('unexpected Go executable')
+if Path(os.environ.get('GOROOT', str(root))).resolve() != root:
+    refuse('unexpected GOROOT')
+os.environ['GOROOT'] = str(root)
+
+# Check against one installed package, not a version string from untrusted Go.
+receipts = list(Path('/var/db/pkg/dev-lang').glob('go-[0-9]*/CONTENTS'))
+if len(receipts) != 1:
+    refuse('expected one dev-lang/go package')
+objects = {}
+for line in receipts[0].read_text().splitlines():
+    if line.startswith('obj '):
+        name, digest, _ = line[4:].rsplit(' ', 2)
+        objects[Path(name)] = digest
+
+
+def verify(path):
+    if path.resolve() != path or path not in objects:
+        refuse(f'unowned tool: {path}')
+    with path.open('rb') as stream:
+        if hashlib.file_digest(stream, 'md5').hexdigest() != objects[path]:
+            refuse(f'package mismatch: {path}')
+
+
+verify(driver)
+tools, flags = subprocess.check_output([driver, 'env', 'GOTOOLDIR', 'GOFLAGS'], text=True).splitlines()
+if Path(tools).parent != root / 'pkg/tool':
+    refuse('unexpected tool directory')
+for tool in ('compile', 'asm', 'link'):
+    verify(Path(tools) / tool)
+if any(option in arg for arg in [flags, *sys.argv[1:]] for option in ('-toolexec', '-compiler')):
+    refuse('compiler overrides are not allowed')
+os.execv(driver, [str(driver), *sys.argv[1:]])

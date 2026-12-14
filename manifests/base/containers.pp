@@ -26,7 +26,8 @@ class nest::base::containers {
     ;
 
     '/etc/containers/containers.conf':
-      source => 'puppet:///modules/nest/containers/containers.conf'
+      source => 'puppet:///modules/nest/containers/containers.conf',
+      tag    => 'nest_go_policy',
     ;
 
     '/etc/containers/policy.json':

@@ -128,6 +128,7 @@ plan nest::build::stage1 (
     # Use Nest DNS like Stage 0/config images, not Podman's public fallback.
     $podman_create_cmd = @("CREATE"/L)
       podman create \
+      --env=GOTOOLCHAIN=local \
       --dns=172.22.4.3 \
       --init \
       --name=${container} \

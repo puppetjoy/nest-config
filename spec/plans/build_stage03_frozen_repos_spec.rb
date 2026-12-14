@@ -99,9 +99,9 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
     it "prepares complete Stage #{stage} repositories and checks after configuration and before output" do
       mocks(stage)
       prefix = if stage.zero?
-                 'podman create --dns=172.22.4.3 --env=LANG --init --name=fixture --pull=always --volume=/nest:/nest --volume=fixture-debug:/usr/lib/debug '
+                 'podman create --env=GOTOOLCHAIN=local --dns=172.22.4.3 --env=LANG --init --name=fixture --pull=always --volume=/nest:/nest --volume=fixture-debug:/usr/lib/debug '
                else
-                 'podman create --init --hostname=fixture-host --name=fixture --no-hosts --pull=always --volume=/falcon:/falcon --volume=/nest:/nest '
+                 'podman create --env=GOTOOLCHAIN=local --init --hostname=fixture-host --name=fixture --no-hosts --pull=always --volume=/falcon:/falcon --volume=/nest:/nest '
                end
       spaces = stage.zero? ? '  ' : '   '
       expect_command("#{prefix}--volume=fixture-frozen-repos:/var/db/repos:nocopy#{spaces}#{base} sleep infinity\n")

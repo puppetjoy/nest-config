@@ -50,6 +50,9 @@ plan nest::build::tool (
   String            $base_variant          = 'server',
   Optional[String]  $base_cpu              = undef,
 ) {
+  if $image_changes.any |$change| { $change =~ /GOTOOLCHAIN|GOROOT/ } {
+    fail('Tool images must inherit the Nest Go toolchain')
+  }
   if $candidate != undef {
     assert_type(Pattern[/\A[a-z0-9][a-z0-9._-]{0,100}\z/], $candidate)
     unless $build and $deploy and $init and $from_image and $registry != 'localhost' and $tag == undef {
@@ -135,6 +138,7 @@ plan nest::build::tool (
     }
     $podman_create_cmd = @("CREATE"/L)
       podman create \
+      --env=GOTOOLCHAIN=local \
       --init \
       --name=${container} \
       --pull=always \

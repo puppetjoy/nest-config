@@ -50,7 +50,7 @@ RSpec.describe 'Frozen stage repository inputs' do
 
     it "prepares exact Stage #{stage} inputs and checks them after catalogs without syncing" do
       mocks
-      prefix = 'podman create '
+      prefix = 'podman create --env=GOTOOLCHAIN=local '
       prefix += '--dns=172.22.4.3 ' if stage == 1
       prefix += '--init --name=fixture '
       prefix += '--pids-limit=0 ' if stage == 1

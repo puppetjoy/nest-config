@@ -5,6 +5,12 @@ class nest::tool::eyrie_control {
     mode   => '0755',
   }
 
+  file { '/opt/eyrie-control/nest-go':
+    ensure => file,
+    source => 'puppet:///modules/nest/build/nest-go',
+    mode   => '0755',
+  }
+
   file { '/opt/eyrie-control/build.sh':
     ensure => file,
     source => 'puppet:///modules/nest/eyrie-control/build.sh',
@@ -15,7 +21,7 @@ class nest::tool::eyrie_control {
   exec { 'build_eyrie_control':
     command     => '/bin/bash /opt/eyrie-control/build.sh',
     environment => ['TMPDIR=/scratch'],
-    require     => File['/opt/eyrie-control/build.sh'],
+    require     => File['/opt/eyrie-control/build.sh', '/opt/eyrie-control/nest-go'],
     timeout     => 0,
   }
 }

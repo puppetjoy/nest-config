@@ -100,6 +100,14 @@ class nest::base::portage {
   }
 
 
+  file { '/etc/profile.d/nest-go.sh':
+    mode    => '0644',
+    owner   => 'root',
+    group   => 'root',
+    content => "export GOTOOLCHAIN=local\n",
+    tag     => 'nest_go_policy',
+  }
+
   #
   # make.conf
   #
@@ -117,6 +125,11 @@ class nest::base::portage {
     default => ['distcc'],
   }
 
+  # A scoped policy apply must write the assembled file, not just its fragment.
+  Concat <| title == $portage::make_conf |> {
+    tag => 'nest_go_policy',
+  }
+
   portage::makeconf {
     'emerge_default_opts':
       content => "\${EMERGE_DEFAULT_OPTS} ${emerge_default_opts}",
@@ -125,6 +138,11 @@ class nest::base::portage {
     'features':
       content => $features,
       require => Class['nest::base::distcc'],
+    ;
+
+    'gotoolchain':
+      content => 'local',
+      tag     => 'nest_go_policy',
     ;
 
     'makeopts':
