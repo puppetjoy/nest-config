@@ -21,7 +21,7 @@ class nest::service::flight_deck_snapshot {
     ensure   => present,
     provider => git,
     source   => 'https://gitlab.joyfullee.me/nest/flight-deck.git',
-    revision => 'cba7b28f69081357f964cb9b78f0d61f25c2317c',
+    revision => '3368627f7f030cf46d672b5298f8d8dbb80ea4fb',
   }
 
   file { $root:
