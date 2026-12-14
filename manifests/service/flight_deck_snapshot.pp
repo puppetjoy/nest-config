@@ -58,7 +58,7 @@ class nest::service::flight_deck_snapshot {
     }
     $dependencies = [Vcsrepo[$source], File[$launcher], File["${export}/wizard-executions"]]
 
-    if $slug == 'agent-requests-dev' {
+    if $slug in ['agent-requests-dev', 'agent-requests'] {
       systemd::manage_unit { "${unit}-watch.service":
         enable        => true,
         active        => true,
@@ -78,7 +78,7 @@ class nest::service::flight_deck_snapshot {
     $calendar = $slug ? {
       'agent-requests-dev' => '*-*-* *:0/5:00',
       'agent-directory'    => '*-*-* *:*:07,37',
-      default              => '*-*-* *:*:15,45',
+      default              => '*-*-* *:0/5:15',
     }
 
     systemd::timer_wrapper { $unit:
