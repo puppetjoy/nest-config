@@ -2,15 +2,17 @@
 
 The Owl Hermes profiles use explicit primary-model assignments:
 
-- Talon: `openai-codex/gpt-6.2-sol`
+- Talon: `openai-codex/gpt-6.3-astra` (also used by Talon's Wizard and delegated children)
 - Star: `openai-codex/gpt-6.2-astra`
 - Quill: `copilot/gpt-6.1-terra` with `agent.reasoning_effort: max` and
   `model.api_mode: codex_responses`
 - Beryl: `custom:llama-qwen/qwen-3.6`
 
-Talon and Star inherit the shared hosted helper policy. Web extraction, title
-generation, and delegated children use `openai-codex/gpt-6-luna`. Both profiles
-use the `gpt-6-luna-900k` compatibility selector for compression fallback;
+Talon and Star inherit the shared hosted helper policy. Web extraction and title
+generation use `openai-codex/gpt-6-luna`, as do Star's delegated children. Talon
+overrides only the delegation model, inheriting the shared `openai-codex`
+delegation provider. Both profiles use the `gpt-6-luna-900k` compatibility
+selector for compression fallback;
 it still sends canonical `gpt-6-luna` to the provider. Quill explicitly uses
 `copilot/gpt-6-luna` for its helper and delegation routes so its employer-owned
 Copilot credential boundary remains intact. Helper and delegation routes use
@@ -42,7 +44,7 @@ pool is inherited.
 
 Use source rollback plus the normal deploy/apply sequence; do not rely on a
 profile-local overlay. A primary-only rollback must keep provider and credential
-boundaries unchanged. A helper-only rollback should change all four helper and
-delegation model values together for the affected provider while retaining
-provider-default reasoning. Beryl's local routes must remain unchanged in every
-rollback.
+boundaries unchanged and keep the Wizard and compression selector aligned for
+Talon. Roll back only the affected helper routes; Talon's delegation model is
+independent of its auxiliary helpers. Retain provider-default reasoning and
+keep Beryl's local routes unchanged in every rollback.

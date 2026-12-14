@@ -9,7 +9,7 @@ RSpec.describe 'Hermes main model assignments' do
   it 'assigns the requested GPT-6 main models' do
     expect(instances.fetch('talon')).to include(
       'model_provider' => 'openai-codex',
-      'model_name' => 'gpt-6.2-sol',
+      'model_name' => 'gpt-6.3-astra',
     )
     expect(instances.fetch('star')).to include(
       'model_provider' => 'openai-codex',
@@ -22,14 +22,28 @@ RSpec.describe 'Hermes main model assignments' do
   end
 
   it 'preserves maximum-window native policy for both canonical Codex models' do
-    { 'talon' => 'gpt-6.2-sol', 'star' => 'gpt-6.2-astra' }.each do |profile, model|
+    { 'talon' => 'gpt-6.3-astra', 'star' => 'gpt-6.2-astra' }.each do |profile, model|
       expect(instances.fetch(profile)).to include(
         'compression_thresholds' => { "openai-codex:#{model}" => 0.98 },
         'compression_tokens' => 840_000,
         'responses_threshold' => 800_000,
       )
     end
-    expect(instances.fetch('talon').fetch('kanban_wizard').fetch('model').fetch('model')).to eq('gpt-6.2-sol')
+  end
+
+  it 'aligns the Talon Wizard and delegation with its primary model without changing shared delegation' do
+    talon = instances.fetch('talon')
+    expect(talon.fetch('kanban_wizard').fetch('model')).to include(
+      'provider' => talon.fetch('model_provider'),
+      'model' => talon.fetch('model_name'),
+    )
+    expect(talon.fetch('delegation_model')).to eq(talon.fetch('model_name'))
+    expect(talon).not_to have_key('delegation_provider')
+    expect(owl_data).to include(
+      'nest::app::hermes::delegation_provider' => 'openai-codex',
+      'nest::app::hermes::delegation_model' => 'gpt-6-luna',
+    )
+    expect(instances.fetch('star')).not_to have_key('delegation_model')
   end
 
   it 'keeps the Star fallback compressor large enough not to clamp native compaction' do
