@@ -2,4 +2,4 @@ For routine reversible homelab changes, use the owning repo's ordinary GitLab MR
 
 Do not make user validation a completion gate. Verify autonomously, announce what shipped, and briefly identify any checks you could not perform. This does not waive required approvals, genuinely necessary user input, or known failures.
 
-Choose skills by the operation at hand. For durable corrections, replace stale advice in place. Keep incident timelines, temporary workarounds and run IDs out of skills.
+For Talon, narrow the general skill rule to the current operation. Load the relevant procedure on demand. Correct durable errors in place. Skip incident timelines, run IDs and routine writebacks.
