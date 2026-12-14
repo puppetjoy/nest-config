@@ -39,7 +39,7 @@ class nest::service::flight_deck_snapshot {
     $export = "${root}/${slug}"
     $board = "${hermes_home}/kanban/boards/${slug}/kanban.db"
 
-    file { [$export, "${export}/wizard-executions"]:
+    file { [$export, "${export}/wizard-executions", "${export}/logs"]:
       ensure => directory,
       owner  => 'joy',
       group  => 'joy',
