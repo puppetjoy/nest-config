@@ -372,6 +372,13 @@ describe 'nest' do
             is_expected.to contain_file('/usr/src/gufo/build.sh').with_content(%r{CARGO_BUILD_JOBS=1 cmake --build build --parallel 7 --target gufo})
           end
 
+          it 'loads the XRT backend before Cargo and preserves it through cleanup', :aggregate_failures do
+            is_expected.to contain_exec('gufo-xrt').that_requires('Nest::Lib::Package[sys-apps/util-linux]').that_comes_before('Nest::Lib::Build[gufo]')
+            is_expected.to contain_file('/usr/src/gufo/build.sh').with_content(%r{--target gufo_npu_xrt .*ctypes.CDLL.*libgufo_npu_xrt\.so.*--target gufo_rust_cargo})
+            is_expected.to contain_file('/usr/local/lib/gufo/libgufo_npu_xrt.so').that_comes_before('File[/usr/src/gufo/build]')
+            is_expected.to contain_package('sci-libs/rocWMMA')
+          end
+
           it 'enables HIP and its transitive dependencies before emerging HIP', :aggregate_failures do
             ['dev-util/hip', 'dev-util/hipcc', 'sci-libs/hipBLAS', 'sci-libs/hipBLASLt', 'sci-libs/hipCUB', 'sci-libs/rocBLAS', 'dev-util/Tensile', 'sci-libs/rocPRIM'].each do |atom|
               is_expected.to contain_package_accept_keywords(atom).with_accept_keywords('~amd64').that_comes_before('Nest::Lib::Package[dev-util/hip]')

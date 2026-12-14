@@ -15,6 +15,8 @@ class nest::tool::gufo (
     'sci-libs/hipBLASLt',
     'sci-libs/hipCUB',
     'sci-libs/rocBLAS',
+    'sci-libs/rocWMMA',
+    'sys-apps/util-linux', # libuuid and uuid/uuid.h for XRT
   ]
 
   # Install the entire closure's policy before even the first emerge.
@@ -54,6 +56,21 @@ class nest::tool::gufo (
     before => Nest::Lib::Build['gufo'],
   }
 
+  # Gufo searches /opt/xilinx/xrt even for HIP-only builds.
+  file { '/usr/src/install-gufo-xrt.sh':
+    ensure => file,
+    source => 'puppet:///modules/nest/gufo/install-xrt.sh',
+    mode   => '0755',
+  }
+  ~>
+  exec { 'gufo-xrt':
+    command     => '/usr/src/install-gufo-xrt.sh',
+    path        => ['/usr/bin', '/bin'],
+    refreshonly => true,
+    require     => Nest::Lib::Package[$packages],
+    before      => Nest::Lib::Build['gufo'],
+  }
+
   nest::lib::src_repo { '/usr/src/gufo':
     url => 'https://github.com/gufo-org/gufo.git',
     ref => $revision,
@@ -72,6 +89,9 @@ class nest::tool::gufo (
         '-DGUFO_RELEASE_VERSION=0.42.0',
         "-DGUFO_REVISION=${revision}",
       ].join(' '),
+      # --version never loads the NPU module. Check it before the heavy build.
+      "cmake --build build --parallel ${jobs} --target gufo_npu_xrt",
+      'python3 -c "import ctypes, sys; ctypes.CDLL(sys.argv[1])" build/src/platform/npu/libgufo_npu_xrt.so',
       # The upstream custom target always runs. Warm its cache separately so
       # a full Cargo build never competes with the parallel HIP compilation.
       "CARGO_BUILD_JOBS=${jobs} cmake --build build --parallel 1 --target gufo_rust_cargo",
@@ -87,10 +107,21 @@ class nest::tool::gufo (
     require => Nest::Lib::Build['gufo'],
   }
 
+  file { '/usr/local/lib/gufo':
+    ensure => directory,
+  }
+
+  file { '/usr/local/lib/gufo/libgufo_npu_xrt.so':
+    ensure  => file,
+    source  => '/usr/src/gufo/build/src/platform/npu/libgufo_npu_xrt.so',
+    mode    => '0755',
+    require => Nest::Lib::Build['gufo'],
+  }
+
   file { '/usr/src/gufo/build':
     ensure  => absent,
     force   => true,
     recurse => true,
-    require => File['/usr/local/bin/gufo'],
+    require => [File['/usr/local/bin/gufo'], File['/usr/local/lib/gufo/libgufo_npu_xrt.so']],
   }
 }
