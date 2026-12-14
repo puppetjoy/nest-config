@@ -7,35 +7,9 @@ cert_issuer: eyrie-ca
 cert_issuer_kind: ClusterIssuer
 ingress_class: contour-compute
 
-# Canonical local generative model service.  The 35B-A3B MoE resident service
-# uses Joy's requested Strix Halo-oriented UD-Q8_K_XL MTP quant while preserving
-# the four-slot, vision-enabled topology.  The larger cache keeps current
-# rollback and benchmark artifacts while staging the MTP model.
+# Keep the original claim intact for Helm rollback. Never mount it in Gufo.
 cache_size: 320Gi
 storage_class: owl-crypt
-image: registry.gitlab.joyfullee.me/nest/tools/llama.cpp@sha256:6f23177befcdc12430c2ffec95cf0f3a1a732f8f994a929618b00695b572de7d
-llama_cpp_backend: vulkan
-llama_cpp_hsa_override_gfx_version: ''
-model_repo: unsloth/Qwen3.6-35B-A3B-MTP-GGUF
-model_file: Qwen3.6-35B-A3B-MTP-UD-Q8_K_XL.gguf
-model_path: /cache/models/Qwen3.6-35B-A3B-MTP-UD-Q8_K_XL.gguf
-model_url: https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q8_K_XL.gguf
-mmproj_file: mmproj-F16.gguf
-mmproj_path: /cache/models/Qwen3.6-35B-A3B-mmproj-F16.gguf
-mmproj_url: https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/mmproj-F16.gguf
-image_max_tokens: '4096'
-# Server-side guardrail: llama.cpp defaults reasoning_budget to INT_MAX when a
-# Qwen request asks for thinking without a smaller budget.
-reasoning_budget: '2048'
-min_p: '0.0'
-ctx_size: '524288'
-parallel_requests: '4'
-spec_type: draft-mtp
-spec_draft_n_max: '2'
-cpu_request: '8'
-cpu_limit: '16'
-memory_request: 32Gi
-memory_limit: 112Gi
 
 resources:
   backup: {}
@@ -54,6 +28,21 @@ resources:
       resources:
         requests:
           storage: "%{lookup('cache_size')}"
+      storageClassName: "%{lookup('storage_class')}"
+
+  gufo-cache:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: "%{nest::kubernetes::service}-gufo"
+      namespace: "%{nest::kubernetes::namespace}"
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 72Gi
       storageClassName: "%{lookup('storage_class')}"
 
   secrets:
@@ -83,10 +72,10 @@ resources:
         metadata:
           labels:
             app: "%{nest::kubernetes::service}"
-            llama.cpp/backend: "%{lookup('llama_cpp_backend')}"
+            inference-backend: gufo
           annotations:
-            llama.cpp/backend: "%{lookup('llama_cpp_backend')}"
-            llama.cpp/image: "%{lookup('image')}"
+            inference-backend: gufo
+            inference-image: "%{lookup('image')}"
         spec:
           nodeSelector:
             kubernetes.io/hostname: owl
@@ -96,7 +85,7 @@ resources:
               effect: NoSchedule
           initContainers:
             - name: fetch-model
-              image: docker.io/curlimages/curl:8.11.1
+              image: docker.io/curlimages/curl@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
               imagePullPolicy: IfNotPresent
               securityContext:
                 runAsUser: 0
@@ -105,80 +94,68 @@ resources:
                 - sh
                 - -ceu
                 - |-
-                  mkdir -p "$(dirname "%{lookup('model_path')}")"
-                  if [ ! -s "%{lookup('model_path')}" ]; then
-                    tmp="%{lookup('model_path')}.tmp"
-                    curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 \
-                      -o "$tmp" "%{lookup('model_url')}"
-                    mv "$tmp" "%{lookup('model_path')}"
-                  fi
-                  if [ ! -s "%{lookup('mmproj_path')}" ]; then
-                    tmp="%{lookup('mmproj_path')}.tmp"
-                    curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 \
-                      -o "$tmp" "%{lookup('mmproj_url')}"
-                    mv "$tmp" "%{lookup('mmproj_path')}"
-                  fi
-                  ls -lh "%{lookup('model_path')}"
-                  ls -lh "%{lookup('mmproj_path')}"
+                  base="https://huggingface.co/%{lookup('model_repo')}/resolve/%{lookup('model_revision')}"
+                  cd /cache
+                  fetch() {
+                    file=$1
+                    digest=$2
+                    mkdir -p "$(dirname "$file")"
+                    if [ -f "$file" ] && echo "$digest  $file" | sha256sum -c -; then
+                      return 0
+                    fi
+                    rm -f "$file"
+                    part="$file.partial"
+                    if ! echo "$digest  $part" | sha256sum -c - 2>/dev/null; then
+                      curl -q -fsSL --proto '=https' --retry 5 --connect-timeout 30 \
+                        --speed-limit 1024 --speed-time 90 -C - -o "$part" "$base/$file" || {
+                          rc=$?
+                          if [ "$rc" = 33 ]; then rm -f "$part"; fi
+                          exit "$rc"
+                        }
+                      echo "$digest  $part" | sha256sum -c - || { rm -f "$part"; exit 1; }
+                    fi
+                    chmod 644 "$part"
+                    mv "$part" "$file"
+                  }
+                  fetch "%{lookup('model_file')}" "%{lookup('model_sha256')}"
+                  fetch "%{lookup('second_file')}" "%{lookup('second_sha256')}"
+                  fetch "%{lookup('mmproj_file')}" "%{lookup('mmproj_sha256')}"
               volumeMounts:
                 - name: cache
                   mountPath: /cache
+          automountServiceAccountToken: false
           containers:
             - name: llama-server
               image: "%{lookup('image')}"
-              imagePullPolicy: Always
-              command:
-                - sh
-                - -ceu
-                - |-
-                  backend="${LLAMA_CPP_BACKEND:-%{lookup('llama_cpp_backend')}}"
-                  case "$backend" in
-                    vulkan|rocm) ;;
-                    *) echo "unsupported llama.cpp backend: $backend" >&2; exit 64 ;;
-                  esac
-                  if [ -z "${HSA_OVERRIDE_GFX_VERSION:-}" ]; then
-                    unset HSA_OVERRIDE_GFX_VERSION
-                  fi
-                  server="/usr/local/bin/llama-server-${backend}"
-                  if [ ! -x "$server" ]; then
-                    echo "missing llama.cpp backend binary: $server" >&2
-                    ls -l /usr/local/bin/llama-server* >&2 || true
-                    exit 66
-                  fi
-                  echo "llama.cpp backend=${backend} server=${server} image=%{lookup('image')} service=%{nest::kubernetes::service}"
-                  exec "$server" --host 0.0.0.0 --port 8080 "$@"
-                - llama-server
+              imagePullPolicy: IfNotPresent
+              command: [gufo, serve, llm]
               args:
+                - --host
+                - 0.0.0.0
+                - --port
+                - '8080'
                 - --model
-                - "%{lookup('model_path')}"
-                - --ctx-size
-                - "%{lookup('ctx_size')}"
-                - --parallel
-                - "%{lookup('parallel_requests')}"
+                - "/cache/%{lookup('model_file')}"
                 - --mmproj
-                - "%{lookup('mmproj_path')}"
-                - --image-max-tokens
-                - "%{lookup('image_max_tokens')}"
+                - "/cache/%{lookup('mmproj_file')}"
+                - --served-model-name
+                - Qwen4-35B-A3B
+                - --served-model-name
+                - llama-qwen
+                - --served-model-name
+                - qwen-3.6
+                - --context
+                - "%{lookup('ctx_size')}"
+                - --sessions
+                - "%{lookup('parallel_requests')}"
                 - --reasoning-budget
                 - "%{lookup('reasoning_budget')}"
-                - --min-p
-                - "%{lookup('min_p')}"
-                - --spec-type
-                - "%{lookup('spec_type')}"
-                - --spec-draft-n-max
-                - "%{lookup('spec_draft_n_max')}"
-              env:
-                - name: LLAMA_CPP_BACKEND
-                  value: "%{lookup('llama_cpp_backend')}"
-                - name: LLAMA_CPP_IMAGE
-                  value: "%{lookup('image')}"
-                - name: LLAMA_CPP_SERVICE
-                  value: "%{nest::kubernetes::service}"
-                - name: HSA_OVERRIDE_GFX_VERSION
-                  value: "%{lookup('llama_cpp_hsa_override_gfx_version')}"
-              envFrom:
-                - secretRef:
-                    name: "%{nest::kubernetes::service}"
+                - --speculative
+                - mtp
+                - --cache-ram-bytes
+                - '1073741824'
+                - --request-timeout-ms
+                - '900000'
               ports:
                 - containerPort: 8080
               resources:
@@ -193,15 +170,17 @@ resources:
               volumeMounts:
                 - name: cache
                   mountPath: /cache
+                  readOnly: true
               startupProbe:
-                tcpSocket:
+                httpGet:
+                  path: /health
                   port: 8080
-                # Allow up to 1 hour for initial model download + load
                 periodSeconds: 10
                 failureThreshold: 360
                 timeoutSeconds: 1
               readinessProbe:
-                tcpSocket:
+                httpGet:
+                  path: /health
                   port: 8080
                 periodSeconds: 5
                 failureThreshold: 3
@@ -216,7 +195,7 @@ resources:
           volumes:
             - name: cache
               persistentVolumeClaim:
-                claimName: "%{nest::kubernetes::service}-cache"
+                claimName: "%{nest::kubernetes::service}-gufo"
 
   service:
     apiVersion: v1
