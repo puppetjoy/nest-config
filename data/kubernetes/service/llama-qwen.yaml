@@ -1,6 +1,6 @@
 ---
 # Gufo v0.42.0, gfx1151. Native MTP lives in the split GGUF.
-image: ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:da68a18fa6e9253d8ca1f1543c1a64fbcb3163004b234aff6e08d902399368cc
+image: registry.gitlab.joyfullee.me/nest/tools/gufo@sha256:6f09a8792c19bc232395233495ec1570ec1699ab1703239b06799b7f16ee4ee8
 model_repo: unsloth/Qwen4-35B-A3B-GGUF
 model_revision: 3260a77d6f04ad2a5b227b1915b6a1d148140fad
 model_file: UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf

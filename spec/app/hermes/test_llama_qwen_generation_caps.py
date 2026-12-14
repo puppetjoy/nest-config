@@ -39,7 +39,9 @@ def test_gufo_uses_split_q8_with_native_mtp_and_vision() -> None:
     fetch = pod["initContainers"][0]["command"][-1]
     args = server["args"]
     assert server["command"] == ["gufo", "serve", "llm"]
-    assert service["image"].startswith("ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:")
+    repository, digest = service["image"].split("@sha256:")
+    assert repository == "registry.gitlab.joyfullee.me/nest/tools/gufo"
+    assert len(digest) == 64 and set(digest) <= set("0123456789abcdef")
     assert service["model_repo"] == "unsloth/Qwen4-35B-A3B-GGUF"
     for i, key in enumerate(("model", "second"), 1):
         assert service[key + "_file"] == f"UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-{i:05d}-of-00002.gguf"
@@ -69,7 +71,7 @@ def test_puppet_renders_model_max_tokens_into_managed_config() -> None:
 
     assert "Optional[Integer[1]] $model_max_tokens" in lib_text
     assert "'max_tokens' => $model_max_tokens" in lib_text
-    assert "} + $model_max_tokens_config" in lib_text
+    assert "} + $model_api_mode_config + $model_max_tokens_config" in lib_text
     assert "$instance_model_max_tokens  = $config['model_max_tokens']" in config_text
     assert "model_max_tokens           => $instance_model_max_tokens" in config_text
 
