@@ -22,23 +22,8 @@ parameters:
     type: Boolean
     default: true
 
-  talon:
-    description: 'Deploy Talon dashboard edge'
-    type: Boolean
-    default: true
-
-  star:
-    description: 'Deploy Star dashboard edge'
-    type: Boolean
-    default: true
-
-  beryl:
-    description: 'Deploy Beryl dashboard edge'
-    type: Boolean
-    default: true
-
-  quill:
-    description: 'Deploy Quill dashboard edge'
+  hermes:
+    description: 'Deploy Hermes gateway Webapp'
     type: Boolean
     default: true
 
@@ -86,25 +71,10 @@ steps:
       deploy: $deploy and $honcho
       init: $init
 
-  - description: 'Deploy Talon dashboard edge'
-    plan: nest::eyrie::ai::deploy_talon
+  - description: 'Deploy Hermes gateway Webapp'
+    plan: nest::eyrie::ai::deploy_hermes
     parameters:
-      deploy: $deploy and $talon
-
-  - description: 'Deploy Star dashboard edge'
-    plan: nest::eyrie::ai::deploy_star
-    parameters:
-      deploy: $deploy and $star
-
-  - description: 'Deploy Beryl dashboard edge'
-    plan: nest::eyrie::ai::deploy_beryl
-    parameters:
-      deploy: $deploy and $beryl
-
-  - description: 'Deploy Quill dashboard edge'
-    plan: nest::eyrie::ai::deploy_quill
-    parameters:
-      deploy: $deploy and $quill
+      deploy: $deploy and $hermes
 
   - description: 'Deploy Firefox/Kasm browser.eyrie secure-browser canary'
     plan: nest::eyrie::ai::deploy_firefox

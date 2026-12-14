@@ -16,7 +16,7 @@ class FrontendBuildTest(unittest.TestCase):
     def setUp(self):
         self.module = types.ModuleType('hermes_cli.source_build')
         for name in ('source_product_current', 'source_build_env', 'prepare_launch_dependencies',
-                     'build_source_tui', 'build_source_web'):
+                     'build_source_tui'):
             setattr(self.module, name, Mock())
         self.modules = patch.dict(sys.modules, {'hermes_cli.source_build': self.module})
         self.modules.start()
@@ -31,7 +31,7 @@ class FrontendBuildTest(unittest.TestCase):
 
     def test_stale_guard_does_not_mutate_dependencies(self):
         self.module.source_product_current.return_value = False
-        self.assertEqual(frontend.run(Path('/source'), 'web', check=True), 1)
+        self.assertEqual(frontend.run(Path('/source'), 'tui', check=True), 1)
         self.module.source_build_env.assert_not_called()
 
     def test_build_uses_pm_environment_and_launch_dependency_union(self):
@@ -41,12 +41,11 @@ class FrontendBuildTest(unittest.TestCase):
         self.module.source_build_env.assert_called_once_with(explicit=True, verify=False)
         self.module.prepare_launch_dependencies.assert_called_once_with(Path('/source'), env=env)
         self.module.build_source_tui.assert_called_once_with(Path('/source'), env=env)
-        self.module.build_source_web.assert_not_called()
 
     def test_missing_post_build_receipt_fails(self):
         self.module.source_product_current.return_value = False
         with self.assertRaises(RuntimeError):
-            frontend.run(Path('/source'), 'web')
+            frontend.run(Path('/source'), 'tui')
 
 
 if __name__ == '__main__':

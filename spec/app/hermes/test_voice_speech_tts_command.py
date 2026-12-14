@@ -40,7 +40,7 @@ class NormalizeTtsTextTest(unittest.TestCase):
 
     def test_urls_paths_and_technical_terms_are_shortened_without_cadence_rewrites(self) -> None:
         self.assertEqual(
-            self.normalize("Docs: https://talon.eyrie/status: check /home/joy/tts-cadence/output.wav"),
+            self.normalize("Docs: https://hermes.eyrie/status: check /home/joy/tts-cadence/output.wav"),
             "Docs: link: check path home joy tts-cadence and more",
         )
         self.assertEqual(

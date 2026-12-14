@@ -35,7 +35,6 @@ class nest::app::hermes::install {
   $git_revision_file        = "${install_dir}/.installed-git-revision"
   $broker_git_revision_file = "${install_dir}/.installed-agent-request-broker-revision"
   $tui_revision_file        = "${install_dir}/.installed-tui-revision"
-  $web_revision_file        = "${install_dir}/.installed-web-revision"
   include 'nodejs'
 
   $npm_dir                 = "${install_dir}/npm"
@@ -731,15 +730,6 @@ class nest::app::hermes::install {
     }
   }
 
-  if !$pm_enabled {
-    # The service's existing readiness edge verifies the locked PTY dependency
-    exec { 'install_hermes_pty_deps':
-      command => "${venv_python} -c 'import ptyprocess'",
-      unless  => "${venv_python} -c 'import ptyprocess'",
-      require => Exec['install_hermes_agent'],
-    }
-  }
-
   nest::lib::package { 'media-video/ffmpeg':
     ensure => present,
     use    => ['opus'],
@@ -775,17 +765,7 @@ class nest::app::hermes::install {
       target => "${gws_dir}/node_modules/.bin/gws",
     }
 
-    $build_hermes_dashboard_web_command = $pm_enabled ? {
-      true    => "${frontend_build} build ${source_dir} web",
-      default => "/bin/sh -c 'if test -f ${source_dir}/pnpm-lock.yaml; then ${frontend_build} build ${source_dir} web; else ${npm_command} ci --silent --no-fund --no-audit --progress=false && ${npm_command} run build && ${build_state} record ${source_dir} web ${web_revision_file}.json ${npm_cli} && git -C ${source_dir} rev-parse HEAD > ${web_revision_file}; fi'",
-    }
-
-    $build_hermes_dashboard_web_unless = $pm_enabled ? {
-      true    => "${frontend_build} check ${source_dir} web",
-      default => "/bin/sh -c 'if test -f ${source_dir}/pnpm-lock.yaml; then ${frontend_build} check ${source_dir} web; else ${build_state} check ${source_dir} web ${web_revision_file}.json ${npm_cli}; fi'",
-    }
-
-    $build_hermes_dashboard_web_environment = $pm_enabled ? {
+    $webapp_environment = $pm_enabled ? {
       true    => $frontend_env,
       default => $external_environment + ['HOME=/root', 'CI=1', "PATH=${pnpm_bin}:/usr/bin:/bin:/usr/sbin"],
     }
@@ -794,31 +774,12 @@ class nest::app::hermes::install {
       exec { 'build_hermes_webapp':
         command     => "${frontend_build} build ${source_dir} webapp",
         unless      => "${frontend_build} check ${source_dir} webapp",
-        environment => $build_hermes_dashboard_web_environment,
+        environment => $webapp_environment,
         cwd         => $source_dir,
         path        => ['/bin', '/usr/bin', '/usr/sbin'],
         timeout     => 900,
         require     => Exec['build_hermes_tui'],
       }
-    }
-
-    exec { 'build_hermes_dashboard_web':
-      # Both workspaces consume the root lockfile. Do not rewrite a shared
-      # build input with npm install after recording the TUI build state.
-      command     => $build_hermes_dashboard_web_command,
-      unless      => $build_hermes_dashboard_web_unless,
-      environment => $build_hermes_dashboard_web_environment,
-      cwd         => "${source_dir}/web",
-      path        => ['/bin', '/usr/bin', '/usr/sbin'],
-      require     => [
-        Class['nodejs'],
-        Vcsrepo[$source_dir],
-        $npm_ready,
-        Exec['build_hermes_tui'],
-        File["${install_dir}/bin/hermes-build-state"],
-        File["${install_dir}/bin/hermes-frontend-build"],
-        $runtime_ready,
-      ],
     }
   }
 }

@@ -34,9 +34,6 @@ class nest::app::hermes::config {
   $responses_native                 = $nest::app::hermes::responses_native
   $responses_threshold              = $nest::app::hermes::responses_threshold
   $web_extract_timeout              = $nest::app::hermes::web_extract_timeout
-  $dashboard_bind_host              = $nest::app::hermes::dashboard_bind_host
-  $dashboard_oauth_client_id        = $nest::app::hermes::dashboard_oauth_client_id
-  $dashboard_oauth_portal_url       = $nest::app::hermes::dashboard_oauth_portal_url
   $terminal                         = $nest::app::hermes::terminal
   $environment                      = $nest::app::hermes::environment
   $toolsets                         = $nest::app::hermes::toolsets
@@ -287,24 +284,11 @@ class nest::app::hermes::config {
     $instance_extract_timeout   = pick($config['web_extract_timeout'], $web_extract_timeout)
     $instance_approval_mode     = pick($config['approval_mode'], 'manual')
     $instance_command_allowlist = pick($config['command_allowlist'], [])
-    $instance_dashboard_enabled = pick($config['dashboard_enabled'], false)
-    $instance_dashboard_bind    = pick($config['dashboard_bind_host'], $dashboard_bind_host)
-    $instance_dashboard_port    = pick($config['dashboard_port'], 9119)
-    $instance_dashboard_url     = pick($config['dashboard_public_url'], "https://${instance_name}.eyrie")
     $instance_git_user_name     = $config['git_user_name']
     $instance_git_user_email    = $config['git_user_email']
     $instance_git_signing_key   = $config['git_signing_key']
     $instance_git_commit_sign   = pick($config['git_commit_sign'], true)
     $instance_ssh_auth_sock     = $config['ssh_auth_sock']
-    $instance_dashboard_theme   = $config['dashboard_theme']
-    $instance_oauth_client_id   = $config['dashboard_oauth_client_id'] ? {
-      undef   => $dashboard_oauth_client_id,
-      default => $config['dashboard_oauth_client_id'],
-    }
-    $instance_oauth_portal_url  = $config['dashboard_oauth_portal_url'] ? {
-      undef   => $dashboard_oauth_portal_url,
-      default => $config['dashboard_oauth_portal_url'],
-    }
     $instance_terminal          = pick($config['terminal'], $terminal)
     $instance_environment       = pick($config['environment'], $environment)
     $instance_runtime_env_keys  = pick($config['runtime_env_keys'], [])
@@ -422,18 +406,11 @@ class nest::app::hermes::config {
       web_extract_timeout        => $instance_extract_timeout,
       approval_mode              => $instance_approval_mode,
       command_allowlist          => $instance_command_allowlist,
-      dashboard_enabled          => $instance_dashboard_enabled,
-      dashboard_bind_host        => $instance_dashboard_bind,
-      dashboard_port             => $instance_dashboard_port,
-      dashboard_public_url       => $instance_dashboard_url,
       git_user_name              => $instance_git_user_name,
       git_user_email             => $instance_git_user_email,
       git_signing_key            => $instance_git_signing_key,
       git_commit_sign            => $instance_git_commit_sign,
       ssh_auth_sock              => $instance_ssh_auth_sock,
-      dashboard_theme            => $instance_dashboard_theme,
-      dashboard_oauth_client_id  => $instance_oauth_client_id,
-      dashboard_oauth_portal_url => $instance_oauth_portal_url,
       terminal                   => $instance_terminal,
       environment                => $instance_environment,
       agent_request_kanban_board => $agent_request_kanban_board,

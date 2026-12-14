@@ -50,8 +50,8 @@ directory on owl, and enables it only in Star's managed config. Its availability
 check fails closed unless the exact runtime profile is `star` and the managed
 broker socket is present. The plugin has no Kubernetes client or bridge
 credential. A root-owned fixed-function broker holds the dedicated eyaml-backed
-credential, limits routes and queries, verifies callers belong to the
-`hermes-gateway@star.service` cgroup, and forwards only through a loopback
+credential, limits routes and queries, verifies the calling gateway process in the
+`hermes-gateway.service` cgroup, and forwards only through a loopback
 port-forward to the dedicated workbench Service. The credential is distinct
 from the synthetic smoke credential and stays out of Star's environment, tool
 results, and command arguments.

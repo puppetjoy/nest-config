@@ -4,7 +4,7 @@ RSpec.describe 'Kubernetes config image references' do
   let(:repo_root) { File.expand_path('../..', __dir__) }
   let(:common_yaml) { File.read(File.join(repo_root, 'data/kubernetes/common.yaml')) }
   let(:test_yaml) { File.read(File.join(repo_root, 'data/kubernetes/test.yaml')) }
-  let(:hermes_dashboard_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/hermes-dashboard.yaml')) }
+  let(:hermes_webapp_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/hermes-webapp.yaml')) }
   let(:honcho_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/honcho.yaml')) }
   let(:monitoring_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/kube-prometheus-stack.yaml')) }
   let(:monitoring_values) { YAML.safe_load(monitoring_yaml, aliases: true).fetch('values').fetch('kube-state-metrics') }
@@ -21,14 +21,14 @@ RSpec.describe 'Kubernetes config image references' do
   end
 
   it 'lets recurring config-image durability jobs start from a cached image during registry outages' do
-    durability_job_yamls = [common_yaml, test_yaml, hermes_dashboard_yaml]
+    durability_job_yamls = [common_yaml, test_yaml]
 
     expect(durability_job_yamls).to all(match(%r{kind: CronJob.*image: "%\{lookup\('config_image'\)\}"\n\s+imagePullPolicy: IfNotPresent}m))
   end
 
-  it 'bounds Hermes profile backups when the config image cannot be pulled or found in cache' do
-    expect(hermes_dashboard_yaml).to match(
-      %r{kind: CronJob.*activeDeadlineSeconds: "%\{alias\('backup_job_active_deadline_seconds'\)\}".*imagePullPolicy: IfNotPresent}m,
+  it 'bounds Hermes full-home backups when the config image cannot be pulled or found in cache' do
+    expect(hermes_webapp_yaml).to match(
+      %r{kind: CronJob.*activeDeadlineSeconds: "%\{alias\('backup_job_active_deadline_seconds'\)\}".*imagePullPolicy: Always}m,
     )
   end
 

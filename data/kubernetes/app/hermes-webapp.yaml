@@ -32,8 +32,6 @@ resources:
       name: "%{nest::kubernetes::service}-backup"
       namespace: "%{nest::kubernetes::namespace}"
     spec:
-      # Resume when retiring the dashboard releases that still run this plan.
-      suspend: true
       concurrencyPolicy: Forbid
       schedule: "%{nest::kubernetes::cron_job_offset} %{lookup('backup_hour')} * * *"
       timeZone: 'America/New_York'
