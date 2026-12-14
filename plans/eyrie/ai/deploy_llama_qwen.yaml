@@ -1,5 +1,5 @@
 ---
-description: 'Deploy the Qwen3.6 local LLM'
+description: 'Deploy the Qwen4 local LLM'
 
 parameters:
   namespace:
@@ -23,7 +23,7 @@ parameters:
     default: ''
 
 steps:
-  - description: 'Deploy Qwen3.6 llama-server'
+  - description: 'Deploy Qwen4 Gufo server'
     plan: nest::eyrie::ai::llama::deploy
     parameters:
       service: 'llama-qwen'
