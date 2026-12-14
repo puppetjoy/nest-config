@@ -11,10 +11,15 @@ class nest::tool::gufo (
     'dev-util/hip',
     'dev-util/hipcc',
     'media-libs/libwebp',
+    'media-libs/opus',
+    # Binary installs of hipBLAS and hipCUB omit their build-only dependencies.
+    # Gufo needs the common CMake config and rocPRIM headers directly.
     'sci-libs/hipBLAS',
+    'sci-libs/hipBLAS-common',
     'sci-libs/hipBLASLt',
     'sci-libs/hipCUB',
     'sci-libs/rocBLAS',
+    'sci-libs/rocPRIM',
     'sci-libs/rocWMMA',
     'sys-apps/util-linux', # libuuid and uuid/uuid.h for XRT
   ]
