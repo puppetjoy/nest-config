@@ -8,6 +8,11 @@ from hermes_cli.maintenance_admission import work
 
 def main() -> int:
     publisher = Path(sys.argv[1]).resolve(strict=True)
+    if sys.argv[2:3] == ['--watch']:
+        source, destination = map(Path, sys.argv[3:])
+        # The watcher acquires a fresh lease per batch, never across idle waits.
+        runpy.run_path(str(publisher))['watch'](source, destination, admission=work)
+        return 0
     with work() as lease:
         if lease is None:
             print('Snapshot deferred: Native maintenance admission is closed', file=sys.stderr)
