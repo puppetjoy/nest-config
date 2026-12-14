@@ -1341,11 +1341,12 @@ define nest::lib::hermes (
     }
     exec { "restart_hermes_dashboard_${profile}":
       command     => $dashboard_refresh_command,
-      tag         => ['hermes_firefox_bridge', 'hermes_source'],
+      tag         => ['hermes_firefox_bridge', 'hermes_source', 'hermes_dashboard_access'],
       refreshonly => true,
       onlyif      => '/usr/bin/test -d /run/systemd/system',
       user        => $dashboard_refresh_user,
       subscribe   => [
+        File["${install_dir}/bin/hermes-dashboard"],
         Exec['install_hermes_agent'],
         File["${install_dir}/src/tools/secure_browser_legacy_support.py"],
         File["${install_dir}/src/tools/secure_browser_tool.py"],

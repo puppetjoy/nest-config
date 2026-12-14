@@ -137,11 +137,132 @@ resources:
             port: "%{alias('backend_port')}"
             protocol: TCP
 
+  # Only Compute Envoy can reach the browser sign-in handler. Keep every API
+  # request and WebSocket on Hermes itself, including its normal cookie checks.
+  login_policy:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: &login "%{nest::kubernetes::service}-dashboard-login"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      podSelector:
+        matchLabels: &login_labels
+          app: *login
+      policyTypes: [Ingress, Egress]
+      egress: []
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: projectcontour
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: envoy
+                  app.kubernetes.io/instance: ingress-compute
+          ports:
+            - port: 8080
+              protocol: TCP
+
+  login_service:
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: *login
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      selector: *login_labels
+      ports:
+        - port: 8080
+          name: http
+
+  login_deployment:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: *login
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: *login_labels
+      template:
+        metadata:
+          labels: *login_labels
+        spec:
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: owl
+          tolerations: *tolerations
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: login
+              image: registry.eyrie/nest/stage1/server@sha256:7b2313387f960d0639783ba76a70c582688ee876f2f6abdf23002f889ac312e6
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: session
+                  mountPath: /session
+                  readOnly: true
+              readinessProbe:
+                tcpSocket:
+                  port: 8080
+              command:
+                - python3
+                - -IBc
+                - |
+                  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+                  from pathlib import Path
+                  from re import fullmatch
+
+                  host = "%{nest::kubernetes::fqdn}"
+
+                  class Login(BaseHTTPRequestHandler):
+                      def log_message(self, *args):
+                          pass
+
+                      def do_GET(self):
+                          if (self.path.partition('?')[0] != '/login'
+                                  or self.headers.get_all('Host') != [host]
+                                  or self.headers.get_all('X-Forwarded-Proto') != ['https']
+                                  or self.headers.get('Sec-Fetch-Dest') != 'document'
+                                  or self.headers.get('Sec-Fetch-Site') not in ('same-origin', 'none')
+                                  or self.headers.get('Origin', 'https://' + host) != 'https://' + host):
+                              return self.send_error(403)
+                          try:
+                              token = Path('/session/token').read_text().strip()
+                          except OSError:
+                              return self.send_error(503)
+                          if not fullmatch('[A-Za-z0-9_-]{43}', token):
+                              return self.send_error(503)
+                          self.send_response(303)
+                          self.send_header('Cache-Control', 'no-store')
+                          self.send_header('Set-Cookie', '__Host-hermes_session_at=' + token +
+                                           '; Path=/; Secure; HttpOnly; SameSite=Strict')
+                          self.send_header('Location', '/')
+                          self.end_headers()
+
+                  ThreadingHTTPServer(('', 8080), Login).serve_forever()
+          volumes:
+            - name: session
+              hostPath:
+                path: "/run/user/1000/hermes-dashboard-%{nest::kubernetes::service}"
+                type: Directory
+
   ingress:
     apiVersion: networking.k8s.io/v1
     kind: Ingress
     metadata:
       annotations:
+        ingress.kubernetes.io/force-ssl-redirect: 'true'
         projectcontour.io/response-timeout: infinity
         projectcontour.io/websocket-routes: /
       name: "%{nest::kubernetes::service}"
@@ -152,6 +273,13 @@ resources:
         - host: "%{nest::kubernetes::fqdn}"
           http:
             paths:
+              - path: /login
+                pathType: Exact
+                backend:
+                  service:
+                    name: *login
+                    port:
+                      number: 8080
               - path: /
                 pathType: Prefix
                 backend:

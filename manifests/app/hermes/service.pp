@@ -85,6 +85,7 @@ class nest::app::hermes::service {
     mode    => '0755',
     owner   => 'root',
     group   => 'root',
+    tag     => 'hermes_dashboard_access',
     content => epp('nest/app/hermes/dashboard.sh.epp', {
       'venv_python' => $venv_python,
     }),
