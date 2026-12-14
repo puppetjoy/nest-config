@@ -153,7 +153,7 @@ resources:
                 - --speculative
                 - mtp
                 - --cache-ram-bytes
-                - '1073741824'
+                - '8589934592'
                 - --request-timeout-ms
                 - '900000'
               ports:
