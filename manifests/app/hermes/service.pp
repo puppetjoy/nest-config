@@ -566,6 +566,16 @@ class nest::app::hermes::service {
       source => 'puppet:///modules/nest/app/hermes/host.yaml',
     }
 
+    # The shared gateway must not import any one profile's credentials.
+    $gateway_policy = $nest::app::hermes::pm_enabled ? {
+      true    => [],
+      default => [
+        "HERMES_INSTALL_ROOT=${source_dir}",
+        'UV_PYTHON_DOWNLOADS=never',
+        'UV_PYTHON_PREFERENCE=only-system',
+      ],
+    }
+
     # Hermes tries to rewrite its user unit on boot. Keep the Puppet
     # definition readable but not writable by the gateway process.
     systemd::manage_unit { 'hermes-gateway.service':
@@ -596,7 +606,7 @@ class nest::app::hermes::service {
           "REQUESTS_CA_BUNDLE=${ca_bundle_file}",
           "CURL_CA_BUNDLE=${ca_bundle_file}",
           'SSL_CERT_DIR=/etc/ssl/certs',
-        ],
+        ] + $gateway_policy,
         'Restart'                => 'always',
         'RestartSec'             => '5',
         'RestartForceExitStatus' => '75',

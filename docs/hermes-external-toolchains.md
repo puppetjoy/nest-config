@@ -25,7 +25,11 @@ unrelated projects. Engineering should select `/usr/bin/python3.14` explicitly
 when constructing a Hermes test environment and verify its base interpreter.
 No global uv configuration or forced offline setting is installed.
 
-Gateways and dashboards read the existing profile `systemd.env`. Managed terminal
+Profile gateways and dashboards read their own `systemd.env`. Owl's multiplex
+gateway instead sets the three values directly in the shared systemd unit in
+external mode. Never source a profile's environment into that shared process.
+
+Managed terminal
 configuration adds the policy names to `terminal.env_passthrough` while preserving
 existing backend settings and passthrough entries. Fresh engineering workers and
 their terminal children must inherit this installation policy. Native must treat
