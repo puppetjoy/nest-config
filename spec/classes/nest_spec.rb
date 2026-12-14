@@ -365,7 +365,7 @@ describe 'nest' do
           it { is_expected.not_to contain_package_accept_keywords('llvm-core/llvm') }
 
           it 'enables HIP and its transitive dependencies before emerging HIP', :aggregate_failures do
-            %w[dev-util/hip dev-util/hipcc sci-libs/hipBLAS sci-libs/hipBLASLt sci-libs/hipCUB sci-libs/rocBLAS dev-util/Tensile sci-libs/rocPRIM].each do |atom|
+            ['dev-util/hip', 'dev-util/hipcc', 'sci-libs/hipBLAS', 'sci-libs/hipBLASLt', 'sci-libs/hipCUB', 'sci-libs/rocBLAS', 'dev-util/Tensile', 'sci-libs/rocPRIM'].each do |atom|
               is_expected.to contain_package_accept_keywords(atom).with_accept_keywords('~amd64').that_comes_before('Nest::Lib::Package[dev-util/hip]')
             end
           end
