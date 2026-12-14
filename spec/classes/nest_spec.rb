@@ -372,6 +372,13 @@ describe 'nest' do
             is_expected.to contain_file('/usr/src/gufo/build.sh').with_content(%r{CARGO_BUILD_JOBS=1 cmake --build build --parallel 7 --target gufo})
           end
 
+          it 'installs the Rust audio and ROCm development dependencies before configuring Gufo', :aggregate_failures do
+            ['media-libs/opus', 'sci-libs/hipBLAS-common', 'sci-libs/rocPRIM'].each do |atom|
+              is_expected.to contain_package(atom)
+              is_expected.to contain_nest__lib__package(atom).that_comes_before('Nest::Lib::Build[gufo]')
+            end
+          end
+
           it 'loads the XRT backend before Cargo and preserves it through cleanup', :aggregate_failures do
             is_expected.to contain_exec('gufo-xrt').that_requires('Nest::Lib::Package[sys-apps/util-linux]').that_comes_before('Nest::Lib::Build[gufo]')
             is_expected.to contain_file('/usr/src/gufo/build.sh').with_content(%r{--target gufo_npu_xrt .*ctypes.CDLL.*libgufo_npu_xrt\.so.*--target gufo_rust_cargo})
