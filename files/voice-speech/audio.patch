@@ -1,0 +1,42 @@
+diff --git a/src/framework/core/backend.cpp b/src/framework/core/backend.cpp
+index fe8d9e5..650f279 100644
+--- a/src/framework/core/backend.cpp
++++ b/src/framework/core/backend.cpp
+@@ -938,9 +938,20 @@ ggml_status compute_backend_graph(
+ #else
+     (void)label;
+ #endif
+-    return plan != nullptr
++    int mm = 0;
++    for (int i = 0; i < ggml_graph_n_nodes(graph); i++) {
++        auto * n = ggml_graph_node(graph, i);
++        if (n->op == GGML_OP_MUL_MAT) ++mm;
++        if (!ggml_backend_supports_op(backend,n)) {
++            fprintf(stderr,"unsupported %s %s %s\n", ggml_backend_name(backend),ggml_op_name(n->op),n->name);
++            return GGML_STATUS_FAILED;
++        }
++    }
++    auto status = plan != nullptr
+         ? ggml_backend_graph_plan_compute(backend, plan)
+         : ggml_backend_graph_compute(backend, graph);
++    fprintf(stderr,"speech graph=%s backend=%s mm=%d nodes=%d status=%d\n", label ? label : "-",ggml_backend_name(backend),mm,ggml_graph_n_nodes(graph),int(status));
++    return status;
+ }
+
+ void prepare_host_graph_plan(const ExecutionContext & execution_context, ggml_cgraph * graph, HostGraphPlan & plan) {
+diff --git a/src/models/kokoro_tts/session.cpp b/src/models/kokoro_tts/session.cpp
+index b3d8ad0..e8851d3 100644
+--- a/src/models/kokoro_tts/session.cpp
++++ b/src/models/kokoro_tts/session.cpp
+@@ -731,6 +731,11 @@ runtime::TaskResult KokoroTTSSession::synthesize(const runtime::TaskRequest & re
+             }
+         });
+
++        // Rebuild per-chunk scratch graphs, retaining resident model weights.
++        prepared_decoder_.reset();
++        prepared_decoder_capacity_ = 0;
++        prepared_predictor_.reset();
++        prepared_session_capacity_ = 0;
+         const auto inference_started = std::chrono::steady_clock::now();
+         auto adapter = make_graph_capacity_adapter();
+         const int64_t request_size = static_cast<int64_t>(input.input_ids.size());
