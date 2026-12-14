@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from pathlib import PurePath
+from pathlib import Path, PurePath
 import re
 import shlex
 from typing import Any, Dict, Iterable, Optional
@@ -122,7 +122,15 @@ def _on_pre_tool_call(
     **_: Any,
 ) -> Optional[Dict[str, str]]:
     """Escalate each Star sudo invocation to Hermes' approval gate."""
-    if os.environ.get("HERMES_PROFILE") != "star" or tool_name != "terminal":
+    if tool_name != "terminal":
+        return None
+    try:
+        from hermes_constants import get_hermes_home
+    except ImportError:
+        star = os.environ.get("HERMES_PROFILE") == "star"
+    else:
+        star = get_hermes_home().resolve() == (Path.home() / ".hermes/profiles/star").resolve()
+    if not star:
         return None
     if not isinstance(args, dict) or not command_invokes_sudo(args.get("command", "")):
         return None

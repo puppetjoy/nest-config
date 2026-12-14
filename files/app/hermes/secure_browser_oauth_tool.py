@@ -125,7 +125,7 @@ def _summary(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 def _navigate(url: str, new_page: bool = False) -> dict[str, Any]:
     adapter = _adapter()
-    workflow = adapter._workflow_id({"workflow_id": f"oauth:{os.environ.get('HERMES_PROFILE', 'talon')}:{BROWSER_OWNER}"})
+    workflow = adapter._workflow_id({"workflow_id": f"oauth:{adapter.get_hermes_home().name}:{BROWSER_OWNER}"})
     with adapter._controller_lock():
         adapter._bridge("tabs", {"action": "acquire", "workflow_id": workflow})
         result = adapter._bridge("navigate", {"url": _safe_navigation_url(url), "workflow_id": workflow})

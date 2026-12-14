@@ -71,7 +71,7 @@ def _safe_path(method: str, target: str) -> str:
 
 
 def _peer_is_star_gateway(connection: socket.socket) -> bool:
-    """Bind broker access to the systemd cgroup of Star's gateway process."""
+    """Only the gateway itself may speak for the scoped Star plugin, never its shell children."""
     try:
         credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         pid, _uid, _gid = struct.unpack("3i", credentials)
@@ -81,8 +81,22 @@ def _peer_is_star_gateway(connection: socket.socket) -> bool:
     expected_unit = "hermes-gateway@star.service"
     for line in cgroup.splitlines():
         fields = line.split(":", 2)
-        if len(fields) == 3 and expected_unit in Path(fields[2]).parts:
+        if len(fields) != 3:
+            continue
+        unit = Path(fields[2])
+        if unit.name == expected_unit:
             return True
+        manager = Path(f"/user.slice/user-{_uid}.slice/user@{_uid}.service")
+        if unit == manager / "app.slice/hermes-gateway.service":
+            try:
+                status = (PROC_ROOT / str(pid) / "status").read_text()
+                parent = re.search(r"^PPid:\s+(\d+)$", status, re.MULTILINE)
+                if not parent:
+                    return False
+                groups = (PROC_ROOT / parent[1] / "cgroup").read_text().splitlines()
+                return f"0::{manager}/init.scope" in groups
+            except OSError:
+                return False
     return False
 
 

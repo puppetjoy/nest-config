@@ -583,7 +583,7 @@ define nest::lib::hermes (
     default => $git_signing_key,
   }
   $git_ssh_command = $ssh_private_key ? {
-    undef   => undef,
+    undef   => $environment['GIT_SSH_COMMAND'],
     default => "ssh -i ${ssh_private_key_path} -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none",
   }
   $git_config_signing_lines = $effective_git_signing_key ? {
@@ -659,14 +659,17 @@ define nest::lib::hermes (
     },
   }
   $external_owner_env_lines = $external_owner_environment.map |String $key, String $value| { "${key}=${value}" }
+  # The host gateway never imports a profile's systemd environment. Routed
+  # workers and the Broker read these assignments from the owning home.
+  $socket_env_lines = $ssh_auth_sock ? {
+    undef   => [],
+    default => ["SSH_AUTH_SOCK=${ssh_auth_sock}"],
+  }
   $systemd_env_lines = [
     "HERMES_DASHBOARD_BIND_HOST=${dashboard_bind_host}",
     "HERMES_DASHBOARD_PORT=${dashboard_port}",
     "NEST_STANDALONE_DASHBOARD_PUBLIC_URL=${dashboard_public_url}",
-    $ssh_auth_sock ? {
-      undef   => [],
-      default => ["SSH_AUTH_SOCK=${ssh_auth_sock}"],
-    },
+    $socket_env_lines,
     $gitlab_env_lines,
     $release_digest_gitlab_token_env_lines,
     $telegram_env_lines,
@@ -998,7 +1001,7 @@ define nest::lib::hermes (
     } + $dashboard_theme_config + $dashboard_profile_switcher_config,
   } + $credential_pool_strategy_config + $providers_config + $terminal_config + $browser_camofox_config + $image_gen_config + $plugins_config + $agent_config + $agent_request_skill_policy
 
-  $env_content = [$gitlab_env_lines, $release_digest_gitlab_token_env_lines, $web_backend_env_lines, $telegram_env_lines, $openrouter_env_lines, $voice_tools_openai_env_lines, $agent_request_env_lines, $ssh_env_lines, $kubeconfig_env_lines, $extra_env_lines, $tls_trust_env_lines].flatten.join("\n")
+  $env_content = [$gitlab_env_lines, $release_digest_gitlab_token_env_lines, $web_backend_env_lines, $telegram_env_lines, $openrouter_env_lines, $voice_tools_openai_env_lines, $agent_request_env_lines, $ssh_env_lines, $socket_env_lines, $git_env_lines, $kubeconfig_env_lines, $extra_env_lines, $tls_trust_env_lines].flatten.join("\n")
 
   if $kubeconfig_content != undef {
     $effective_kubeconfig_content = $kubeconfig_content =~ Sensitive ? {
