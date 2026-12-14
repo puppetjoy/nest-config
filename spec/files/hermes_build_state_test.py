@@ -31,8 +31,7 @@ class BuildStateTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        for name in ('ui-tui', 'web'):
-            (self.root / name / 'node_modules').mkdir(parents=True)
+        (self.root / 'ui-tui/node_modules').mkdir(parents=True)
         (self.root / 'node_modules').mkdir()
         for name, text in {
             '.gitignore': 'node_modules/\ndist/\nweb_dist/\n*.tsbuildinfo\n',
@@ -42,9 +41,6 @@ class BuildStateTest(unittest.TestCase):
             'web/src/main.tsx': 'render()', 'web/package.json': '{}',
             'apps/shared/src/index.ts': 'export default 2',
             'ui-tui/dist/entry.js': 'bundle without obsolete UI strings',
-            'hermes_cli/web_dist/index.html': '<script src="/assets/main.js"></script>',
-            'hermes_cli/web_dist/assets/main.js': 'minified()',
-            'hermes_cli/web_dist/assets/lazy.js': 'lazy()',
         }.items():
             self.write(name, text)
         subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
@@ -78,7 +74,7 @@ class BuildStateTest(unittest.TestCase):
         check_output.assert_called_once_with(['node', '/opt/hermes-agent/npm-cli.js', '--version'], text=True)
 
     def test_unchanged_second_run_and_timestamps(self):
-        for kind in ('tui', 'web'):
+        for kind in ('tui',):
             before = self.snapshot(kind)
             for path in self.root.rglob('*'):
                 os.utime(path, None)
@@ -105,21 +101,17 @@ class BuildStateTest(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_generated_build_info_does_not_invalidate_inputs(self):
-        before = self.snapshot('web')
-        self.write('web/tsconfig.app.tsbuildinfo', 'generated')
-        self.assertEqual(before, self.snapshot('web'))
+        before = self.snapshot('tui')
+        self.write('ui-tui/tsconfig.app.tsbuildinfo', 'generated')
+        self.assertEqual(before, self.snapshot('tui'))
 
-    def test_output_corruption_and_missing_lazy_chunk(self):
-        before = self.snapshot('web')
-        (self.root / 'hermes_cli/web_dist/assets/lazy.js').unlink()
-        self.assertNotEqual(before, self.snapshot('web'))
+    def test_output_corruption(self):
         before = self.snapshot()
         self.write('ui-tui/dist/entry.js', 'corrupt')
         self.assertNotEqual(before, self.snapshot())
 
     def test_missing_or_empty_required_outputs_fail(self):
-        for name, kind in (('ui-tui/dist/entry.js', 'tui'),
-                           ('hermes_cli/web_dist/index.html', 'web')):
+        for name, kind in (('ui-tui/dist/entry.js', 'tui'),):
             self.write(name, '')
             with self.assertRaises(ValueError):
                 self.snapshot(kind)
@@ -139,7 +131,7 @@ class BuildStateTest(unittest.TestCase):
 
     def test_receipt_cli_record_then_check_and_corrupt_state(self):
         state = self.root / 'receipt.json'
-        args = ['guard', 'record', str(self.root), 'web', str(state), 'npm-cli.js']
+        args = ['guard', 'record', str(self.root), 'tui', str(state), 'npm-cli.js']
         with patch('sys.argv', args):
             self.assertEqual(0, BUILD.main())
         args[1] = 'check'

@@ -14,10 +14,6 @@ class nest::app::hermes::service {
     true    => '',
     default => $venv_dir,
   }
-  $pty_dependency          = $nest::app::hermes::pm_enabled ? {
-    true    => Exec['install_hermes_agent'],
-    default => Exec['install_hermes_pty_deps'],
-  }
   $broker_source_dir            = "${install_dir}/agent-request-broker"
   $pythonpath                   = "${source_dir}:${broker_source_dir}/src"
   $hermes_home_dir              = $nest::app::hermes::managed_home
@@ -80,20 +76,6 @@ class nest::app::hermes::service {
     require => File["${install_dir}/bin"],
   }
 
-  file { "${install_dir}/bin/hermes-dashboard":
-    ensure  => file,
-    mode    => '0755',
-    owner   => 'root',
-    group   => 'root',
-    tag     => 'hermes_dashboard_access',
-    content => epp('nest/app/hermes/dashboard.sh.epp', {
-      'venv_python' => $venv_python,
-    }),
-    require => [
-      File["${install_dir}/bin"],
-      Exec['install_hermes_agent'],
-    ],
-  }
 
   file { "${install_dir}/bin/hermes-systemd-user-refresh":
     ensure  => file,
@@ -631,102 +613,80 @@ class nest::app::hermes::service {
       require       => [Exec['install_hermes_agent'], Exec['build_hermes_webapp'], File["${install_dir}/bin/hermes-webapp-password"]],
       notify        => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
     }
+
+    # Do not leave another startable polling template on the multiplex host.
+    $nest::app::hermes::instances.each |$name, $settings| {
+      $profile = pick($settings['profile'], $name)
+      ['gateway', 'dashboard'].each |$role| {
+        nest::lib::user_service { "hermes-${role}-${profile}":
+          ensure    => stopped,
+          enable    => false,
+          unit      => "hermes-${role}@${profile}.service",
+          unit_file => "hermes-${role}@.service",
+          user      => $nest::user,
+          before    => File["${systemd_user_dir}/hermes-${role}@.service"],
+        }
+      }
+    }
+    file { ["${systemd_user_dir}/hermes-gateway@.service", "${systemd_user_dir}/hermes-dashboard@.service"]:
+      ensure => absent,
+      notify => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
+    }
+    file { ["${install_dir}/bin/hermes-dashboard", "${install_dir}/.installed-web-revision", "${install_dir}/.installed-web-revision.json"]:
+      ensure  => absent,
+      require => File["${systemd_user_dir}/hermes-dashboard@.service"],
+    }
+    file { "${source_dir}/hermes_cli/web_dist":
+      ensure  => absent,
+      force   => true,
+      require => File["${systemd_user_dir}/hermes-dashboard@.service"],
+    }
+  } else {
+    systemd::manage_unit { 'hermes-gateway@.service':
+      ensure        => present,
+      path          => $systemd_user_dir,
+      owner         => $nest::user,
+      group         => $nest::user,
+      mode          => '0644',
+      daemon_reload => false,
+      unit_entry    => {
+        'Description'           => 'Hermes Agent Gateway (%i)',
+        'After'                 => 'network-online.target',
+        'Wants'                 => 'network-online.target',
+        'StartLimitIntervalSec' => '0',
+      },
+      service_entry => {
+        'Type'                   => 'simple',
+        'EnvironmentFile'        => "-${hermes_home_dir}/profiles/%i/systemd.env",
+        'ExecStart'              => "${venv_python} -m hermes_cli.main --profile %i gateway run --replace --force",
+        'WorkingDirectory'       => "/home/${nest::user}",
+        'Environment'            => [
+          "PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "VIRTUAL_ENV=${runtime_venv}",
+          "PYTHONPATH=${pythonpath}",
+          "HERMES_HOME=${hermes_home_dir}",
+          "SSL_CERT_FILE=${ca_bundle_file}",
+          "REQUESTS_CA_BUNDLE=${ca_bundle_file}",
+          "CURL_CA_BUNDLE=${ca_bundle_file}",
+          'SSL_CERT_DIR=/etc/ssl/certs',
+        ],
+        'Restart'                => 'always',
+        'RestartSec'             => '5',
+        'RestartForceExitStatus' => '75',
+        'KillMode'               => 'mixed',
+        'KillSignal'             => 'SIGTERM',
+        'ExecReload'             => "/bin/kill -USR1 ${systemd_main_pid}",
+        'TimeoutStopSec'         => '210',
+        'StandardOutput'         => 'journal',
+        'StandardError'          => 'journal',
+      },
+      install_entry => {
+        'WantedBy' => 'default.target',
+      },
+      require       => Exec['install_hermes_agent'],
+      notify        => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
+    }
   }
-
-  systemd::manage_unit { 'hermes-gateway@.service':
-    ensure        => present,
-    path          => $systemd_user_dir,
-    owner         => $nest::user,
-    group         => $nest::user,
-    mode          => '0644',
-    daemon_reload => false,
-    unit_entry    => {
-      'Description'           => 'Hermes Agent Gateway (%i)',
-      'After'                 => 'network-online.target',
-      'Wants'                 => 'network-online.target',
-      'StartLimitIntervalSec' => '0',
-    },
-    service_entry => {
-      'Type'                   => 'simple',
-      'EnvironmentFile'        => "-${hermes_home_dir}/profiles/%i/systemd.env",
-      'ExecStart'              => "${venv_python} -m hermes_cli.main --profile %i gateway run --replace --force",
-      'WorkingDirectory'       => "/home/${nest::user}",
-      'Environment'            => [
-        "PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "VIRTUAL_ENV=${runtime_venv}",
-        "PYTHONPATH=${pythonpath}",
-        "HERMES_HOME=${hermes_home_dir}",
-        "SSL_CERT_FILE=${ca_bundle_file}",
-        "REQUESTS_CA_BUNDLE=${ca_bundle_file}",
-        "CURL_CA_BUNDLE=${ca_bundle_file}",
-        'SSL_CERT_DIR=/etc/ssl/certs',
-      ],
-      'Restart'                => 'always',
-      'RestartSec'             => '5',
-      'RestartForceExitStatus' => '75',
-      'KillMode'               => 'mixed',
-      'KillSignal'             => 'SIGTERM',
-      'ExecReload'             => "/bin/kill -USR1 ${systemd_main_pid}",
-      'TimeoutStopSec'         => '210',
-      'StandardOutput'         => 'journal',
-      'StandardError'          => 'journal',
-    },
-    install_entry => {
-      'WantedBy' => 'default.target',
-    },
-    require       => Exec['install_hermes_agent'],
-    notify        => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
-  }
-
-
-  systemd::manage_unit { 'hermes-dashboard@.service':
-    ensure        => present,
-    path          => $systemd_user_dir,
-    owner         => $nest::user,
-    group         => $nest::user,
-    mode          => '0644',
-    daemon_reload => false,
-    unit_entry    => {
-      'Description'           => 'Hermes Agent Dashboard (%i)',
-      'After'                 => 'network-online.target',
-      'Wants'                 => 'network-online.target',
-      'StartLimitIntervalSec' => '0',
-    },
-    service_entry => {
-      'Type'             => 'simple',
-      'EnvironmentFile'  => "${hermes_home_dir}/profiles/%i/systemd.env",
-      'ExecStart'        => "${install_dir}/bin/hermes-dashboard %i",
-      'WorkingDirectory' => "/home/${nest::user}",
-      'Environment'      => [
-        "PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "VIRTUAL_ENV=${runtime_venv}",
-        "PYTHONPATH=${pythonpath}",
-        "HERMES_HOME=${hermes_home_dir}",
-        'HERMES_DASHBOARD_TUI=1',
-        "HERMES_TUI_DIR=${source_dir}/ui-tui",
-        "SSL_CERT_FILE=${ca_bundle_file}",
-        "REQUESTS_CA_BUNDLE=${ca_bundle_file}",
-        "CURL_CA_BUNDLE=${ca_bundle_file}",
-        'SSL_CERT_DIR=/etc/ssl/certs',
-      ],
-      'Restart'          => 'always',
-      'RestartSec'       => '5',
-      'StandardOutput'   => 'journal',
-      'StandardError'    => 'journal',
-    },
-    install_entry => {
-      'WantedBy' => 'default.target',
-    },
-    require       => [
-      Exec['install_hermes_agent'],
-      $pty_dependency,
-      Exec['build_hermes_tui'],
-    ],
-    notify        => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
-  }
-
-
-
 
   $select_system_manager = $nest::app::hermes::select_system_manager
   $stage_manager = $nest::app::hermes::stage_system_manager_templates and $nest::app::hermes::stage_kanban_storage
@@ -862,48 +822,6 @@ class nest::app::hermes::service {
       KillSignal=SIGTERM
       ExecReload=/bin/kill -USR1 ${systemd_main_pid}
       TimeoutStopSec=210
-      StandardOutput=journal
-      StandardError=journal
-      ${manager_install}
-      | UNIT
-      require => [Group['hermes-kanban-writer'], File[$manager_peer_check]],
-      notify  => Systemd::Daemon_reload['hermes-system-manager-daemon-reload'],
-    }
-
-    file { '/etc/systemd/system/hermes-dashboard@.service':
-      ensure  => file,
-      mode    => '0644',
-      owner   => 'root',
-      group   => 'root',
-      content => @("UNIT"),
-      [Unit]
-      Description=Hermes Agent Dashboard (%i)
-      After=network-online.target
-      Wants=network-online.target
-      StartLimitIntervalSec=0
-      RefuseManualStart=${refuse_manual_start}
-
-      [Service]
-      Type=simple
-      User=${nest::user}
-      Group=${nest::user}
-      SupplementaryGroups=hermes-kanban-writer
-      ExecStartPre=/usr/bin/python3 -I ${manager_peer_check} ${peer_mode} ${nest::user} %n
-      EnvironmentFile=${hermes_home_dir}/profiles/%i/systemd.env
-      Environment=PATH=${runtime_bin}:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      Environment=VIRTUAL_ENV=${runtime_venv}
-      Environment=PYTHONPATH=${pythonpath}
-      Environment=HERMES_HOME=${hermes_home_dir}
-      Environment=HERMES_DASHBOARD_TUI=1
-      Environment=HERMES_TUI_DIR=${source_dir}/ui-tui
-      Environment=SSL_CERT_FILE=${ca_bundle_file}
-      Environment=REQUESTS_CA_BUNDLE=${ca_bundle_file}
-      Environment=CURL_CA_BUNDLE=${ca_bundle_file}
-      Environment=SSL_CERT_DIR=/etc/ssl/certs
-      ExecStart=${install_dir}/bin/hermes-dashboard %i
-      WorkingDirectory=/home/${nest::user}
-      Restart=always
-      RestartSec=5
       StandardOutput=journal
       StandardError=journal
       ${manager_install}

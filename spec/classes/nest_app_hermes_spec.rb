@@ -57,7 +57,6 @@ describe 'nest::app::hermes' do
               'soul_content' => 'test soul',
               'gitlab_enabled' => true,
               'gitlab_token' => 'fixture-token',
-              'dashboard_enabled' => true,
               'terminal' => { 'backend' => 'local', 'env_passthrough' => ['EXAMPLE_TOOLCHAIN'] },
             },
           },
@@ -112,12 +111,10 @@ describe 'nest::app::hermes' do
       it { is_expected.to contain_exec('build_hermes_tui').that_requires('Class[nodejs]') }
       it 'uses the shared frontend builder for pnpm source revisions' do
         expect(catalogue).to contain_exec('install_hermes_pnpm').that_requires('Exec[sync_hermes_source]').that_comes_before('Exec[build_hermes_tui]')
-        ['build_hermes_tui', 'build_hermes_dashboard_web'].each do |name|
-          build = catalogue.resource('Exec', name)
-          expect(build[:command]).to include('pnpm-lock.yaml', 'hermes-frontend-build build', 'npm ci')
-          expect(build[:unless]).to include('pnpm-lock.yaml', 'hermes-frontend-build check')
-          expect(build[:environment]).to include('UV_PYTHON_DOWNLOADS=never', 'UV_PYTHON_PREFERENCE=only-system')
-        end
+        build = catalogue.resource('Exec', 'build_hermes_tui')
+        expect(build[:command]).to include('pnpm-lock.yaml', 'hermes-frontend-build build', 'npm ci')
+        expect(build[:unless]).to include('pnpm-lock.yaml', 'hermes-frontend-build check')
+        expect(build[:environment]).to include('UV_PYTHON_DOWNLOADS=never', 'UV_PYTHON_PREFERENCE=only-system')
       end
       it 'installs and checks the accepted lock with system UV instead of re-resolving plain pip extras' do
         export = catalogue.resource('Exec', 'export_hermes_external_requirements')[:command]
@@ -174,7 +171,7 @@ describe 'nest::app::hermes' do
         subscriptions = catalogue.resource('Exec', 'restart_hermes_gateway_talon')[:subscribe].map(&:to_s)
 
         expect(subscriptions).to include('Exec[install_hermes_agent]', 'Exec[install_hermes_agent_request_broker]', 'Exec[configure_hermes_glab_talon]')
-        expect(subscriptions).not_to include('Exec[build_hermes_tui]', 'Exec[build_hermes_dashboard_web]')
+        expect(subscriptions).not_to include('Exec[build_hermes_tui]')
         expect(catalogue.resource('Exec', 'restart_hermes_gateway_talon')[:refreshonly]).to be true
         expect(catalogue.resource('File', '/home/joy/.hermes/profiles/talon/glab/config.yml')[:replace]).to be false
       end

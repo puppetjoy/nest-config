@@ -52,14 +52,6 @@ define nest::lib::hermes (
   Integer[1]           $web_extract_timeout        = 360,
   String[1]            $approval_mode              = 'manual',
   Array[String[1]]     $command_allowlist          = [],
-  Boolean              $dashboard_enabled          = false,
-  String[1]            $dashboard_bind_host        = '0.0.0.0',
-  Stdlib::Port         $dashboard_port             = 9119,
-  String[1]            $dashboard_public_url       = "https://${title}.eyrie",
-  Optional[String[1]]  $dashboard_theme            = undef,
-  Boolean              $dashboard_profile_switcher = false,
-  Optional[String[1]]  $dashboard_oauth_client_id  = undef,
-  Optional[String[1]]  $dashboard_oauth_portal_url = undef,
   Hash[String[1], Any] $terminal                   = {},
   Hash                 $environment                = {},
   String[1]            $agent_request_kanban_board = 'agent-requests',
@@ -147,14 +139,6 @@ define nest::lib::hermes (
     default => $kubeconfig_path,
   }
   $systemd_user_dir                 = "/home/${user}/.config/systemd/user"
-  $dashboard_oauth_client_id_value  = $dashboard_oauth_client_id ? {
-    undef   => '',
-    default => $dashboard_oauth_client_id,
-  }
-  $dashboard_oauth_portal_url_value = $dashboard_oauth_portal_url ? {
-    undef   => '',
-    default => $dashboard_oauth_portal_url,
-  }
   $soul_seed                        = $soul_content ? {
     undef   => fail("Hermes profile ${profile} must set soul_content from private Hiera"),
     default => $soul_content,
@@ -667,9 +651,6 @@ define nest::lib::hermes (
     default => ["SSH_AUTH_SOCK=${ssh_auth_sock}"],
   }
   $systemd_env_lines = [
-    "HERMES_DASHBOARD_BIND_HOST=${dashboard_bind_host}",
-    "HERMES_DASHBOARD_PORT=${dashboard_port}",
-    "NEST_STANDALONE_DASHBOARD_PUBLIC_URL=${dashboard_public_url}",
     $socket_env_lines,
     $gitlab_env_lines,
     $release_digest_gitlab_token_env_lines,
@@ -731,13 +712,6 @@ define nest::lib::hermes (
   $skin_banner_hero_yaml = $skin_banner_hero_source ? {
     undef   => '',
     default => "banner_hero: |2\n${nest::ansi_to_rich($skin_banner_hero_source).split("\n").map |String $line| { "  ${line}" }.join("\n")}\n",
-  }
-  $dashboard_theme_config = $dashboard_theme ? {
-    undef   => {},
-    default => { 'theme' => $dashboard_theme },
-  }
-  $dashboard_profile_switcher_config = {
-    'show_profile_switcher' => $dashboard_profile_switcher,
   }
   $providers_config = empty($providers) ? {
     true    => {},
@@ -992,14 +966,6 @@ define nest::lib::hermes (
       'dispatch_in_gateway' => $kanban_dispatch_in_gateway,
       'wizard'              => $kanban_wizard,
     },
-    'dashboard'        => {
-      # Only the standalone dashboard answers this external URL
-      'public_url' => '',
-      'oauth'      => {
-        'client_id'  => $dashboard_oauth_client_id_value,
-        'portal_url' => $dashboard_oauth_portal_url_value,
-      },
-    } + $dashboard_theme_config + $dashboard_profile_switcher_config,
   } + $credential_pool_strategy_config + $providers_config + $terminal_config + $browser_camofox_config + $image_gen_config + $plugins_config + $agent_config + $agent_request_skill_policy
 
   $env_content = [$gitlab_env_lines, $release_digest_gitlab_token_env_lines, $web_backend_env_lines, $telegram_env_lines, $openrouter_env_lines, $voice_tools_openai_env_lines, $agent_request_env_lines, $ssh_env_lines, $socket_env_lines, $git_env_lines, $kubeconfig_env_lines, $extra_env_lines, $tls_trust_env_lines].flatten.join("\n")
@@ -1206,8 +1172,8 @@ define nest::lib::hermes (
     require     => $configure_require,
   }
 
-  if $stage_manager_templates and !$select_system_manager and !$facts['is_container'] {
-    ['gateway', 'dashboard'].each |$role| {
+  if $stage_manager_templates and !$shared_gateway and !$select_system_manager and !$facts['is_container'] {
+    ['gateway'].each |$role| {
       $unit = "hermes-${role}@${profile}.service"
       $peer_check = '/usr/local/bin/hermes-manager-peer-quiesced'
       exec { "verify_hermes_system_peer_${role}_${profile}":
@@ -1221,7 +1187,7 @@ define nest::lib::hermes (
   }
 
   if $select_system_manager {
-    { 'gateway' => $gateway_enabled, 'dashboard' => $dashboard_enabled }.each |$role, $enabled| {
+    { 'gateway' => $gateway_enabled }.each |$role, $enabled| {
       $unit = "hermes-${role}@${profile}.service"
       $peer_check = '/usr/local/bin/hermes-manager-peer-quiesced'
       exec { "verify_hermes_user_peer_${role}_${profile}":
@@ -1311,7 +1277,7 @@ define nest::lib::hermes (
       ],
       require     => $gateway_refresh_require,
     }
-  } elsif !$select_system_manager {
+  } elsif !$select_system_manager and !$shared_gateway {
     nest::lib::user_service { "hermes-gateway-${profile}":
       ensure    => stopped,
       enable    => false,
@@ -1319,67 +1285,6 @@ define nest::lib::hermes (
       unit_file => 'hermes-gateway@.service',
       user      => $user,
       require   => Systemd::Manage_unit['hermes-gateway@.service'],
-    }
-  }
-
-  if $dashboard_enabled and !$select_system_manager {
-    $dashboard_linger_resource = $facts['is_container'] ? {
-      true    => File["/var/lib/systemd/linger/${user}"],
-      default => Loginctl_user[$user],
-    }
-
-    nest::lib::user_service { "hermes-dashboard-${profile}":
-      ensure    => running,
-      enable    => true,
-      unit      => "hermes-dashboard@${profile}.service",
-      unit_file => 'hermes-dashboard@.service',
-      user      => $user,
-      require   => [
-        $dashboard_linger_resource,
-        Systemd::Manage_unit['hermes-dashboard@.service'],
-        File["${profile_dir}/systemd.env"],
-        Exec["configure_hermes_managed_config_${profile}"],
-      ],
-    }
-  }
-
-  if $dashboard_enabled {
-    $dashboard_refresh_command = $select_system_manager ? {
-      true    => "/usr/bin/systemctl try-reload-or-restart hermes-dashboard@${profile}.service",
-      default => "/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user try-reload-or-restart hermes-dashboard@${profile}.service'",
-    }
-    $dashboard_refresh_user = $select_system_manager ? { true => 'root', default => $user }
-    $dashboard_refresh_require = $select_system_manager ? {
-      true    => [Service["hermes-dashboard@${profile}.service"]],
-      default => [Nest::Lib::User_service["hermes-dashboard-${profile}"]],
-    }
-    exec { "restart_hermes_dashboard_${profile}":
-      command     => $dashboard_refresh_command,
-      tag         => ['hermes_firefox_bridge', 'hermes_source', 'hermes_dashboard_access'],
-      refreshonly => true,
-      onlyif      => '/usr/bin/test -d /run/systemd/system',
-      user        => $dashboard_refresh_user,
-      subscribe   => [
-        File["${install_dir}/bin/hermes-dashboard"],
-        Exec['install_hermes_agent'],
-        File["${install_dir}/src/tools/secure_browser_legacy_support.py"],
-        File["${install_dir}/src/tools/secure_browser_tool.py"],
-        File["${install_dir}/src/tools/secure_browser_bidi.py"],
-        File["${profile_dir}/systemd.env"],
-        $kubeconfig_subscribe,
-        File[$hermes_managed_config_path],
-        Exec["configure_hermes_managed_config_${profile}"],
-      ],
-      require     => $dashboard_refresh_require,
-    }
-  } elsif !$select_system_manager {
-    nest::lib::user_service { "hermes-dashboard-${profile}":
-      ensure    => stopped,
-      enable    => false,
-      unit      => "hermes-dashboard@${profile}.service",
-      unit_file => 'hermes-dashboard@.service',
-      user      => $user,
-      require   => Systemd::Manage_unit['hermes-dashboard@.service'],
     }
   }
 }

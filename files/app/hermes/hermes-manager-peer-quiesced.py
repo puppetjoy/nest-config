@@ -9,7 +9,7 @@ import sys
 
 PROPERTIES = ('Id', 'LoadState', 'ActiveState', 'SubState', 'UnitFileState', 'Job', 'MainPID', 'ControlPID', 'RefuseManualStart')
 PEER_UNIT = re.compile(
-    r'(?:hermes-(?:gateway|dashboard)@[a-z0-9_-]+\.service|'
+    r'(?:hermes-gateway@[a-z0-9_-]+\.service|'
     r'hermes-agent-request-gitlab-mr-notes(?:-dev)?\.(?:service|timer))'
 )
 

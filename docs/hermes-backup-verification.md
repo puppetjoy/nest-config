@@ -88,7 +88,7 @@ archives, metadata and failure evidence rather than replaying capture or reset.
 
 ## Scheduled retention writer source
 
-The four Hermes dashboard backup CronJobs select `backup_config_image`, not the
+The single Hermes Webapp backup CronJob selects `backup_config_image`, not the
 general rolling `config_image`. The selected immutable multi-architecture index is
 `registry.eyrie/nest/config/main@sha256:0004a84df33b744de7660c47e9e9820ebfc0aaf9457f9d82c2f727a7a02dd220`.
 Its exact registry bytes and all three member digests match executor pipeline
@@ -99,7 +99,7 @@ It implements release-bound holds and refuses pruning on malformed hold records.
 The amd64 executor was exercised; ARM and RISC-V member publication is verified,
 not runtime execution on those architectures.
 
-KubeCM renders this same pin for Talon, Star, Beryl and Quill. Changing the
+KubeCM renders this pin for the shared full-home backup. Changing the
 CronJob template affects only future Jobs; it must not delete, restart or replace
 an existing capture merely to obtain uniform image IDs. Before relying on a
 production hold, inspect remaining active writers' actual helper bytes as well

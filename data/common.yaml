@@ -136,10 +136,6 @@ nest::cnames:
   # AI services
   hermes.eyrie: 'ingress-compute.eyrie'
   honcho.eyrie: 'ingress-compute.eyrie'
-  talon.eyrie: 'ingress-compute.eyrie'
-  star.eyrie: 'ingress-compute.eyrie'
-  beryl.eyrie: 'ingress-compute.eyrie'
-  quill.eyrie: 'ingress-compute.eyrie'
   firecrawl.eyrie: 'ingress-compute.eyrie'
   flight-deck.eyrie: 'ingress-compute.eyrie'
   flight-deck-dev.eyrie: 'ingress-compute.eyrie'

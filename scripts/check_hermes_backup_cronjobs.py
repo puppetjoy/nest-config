@@ -2,7 +2,7 @@
 """Validate rendered Hermes backup CronJobs use one unscoped generation plan.
 
 Pass one or more rendered KubeCM YAML files, for example:
-  scripts/check_hermes_backup_cronjobs.py render/talon.yaml render/star.yaml
+  scripts/check_hermes_backup_cronjobs.py render/hermes.yaml
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 
-FORBIDDEN_ARG_RE = re.compile(r"^-\s+['\"]?(namespace|service)=", re.MULTILINE)
+FORBIDDEN_ARG_RE = re.compile(r"^\s*-\s+['\"]?(namespace|service)=", re.MULTILINE)
 
 
 def cronjob_block(text: str, service: str) -> str:
@@ -32,18 +32,18 @@ def check_file(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
     services = [
         service
-        for service in ("talon", "star", "beryl", "quill")
+        for service in ("hermes",)
         if f"name: {service}-backup" in text
     ]
     if not services:
-        raise AssertionError(f"{path}: no Hermes profile backup CronJob found")
+        raise AssertionError(f"{path}: no Hermes full-home backup CronJob found")
 
     checked: list[str] = []
     for service in services:
         block = cronjob_block(text, service)
         if "nest::app::hermes::backup" not in block:
             raise AssertionError(f"{path}: {service}-backup does not call nest::app::hermes::backup")
-        if re.search(r"^-\s+['\"]?(profile|service_name)=", block, re.MULTILINE):
+        if re.search(r"^\s*-\s+['\"]?(profile|service_name)=", block, re.MULTILINE):
             raise AssertionError(f"{path}: {service}-backup labels a full-home backup by profile")
         forbidden = FORBIDDEN_ARG_RE.search(block)
         if forbidden:

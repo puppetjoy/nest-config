@@ -28,7 +28,7 @@ def npm_version(npm_cli):
 
 
 def snapshot(root, kind, npm_cli):
-    workspace = 'ui-tui' if kind == 'tui' else 'web'
+    workspace = 'ui-tui'
     inputs = git_files(root, workspace, 'apps/shared', 'package.json', 'package-lock.json')
     # npm ci resolves the root workspace graph, including sibling manifests.
     inputs.update(name for name in git_files(root, 'apps', 'ui-tui', 'web', 'tests-js')
@@ -40,14 +40,7 @@ def snapshot(root, kind, npm_cli):
         raise ValueError('workspace dependencies are missing')
     if not (root / 'node_modules').is_dir():
         raise ValueError('root workspace dependencies are missing')
-    if kind == 'tui':
-        output_dir = root / 'ui-tui/dist'
-        outputs = [output_dir / 'entry.js']
-    else:
-        output_dir = root / 'hermes_cli/web_dist'
-        outputs = sorted(path for path in output_dir.rglob('*') if path.is_file())
-        if not (output_dir / 'index.html').is_file() or not list((output_dir / 'assets').glob('*.js')):
-            raise ValueError('dashboard entry point or JavaScript assets are missing')
+    outputs = [root / workspace / 'dist/entry.js']
     if not outputs or any(not path.is_file() or path.stat().st_size == 0 for path in outputs):
         raise ValueError('build output is missing or empty')
     return {
@@ -64,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('check', 'record'))
     parser.add_argument('root', type=Path)
-    parser.add_argument('kind', choices=('tui', 'web'))
+    parser.add_argument('kind', choices=('tui',))
     parser.add_argument('state', type=Path)
     parser.add_argument('npm_cli', type=Path)
     args = parser.parse_args()

@@ -4,16 +4,16 @@ RSpec.describe 'Hermes full-home backup generations' do
   let(:repo_root) { File.expand_path('../..', __dir__) }
   let(:backup_plan) { File.read(File.join(repo_root, 'plans/app/hermes/backup.pp')) }
   let(:restore_plan) { File.read(File.join(repo_root, 'plans/app/hermes/restore.pp')) }
-  let(:dashboard_data) { File.read(File.join(repo_root, 'data/kubernetes/app/hermes-dashboard.yaml')) }
+  let(:webapp_data) { File.read(File.join(repo_root, 'data/kubernetes/app/hermes-webapp.yaml')) }
 
   it 'passes no profile label to the native full backup or import commands' do
     expect(backup_plan).not_to match(%r{hermes.*--profile.*backup --output})
     expect(restore_plan).not_to match(%r{hermes.*--profile.*import})
-    expect(dashboard_data).not_to match(%r{"(?:profile|service_name)=})
+    expect(webapp_data).not_to match(%r{"(?:profile|service_name)=})
   end
 
-  it 'always pulls the rolling config image before running the backup plan' do
-    expect(dashboard_data).to include('imagePullPolicy: Always')
+  it 'always pulls the pinned backup image before running the backup plan' do
+    expect(webapp_data).to include('imagePullPolicy: Always')
   end
 
   it 'hands the private helper to the backup account in its rootless container namespace' do

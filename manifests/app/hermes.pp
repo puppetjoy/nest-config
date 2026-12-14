@@ -55,9 +55,6 @@ class nest::app::hermes (
   Boolean                        $responses_native               = true,
   Integer[1]                     $responses_threshold            = 200000,
   Integer[1]                     $web_extract_timeout            = 360,
-  String[1]                      $dashboard_bind_host            = '0.0.0.0',
-  Optional[String[1]]            $dashboard_oauth_client_id      = undef,
-  Optional[String[1]]            $dashboard_oauth_portal_url     = undef,
   Hash[String[1], Any]           $terminal                       = {},
   Hash[String[1], String[1]]     $environment                    = {},
   Array[String[1]]               $toolsets                       = [
