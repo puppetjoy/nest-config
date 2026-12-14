@@ -16,6 +16,9 @@ flight_deck_board_mounts:
   - name: board-snapshot
     mountPath: /home/joy/.hermes/kanban/boards/agent-requests
     readOnly: true
+  - name: directory-snapshot
+    mountPath: /home/joy/.hermes/kanban/boards/agent-directory
+    readOnly: true
   - name: worker-logs
     mountPath: /home/joy/.hermes/kanban/boards/agent-requests/logs
     readOnly: true
@@ -28,6 +31,10 @@ flight_deck_board_mounts:
   - name: flight-deck-participants
     mountPath: "%{lookup('flight_deck_participants_mount_path')}"
     readOnly: true
+  # The participant cache also contains both environments' snapshot exports.
+  - name: hidden-snapshots
+    mountPath: /home/joy/.hermes/flight-deck/snapshots
+    readOnly: true
   - name: agent-request-artifacts
     mountPath: "%{lookup('agent_request_artifact_host_path')}"
     readOnly: true
@@ -38,6 +45,12 @@ flight_deck_board_volumes:
     hostPath:
       path: /home/joy/.hermes/flight-deck/snapshots/agent-requests
       type: Directory
+  - name: directory-snapshot
+    hostPath:
+      path: /home/joy/.hermes/flight-deck/snapshots/agent-directory
+      type: Directory
+  - name: hidden-snapshots
+    emptyDir: {}
   - name: worker-logs
     hostPath:
       path: /home/joy/.hermes/kanban/boards/agent-requests/logs

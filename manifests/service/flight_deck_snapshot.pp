@@ -32,8 +32,9 @@ class nest::service::flight_deck_snapshot {
   }
 
   $boards = {
-    'flight-deck-dev-snapshot'  => 'agent-requests-dev',
-    'flight-deck-prod-snapshot' => 'agent-requests',
+    'flight-deck-dev-snapshot'       => 'agent-requests-dev',
+    'flight-deck-prod-snapshot'      => 'agent-requests',
+    'flight-deck-directory-snapshot' => 'agent-directory',
   }
   $boards.each |$unit, $slug| {
     $export = "${root}/${slug}"
@@ -48,6 +49,7 @@ class nest::service::flight_deck_snapshot {
 
     $seconds = $slug ? {
       'agent-requests-dev' => '00,30',
+      'agent-directory'    => '07,37',
       default              => '15,45',
     }
 
