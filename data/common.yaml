@@ -140,6 +140,7 @@ nest::cnames:
   flight-deck.eyrie: 'ingress-compute.eyrie'
   flight-deck-dev.eyrie: 'ingress-compute.eyrie'
   llama-qwen.eyrie: 'ingress-compute.eyrie'
+  llm.eyrie: 'ingress-compute.eyrie'
   searxng.eyrie: 'ingress-compute.eyrie'
   camofox.eyrie: 'ingress-compute.eyrie'
   browser.eyrie: 'ingress-compute.eyrie'
