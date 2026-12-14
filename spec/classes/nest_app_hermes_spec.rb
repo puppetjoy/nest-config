@@ -123,6 +123,14 @@ describe 'nest::app::hermes' do
           context "with pm_enabled set to #{pm}" do
             let(:params) { super().merge(pm_enabled: pm, instances: super()[:instances].merge('star' => { 'soul_content' => 'test star' })) }
 
+            it 'sets host toolchain policy on the shared gateway only in external mode' do
+              service = catalogue.resource('Systemd::Manage_unit', 'hermes-gateway.service')[:service_entry]
+              expect(service).not_to have_key('EnvironmentFile')
+              policy = service.fetch('Environment').grep(%r{^(HERMES_INSTALL_ROOT|UV_PYTHON_DOWNLOADS|UV_PYTHON_PREFERENCE)=})
+              expected = pm ? [] : ['HERMES_INSTALL_ROOT=/opt/hermes-agent/src', 'UV_PYTHON_DOWNLOADS=never', 'UV_PYTHON_PREFERENCE=only-system']
+              expect(policy).to match_array(expected)
+            end
+
             it 'sets the frontend search path only through the exec path' do
               expected = pm ? ['/bin', '/usr/bin', '/usr/sbin'] : ['/opt/hermes-agent/pnpm/node_modules/.bin', '/usr/bin', '/bin', '/usr/sbin']
               ['build_hermes_tui', 'build_hermes_webapp'].each do |name|
