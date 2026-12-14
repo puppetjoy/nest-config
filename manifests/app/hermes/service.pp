@@ -594,8 +594,8 @@ class nest::app::hermes::service {
       daemon_reload => false,
       unit_entry    => {
         'Description'           => 'Hermes Agent Gateway',
-        'After'                 => 'network-online.target hermes-gateway@talon.service hermes-gateway@star.service hermes-gateway@beryl.service hermes-gateway@quill.service',
-        'Conflicts'             => 'hermes-gateway@talon.service hermes-gateway@star.service hermes-gateway@beryl.service hermes-gateway@quill.service',
+        'After'                 => ['network-online.target', 'hermes-gateway@talon.service', 'hermes-gateway@star.service', 'hermes-gateway@beryl.service', 'hermes-gateway@quill.service'],
+        'Conflicts'             => ['hermes-gateway@talon.service', 'hermes-gateway@star.service', 'hermes-gateway@beryl.service', 'hermes-gateway@quill.service'],
         'Wants'                 => 'network-online.target',
         'StartLimitIntervalSec' => '0',
       },
