@@ -1,6 +1,4 @@
 class nest::app::hermes::service {
-  contain nest::app::hermes::retired_lifecycle_files
-
   $install_dir             = $nest::app::hermes::install_dir
   $venv_dir                = "${install_dir}/venv"
   $venv_python             = $nest::app::hermes::pm_enabled ? {
@@ -559,33 +557,6 @@ class nest::app::hermes::service {
       group  => $nest::user,
       notify => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
     }
-  }
-
-  nest::lib::user_service { 'hermes-agent-request-bridge-loop':
-    ensure => stopped,
-    enable => false,
-    unit   => 'hermes-agent-request-bridge-loop.timer',
-    target => 'timers.target',
-    user   => $nest::user,
-  }
-
-  file { "${systemd_user_dir}/timers.target.wants/hermes-agent-request-bridge-loop.timer":
-    ensure => absent,
-    notify => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
-  }
-
-  file { "${systemd_user_dir}/hermes-agent-request-bridge-loop.timer":
-    ensure => absent,
-    owner  => $nest::user,
-    group  => $nest::user,
-    notify => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
-  }
-
-  file { "${systemd_user_dir}/hermes-agent-request-bridge-loop.service":
-    ensure => absent,
-    owner  => $nest::user,
-    group  => $nest::user,
-    notify => Systemd::Daemon_reload['hermes-systemd-user-daemon-reload'],
   }
 
   systemd::manage_unit { 'hermes-gateway@.service':
