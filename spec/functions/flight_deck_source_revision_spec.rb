@@ -87,6 +87,7 @@ describe 'nest::kubernetes::flight_deck_source_revision' do
       expect(mounts).to all(include('readOnly' => true))
       expect(mounts).to include('name' => 'board-snapshot', 'mountPath' => board, 'readOnly' => true)
       expect(mounts).to include('name' => 'wizard-executions', 'mountPath' => "#{board}/wizard-executions", 'readOnly' => true)
+      expect(mounts).to include('name' => 'worker-logs', 'mountPath' => "#{board}/logs", 'readOnly' => true)
       expect(mounts).to include('name' => 'hermes-profile', 'mountPath' => '/hermes/profiles', 'readOnly' => true)
     end
 

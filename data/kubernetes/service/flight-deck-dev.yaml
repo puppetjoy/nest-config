@@ -16,6 +16,9 @@ flight_deck_board_mounts:
   - name: board-snapshot
     mountPath: /home/joy/.hermes/kanban/boards/agent-requests-dev
     readOnly: true
+  - name: worker-logs
+    mountPath: /home/joy/.hermes/kanban/boards/agent-requests-dev/logs
+    readOnly: true
   - name: wizard-executions
     mountPath: /home/joy/.hermes/kanban/boards/agent-requests-dev/wizard-executions
     readOnly: true
@@ -34,6 +37,10 @@ flight_deck_board_volumes:
   - name: board-snapshot
     hostPath:
       path: /home/joy/.hermes/flight-deck/snapshots/agent-requests-dev
+      type: Directory
+  - name: worker-logs
+    hostPath:
+      path: /home/joy/.hermes/kanban/boards/agent-requests-dev/logs
       type: Directory
   - name: wizard-executions
     hostPath:
