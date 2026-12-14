@@ -1,6 +1,8 @@
 #!/bin/bash
 # Executed by nest::build::tool inside the RISC-V Stage1 container.
 set -euo pipefail
+jobs=$(nproc)
+printf '%s: using %s build jobs\n' "$0" "$jobs"
 umask 022
 test "$(uname -m)" = riscv64
 app=/opt/voice-speech
@@ -43,18 +45,18 @@ common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
   -DGGML_NATIVE=OFF -DGGML_RVV=OFF -DGGML_RV_ZFH=OFF -DGGML_RV_ZVFH=OFF
   -DGGML_RV_ZICBOP=OFF -DGGML_RV_ZIHINTPAUSE=OFF -DGGML_BLAS=OFF -DGGML_VULKAN=ON)
 cmake -S whisper -B stt "${common[@]}" -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_CURL=OFF
-ninja -C stt -j8 whisper-server
+ninja -C stt -j"$jobs" whisper-server
 cmake -S audio -B tts "${common[@]}" -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=kokoro_tts \
   -DAUDIOCPP_STATIC_ESPEAK=OFF -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF -DAUDIOCPP_BUILD_SERVER_FRONTENDS=OFF
-ninja -C tts -j8 audiocpp_server
+ninja -C tts -j"$jobs" audiocpp_server
 install stt/bin/whisper-server "$app/bin/wserver"
 install tts/bin/audiocpp_server "$app/bin/aserver"
 cmake -G Ninja -S espeak -B phonemes -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   -DUSE_LIBSONIC=OFF -DUSE_LIBPCAUDIO=OFF -DUSE_MBROLA=OFF -DBUILD_TESTING=OFF -DESPEAK_BUILD_MANPAGES=OFF
-ninja -C phonemes -j8
+ninja -C phonemes -j"$jobs"
 cp -a phonemes/espeak-ng-data "$app/"
 cp -L phonemes/src/libespeak-ng/libespeak-ng.so.1 "$app/lib/"
-(cd mecab/mecab; autoconf; ./configure --disable-static --with-charset=utf8 CXXFLAGS='-O2 -std=gnu++14'; make -C src -j8 libmecab.la)
+(cd mecab/mecab; autoconf; ./configure --disable-static --with-charset=utf8 CXXFLAGS='-O2 -std=gnu++14'; make -C src -j"$jobs" libmecab.la)
 cp -L mecab/mecab/src/.libs/libmecab.so.2 "$app/lib/"
 bash "$app/build-decoder.sh"
 install ffmpeg-src/ffmpeg "$app/bin/ffmpeg"
