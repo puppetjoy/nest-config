@@ -7,6 +7,7 @@ another fetch. Unknown tracked edits and staged changes fail closed.
 """
 import argparse
 import base64
+from contextlib import nullcontext
 import fcntl
 import json
 import os
@@ -115,17 +116,32 @@ def rollback(repo, journal, state):
     journal.unlink()
 
 
-def sync(repo, ref, commit=None):
+def advertised(repo, remote, *patterns):
+    lines = git(repo, 'ls-remote', '--refs', '--exit-code', remote, *patterns)
+    return {name: oid for oid, name in (line.split('\t') for line in lines.splitlines())}
+
+
+def tags_current(repo, remote):
+    tags = advertised(repo, remote, 'refs/tags/v*')
+    local = git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags/')
+    return tags.items() <= dict(line.split() for line in local.splitlines()).items()
+
+
+def sync(repo, ref, commit=None, *, check=False):
     repo = repo.resolve()
     git_dir = Path(git(repo, 'rev-parse', '--absolute-git-dir'))
     journal = git_dir / 'nest-source-transition.json'
-    with (git_dir / 'nest-source-transition.lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    path = git_dir / 'nest-source-transition.lock'
+    with (nullcontext() if check and not path.exists() else path.open('r' if check else 'a')) as lock:
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_SH if check else fcntl.LOCK_EX)
         if any((git_dir / name).exists() for name in (
                 'index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
                 'rebase-merge', 'rebase-apply', 'sequencer')):
             raise RuntimeError('Git operation in progress; preserve state for inspection')
         if journal.exists():
+            if check:
+                return False
             rollback(repo, journal, json.loads(journal.read_text()))
         git(repo, 'check-ref-format', 'refs/heads/' + ref)
         if git(repo, 'diff', '--cached', '--name-only'):
@@ -133,20 +149,27 @@ def sync(repo, ref, commit=None):
         changed = set(filter(None, git(repo, 'diff', '--name-only', '-z').split('\0')))
         if changed - set(OVERLAYS):
             raise RuntimeError('unmanaged tracked source changes: ' + ', '.join(sorted(changed - set(OVERLAYS))))
-        git(repo, 'fetch', 'origin')
-        remote_branch = subprocess.run(
-            ['git', '-C', str(repo), 'rev-parse', '--verify', 'refs/remotes/origin/' + ref + '^{commit}'],
-            capture_output=True, text=True)
-        rolling = (remote_branch.stdout.strip() if remote_branch.returncode == 0
-                   else git(repo, 'rev-parse', '--verify', 'refs/tags/' + ref + '^{commit}'))
+        branch = 'refs/heads/' + ref
+        tag = 'refs/tags/' + ref
+        refs = advertised(repo, 'origin', branch, tag)
+        upstream = branch if branch in refs else tag
+        local = 'refs/remotes/origin/' + ref if upstream == branch else tag
+        if not check:
+            git(repo, 'fetch', 'origin', upstream + ':' + local)
+        if git(repo, 'rev-parse', '--verify', local) != refs[upstream]:
+            if check:
+                return False
+            raise RuntimeError('source ref changed during fetch')
+        rolling = git(repo, 'rev-parse', '--verify', local + '^{commit}')
         target = git(repo, 'rev-parse', '--verify', commit + '^{commit}') if commit else rolling
         if commit:
             git(repo, 'merge-base', '--is-ancestor', target, rolling)
         head = git(repo, 'rev-parse', 'HEAD')
         symbolic = subprocess.run(['git', '-C', str(repo), 'symbolic-ref', '--quiet', 'HEAD'],
                                   capture_output=True, text=True).stdout.strip()
-        branch = 'refs/heads/' + ref
-        desired_symbolic = branch if not commit and remote_branch.returncode == 0 else ''
+        desired_symbolic = branch if not commit and upstream == branch else ''
+        if check:
+            return head == target and symbolic == desired_symbolic
         if head == target and symbolic == desired_symbolic:
             return
         # Refuse branch rewinds/divergence during normal rolling convergence.
@@ -175,10 +198,19 @@ def sync(repo, ref, commit=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
-    parser.add_argument('ref')
+    parser.add_argument('ref', nargs='?')
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--check-tags')
     parser.add_argument('--commit')
     args = parser.parse_args()
-    sync(args.source, args.ref, args.commit)
+    if args.check or args.check_tags:
+        os.environ.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_LAZY_FETCH='1')
+    if args.check_tags:
+        sys.exit(not tags_current(args.source, args.check_tags))
+    if not args.ref:
+        parser.error('source ref required')
+    if sync(args.source, args.ref, args.commit, check=args.check) is False:
+        sys.exit(1)
 
 
 if __name__ == '__main__':
