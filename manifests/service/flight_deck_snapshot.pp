@@ -21,7 +21,7 @@ class nest::service::flight_deck_snapshot {
     ensure   => present,
     provider => git,
     source   => 'https://gitlab.joyfullee.me/nest/flight-deck.git',
-    revision => '76d982d49f48629c581720f29c578f23e0a36f60',
+    revision => 'cba7b28f69081357f964cb9b78f0d61f25c2317c',
   }
 
   file { $root:
@@ -47,27 +47,48 @@ class nest::service::flight_deck_snapshot {
       mode   => '0700',
     }
 
-    $seconds = $slug ? {
-      'agent-requests-dev' => '00,30',
-      'agent-directory'    => '07,37',
-      default              => '15,45',
+    $command = "/opt/hermes-agent/bin/hermes-python -I ${launcher} ${source}/board_snapshot.py"
+    $paths = "${board} ${export}/kanban.db"
+    $credentials = {
+      'User'            => 'joy',
+      'Group'           => 'joy',
+      'Environment'     => ["HERMES_HOME=${hermes_home}"],
+      'UMask'           => '0077',
+      'NoNewPrivileges' => true,
+    }
+    $dependencies = [Vcsrepo[$source], File[$launcher], File["${export}/wizard-executions"]]
+
+    if $slug == 'agent-requests-dev' {
+      systemd::manage_unit { "${unit}-watch.service":
+        enable        => true,
+        active        => true,
+        unit_entry    => { 'Description' => "Publish committed Flight Deck changes for ${slug}" },
+        service_entry => $credentials + {
+          'ExecStart'  => "${command} --watch ${paths}",
+          'Restart'    => 'always',
+          'RestartSec' => '5s',
+        },
+        install_entry => { 'WantedBy' => 'multi-user.target' },
+        require       => $dependencies,
+      }
+      # Refresh the long-lived process when the pinned implementation changes.
+      [Vcsrepo[$source], File[$launcher]] ~> Service["${unit}-watch.service"]
+    }
+
+    $calendar = $slug ? {
+      'agent-requests-dev' => '*-*-* *:0/5:00',
+      'agent-directory'    => '*-*-* *:*:07,37',
+      default              => '*-*-* *:*:15,45',
     }
 
     systemd::timer_wrapper { $unit:
       ensure            => present,
-      command           => "/opt/hermes-agent/bin/hermes-python -I ${launcher} ${source}/board_snapshot.py --timeout 15 ${board} ${export}/kanban.db",
+      command           => "${command} --timeout 15 ${paths}",
       on_active_sec     => '1s',
-      on_calendar       => "*-*-* *:*:${seconds}",
-      service_overrides => {
-        'User'            => 'joy',
-        'Group'           => 'joy',
-        'Environment'     => ["HERMES_HOME=${hermes_home}"],
-        'UMask'           => '0077',
-        'TimeoutStartSec' => '20s',
-        'NoNewPrivileges' => true,
-      },
+      on_calendar       => $calendar,
+      service_overrides => $credentials + { 'TimeoutStartSec' => '20s' },
       timer_overrides   => { 'AccuracySec' => '1s' },
-      require           => [Vcsrepo[$source], File[$launcher], File["${export}/wizard-executions"]],
+      require           => $dependencies,
     }
   }
 }
