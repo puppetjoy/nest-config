@@ -23,10 +23,14 @@ class nest::tool::gufo (
     before          => Nest::Lib::Package[$packages],
   }
 
-  # Stage1 carries the builder's parallelism and multi-GPU defaults.
+  # Give one emerge at a time the container's CPU budget. Expand the Nest
+  # profile defaults (including --usepkg) instead of inheriting builder jobs.
+  $jobs = assert_type(Integer[1], pick($facts['available_cpus'], $facts['processors']['count']))
+  $load_limit = $jobs + 1
   $settings = {
-    'MAKEOPTS'            => '-j2',
-    'EMERGE_DEFAULT_OPTS' => '--jobs=1',
+    'MAKEOPTS'            => "-j${jobs}",
+    'NINJAOPTS'           => "-j${jobs}",
+    'EMERGE_DEFAULT_OPTS' => "\${EMERGE_DEFAULT_OPTS} --jobs=1 --load-average=${load_limit}",
     'AMDGPU_TARGETS'      => 'gfx1151',
   }
   $settings.each |$key, $value| {
@@ -34,10 +38,17 @@ class nest::tool::gufo (
       path   => '/etc/portage/make.conf',
       match  => "^${key}=",
       line   => "${key}=\"${value}\"",
-      before => Nest::Lib::Package[$packages],
+      before => Exec['gufo-build-limits'],
     }
   }
 
+  exec { 'gufo-build-limits':
+    command   => '/usr/sbin/portageq envvar -v EMERGE_DEFAULT_OPTS MAKEOPTS NINJAOPTS AMDGPU_TARGETS',
+    logoutput => true,
+    before    => Nest::Lib::Package[$packages],
+  }
+
+  notice("Gufo: ${jobs} CPUs; Cargo first, then CMake/Ninja with ${jobs} jobs and one Cargo recheck slot")
   nest::lib::package { $packages:
     ensure => installed,
     before => Nest::Lib::Build['gufo'],
@@ -61,8 +72,10 @@ class nest::tool::gufo (
         '-DGUFO_RELEASE_VERSION=0.42.0',
         "-DGUFO_REVISION=${revision}",
       ].join(' '),
-      # HIP translation units share Owl's RAM with the running inference service.
-      'CARGO_BUILD_JOBS=2 cmake --build build --parallel 2 --target gufo',
+      # The upstream custom target always runs. Warm its cache separately so
+      # a full Cargo build never competes with the parallel HIP compilation.
+      "CARGO_BUILD_JOBS=${jobs} cmake --build build --parallel 1 --target gufo_rust_cargo",
+      "CARGO_BUILD_JOBS=1 cmake --build build --parallel ${jobs} --target gufo",
       'build/gufo --version',
     ],
   }

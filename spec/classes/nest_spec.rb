@@ -357,12 +357,20 @@ describe 'nest' do
         end
 
         context 'building Gufo on Zen 5 Stage1' do
-          let(:facts) { facts.merge(build: 'gufo', is_container: true, profile: { cpu: 'zen5', variant: 'server' }) }
+          let(:facts) { facts.merge(build: 'gufo', is_container: true, available_cpus: 7, profile: { cpu: 'zen5', variant: 'server' }) }
 
           it { is_expected.to compile.with_all_deps }
           it { is_expected.to contain_package('dev-lang/rust') }
           it { is_expected.not_to contain_package('dev-lang/rust-bin') }
           it { is_expected.not_to contain_package_accept_keywords('llvm-core/llvm') }
+
+          it 'keeps profile defaults and shares the CPU budget without nested parallel builds', :aggregate_failures do
+            is_expected.to contain_file_line('gufo-EMERGE_DEFAULT_OPTS').with_line('EMERGE_DEFAULT_OPTS="${EMERGE_DEFAULT_OPTS} --jobs=1 --load-average=8"')
+            is_expected.to contain_file_line('gufo-MAKEOPTS').with_line('MAKEOPTS="-j7"')
+            is_expected.to contain_file_line('gufo-NINJAOPTS').with_line('NINJAOPTS="-j7"')
+            is_expected.to contain_file('/usr/src/gufo/build.sh').with_content(%r{CARGO_BUILD_JOBS=7 cmake --build build --parallel 1 --target gufo_rust_cargo})
+            is_expected.to contain_file('/usr/src/gufo/build.sh').with_content(%r{CARGO_BUILD_JOBS=1 cmake --build build --parallel 7 --target gufo})
+          end
 
           it 'enables HIP and its transitive dependencies before emerging HIP', :aggregate_failures do
             ['dev-util/hip', 'dev-util/hipcc', 'sci-libs/hipBLAS', 'sci-libs/hipBLASLt', 'sci-libs/hipCUB', 'sci-libs/rocBLAS', 'dev-util/Tensile', 'sci-libs/rocPRIM'].each do |atom|
