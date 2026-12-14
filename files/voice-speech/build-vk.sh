@@ -1,5 +1,6 @@
 #!/bin/bash
 set -eu
+pkg-config --print-errors --exists 'libdrm >= 2.4.133' 'libdrm_amdgpu >= 2.4.133'
 export PATH="$PWD/tools:$PATH"
 umask 022
 mkdir -p vk
