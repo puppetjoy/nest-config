@@ -1,5 +1,6 @@
 """Single host-side supervisor with a private transport child, started by Bolt."""
 from contextlib import contextmanager, ExitStack
+import errno
 import fcntl
 import json
 import os
@@ -33,6 +34,26 @@ def run(*args):
     sp.run(args, check=True, timeout=15)
 
 
+def check_mounts(proc):
+    # Pin the process while distinguishing a zombie from a failed scan.
+    fd = os.open(proc, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        base = Path('/proc/self/fd', str(fd))
+        try:
+            mounts = (base / 'mountinfo').read_bytes()
+        except OSError as exc:
+            if exc.errno != errno.EINVAL or (base / 'stat').read_bytes().rsplit(b') ', 1)[-1].split()[:1] != [b'Z']:
+                raise
+            try:
+                (base / 'ns/mnt').stat()
+            except FileNotFoundError:
+                return
+            raise
+        require(b' 43:480 ' not in mounts)
+    finally:
+        os.close(fd)
+
+
 def idle():
     dev = os.lstat(DEV)
     require(stat.S_ISBLK(dev.st_mode) and dev.st_rdev == os.makedev(43, 480))
@@ -40,7 +61,7 @@ def idle():
     require(not (SYS / 'pid').exists() and not any((SYS / 'holders').iterdir()) and not any((SYS / 'slaves').iterdir()))
     for path in Path('/proc').glob('[0-9]*/mountinfo'):
         try:
-            require(' 43:480 ' not in path.read_text(errors='replace'))
+            check_mounts(path.parent)
         except (FileNotFoundError, ProcessLookupError):
             continue
     require(sp.call(['fuser', '-s', DEV], timeout=10) == 1)
