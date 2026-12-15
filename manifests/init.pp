@@ -105,9 +105,22 @@ class nest (
 ) {
   # Calculated values
   if $kernel_tag =~ /v([\d.]+(-rc\d+)?)/ {
-    $kernel_version = $1
+    $kernel_source_version = $1
   } else {
     fail("Failed to determine kernel version from the tag '${kernel_tag}'")
+  }
+
+  # Keep boot entries and module lookups aligned with Kbuild on ABI rebuilds.
+  $kernel_suffix = $kernel_config['CONFIG_LOCALVERSION'] ? {
+    undef   => '',
+    default => $kernel_config['CONFIG_LOCALVERSION'],
+  }
+  if $kernel_suffix !~ /\A(-[a-zA-Z0-9][a-zA-Z0-9._-]*)?\z/ {
+    fail('CONFIG_LOCALVERSION must be empty or a dash-prefixed release suffix')
+  }
+  $kernel_version = "${kernel_source_version}${kernel_suffix}"
+  if $kernel_version.length > 64 {
+    fail('Kernel release exceeds the Linux UTS_RELEASE limit')
   }
 
   $dpi = Integer(inline_template('<%= (@text_scaling_factor * 96.0).round %>'))
