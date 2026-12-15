@@ -88,6 +88,17 @@ archives, metadata and failure evidence rather than replaying capture or reset.
 
 ## Owl capture and recovery points
 
+Rootless Podman stores under `.local/share/containers/storage` in the root
+or a named profile are carried as `storage/nest-podman-storage.tar` inside
+the ordinary ZIP. The helper archives each store directly from the snapshot
+in the original Podman user namespace, compares it there and checks the
+embedded bytes. This preserves subordinate ownership, symlinks, FIFOs and
+whiteouts that a second overlay or ordinary ZIP cannot represent. Budget
+local staging for these uncompressed bundles too. Ordinary import restores
+the bundles, not running containers. For separate container recovery, inspect
+the tar first and restore `storage/` into an empty private parent with the
+matching Podman UID map, ACLs and xattrs, never over a live graph root.
+
 Full captures use a temporary ZFS snapshot of `owl/crypt/home/joy`. Use the
 receipt's `snapshot_epoch` for the recovery point, not `created_at` (publication).
 The snapshot is released on exit. The installed Hermes backup runs offline
