@@ -465,22 +465,24 @@ resources:
                 app: joyride-backup
             spec:
               automountServiceAccountToken: false
+              serviceAccountName: joyride-backup
               restartPolicy: Never
               securityContext:
                 fsGroup: 10001
+                fsGroupChangePolicy: OnRootMismatch
               imagePullSecrets:
               - name: joyride-backup-pull
               - name: joyride-pull
               initContainers:
               - name: admit-backup
-                image: '%{lookup(''joyride_operations_image'')}'
+                image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:18ba909bdb23318d91209faa14a51a9b0a56710406165eb0227a817fe0a2f325
                 command:
                 - python
                 - -I
                 - -B
                 - -c
                 - "import hashlib, os\ndata = open('/app/platform_runtime/backup.py',\
-                  \ 'rb').read()\nif hashlib.sha256(data).hexdigest() != '352f5de3ca10ccb1f61c1ffaaec887d491c6a6347a234a0ebdc5195ae30d95b3':\n\
+                  \ 'rb').read()\nif hashlib.sha256(data).hexdigest() != '5ba017e1b973239710beb0005519a3469d4246308fd9de3075fbe976e8dfa76a':\n\
                   \    raise SystemExit('Operational source hash mismatch')\nfd =\
                   \ os.open('/trusted/backup.py', os.O_WRONLY | os.O_CREAT | os.O_EXCL,\
                   \ 0o444)\nwith os.fdopen(fd, 'wb') as stream:\n    stream.write(data)\n"
@@ -508,15 +510,25 @@ resources:
                 - /scratch
                 - --environment
                 - production
+                - --file-source
+                - local-readonly
+                - --format
+                - objects-v2
                 env:
-                - name: KUBECONFIG
-                  value: /kubeconfig/eyrie.conf
+                - name: TMPDIR
+                  value: /scratch
+                - name: POD_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.uid
                 securityContext:
+                  runAsUser: 0
                   allowPrivilegeEscalation: false
                   readOnlyRootFilesystem: true
                   capabilities:
-                    drop:
-                    - ALL
+                    # Whole-PVC reader needs access to mode 0400/0600 app files.
+                    add: [DAC_OVERRIDE]
+                    drop: [ALL]
                 resources:
                   requests:
                     cpu: 100m
@@ -533,8 +545,11 @@ resources:
                   mountPath: /scratch
                 - name: backup
                   mountPath: /nest/backup/joyride
-                - name: kubeconfig
-                  mountPath: /kubeconfig/eyrie.conf
+                - name: source
+                  mountPath: /data
+                  readOnly: true
+                - name: api
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
                   readOnly: true
               volumes:
               - name: scripts
@@ -547,10 +562,60 @@ resources:
                 hostPath:
                   path: /nest/backup/joyride
                   type: DirectoryOrCreate
-              - name: kubeconfig
-                hostPath:
-                  path: /nest/home/kubeconfigs/eyrie.conf
-                  type: File
+              - name: source
+                persistentVolumeClaim:
+                  claimName: joyride-data
+                  readOnly: true
+              - name: api
+                projected:
+                  sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                      - key: ca.crt
+                        path: ca.crt
+                  - downwardAPI:
+                      items:
+                      - path: namespace
+                        fieldRef:
+                          fieldPath: metadata.namespace
+  backup_account:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      namespace: joyride
+      name: joyride-backup
+    automountServiceAccountToken: false
+  backup_role:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      namespace: joyride
+      name: joyride-backup
+    rules:
+    - apiGroups: ['']
+      resources: [pods]
+      verbs: [get, list]
+    - apiGroups: ['']
+      resources: [pods/exec]
+      verbs: [get, create]
+  backup_binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      namespace: joyride
+      name: joyride-backup
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: joyride-backup
+    subjects:
+    - kind: ServiceAccount
+      namespace: joyride
+      name: joyride-backup
   backup_registry_auths:
     apiVersion: v1
     kind: Secret

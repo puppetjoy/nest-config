@@ -32,7 +32,9 @@ class ProductionBoundaries(unittest.TestCase):
         for resource in self.resources.values():
             if resource:
                 self.assertEqual(resource['metadata']['namespace'], 'joyride')
-                self.assertNotIn(resource['kind'], ('Role', 'RoleBinding', 'ServiceAccount', 'Job'))
+                self.assertNotEqual(resource['kind'], 'Job')
+                if resource['kind'] in ('Role', 'RoleBinding', 'ServiceAccount'):
+                    self.assertEqual(resource['metadata']['name'], 'joyride-backup')
                 if resource['kind'] == 'Secret':
                     self.assertIn(resource['metadata']['name'], (
                         'joyride-runtime', 'joyride-smtp', 'joyride-upstream',
@@ -284,7 +286,7 @@ class ProductionBoundaries(unittest.TestCase):
         self.assertIn('kube_cronjob_spec_suspend{namespace="joyride",cronjob="joyride-monitor"} == 0', rule['expr'])
         self.assertIn('unless on(namespace,cronjob)', rule['expr'])
 
-    def test_backup_is_suspended_administrative_capture_not_restore(self):
+    def test_backup_is_local_administrative_capture_not_restore(self):
         job = self.resources['backup']['spec']
         self.assertIs(job['suspend'], False)
         self.assertEqual(job['concurrencyPolicy'], 'Forbid')
@@ -294,26 +296,35 @@ class ProductionBoundaries(unittest.TestCase):
         container, = pod['containers']
         self.assertEqual(container['image'], "%{lookup('config_image')}")
         self.assertEqual(container['command'], [
-            'python3', '-B', '/trusted/backup.py', '--stage-root', '/scratch', '--environment', 'production'])
-        self.assertEqual(container['env'], [{'name': 'KUBECONFIG', 'value': '/kubeconfig/eyrie.conf'}])
+            'python3', '-B', '/trusted/backup.py', '--stage-root', '/scratch', '--environment', 'production',
+            '--file-source', 'local-readonly', '--format', 'objects-v2'])
+        self.assertEqual(pod['serviceAccountName'], 'joyride-backup')
+        self.assertEqual(container['env'][1]['valueFrom']['fieldRef']['fieldPath'], 'metadata.uid')
+        self.assertEqual(self.resources['backup_binding']['subjects'], [
+            {'kind': 'ServiceAccount', 'namespace': 'joyride', 'name': 'joyride-backup'}])
+        self.assertEqual(self.resources['backup_role']['rules'], [
+            {'apiGroups': [''], 'resources': ['pods'], 'verbs': ['get', 'list']},
+            {'apiGroups': [''], 'resources': ['pods/exec'], 'verbs': ['get', 'create']}])
         self.assertNotIn('envFrom', container)
         self.assertIs(container['securityContext']['readOnlyRootFilesystem'], True)
         mounts = {m['name']: m for m in container['volumeMounts']}
         self.assertIs(mounts['scripts']['readOnly'], True)
-        self.assertIs(mounts['kubeconfig']['readOnly'], True)
+        self.assertIs(mounts['api']['readOnly'], True)
+        self.assertEqual(mounts['source'], {'name': 'source', 'mountPath': '/data', 'readOnly': True})
         self.assertEqual(mounts['backup']['mountPath'], '/nest/backup/joyride')
         volumes = {v['name']: v for v in pod['volumes']}
-        self.assertEqual(set(volumes), {'scripts', 'scratch', 'backup', 'kubeconfig'})
+        self.assertEqual(set(volumes), {'scripts', 'scratch', 'backup', 'source', 'api'})
+        self.assertEqual(volumes['source']['persistentVolumeClaim'], {'claimName': 'joyride-data', 'readOnly': True})
         self.assertEqual(volumes['backup']['hostPath']['path'], '/nest/backup/joyride')
         self.assertEqual(volumes['scratch']['emptyDir'], {'sizeLimit': '24Gi'})
         self.assertNotIn('backup_scripts', self.resources)
         self.assertEqual(volumes['scripts']['emptyDir'], {'sizeLimit': '1Mi'})
         initializer, = pod['initContainers']
-        self.assertEqual(initializer['image'], "%{lookup('joyride_operations_image')}")
+        self.assertEqual(initializer['image'], 'registry.gitlab.joyfullee.me/joy/joyride/app@sha256:18ba909bdb23318d91209faa14a51a9b0a56710406165eb0227a817fe0a2f325')
         self.assertNotIn('env', initializer)
         self.assertNotIn('envFrom', initializer)
         self.assertEqual(initializer['volumeMounts'], [{'name': 'scripts', 'mountPath': '/trusted'}])
-        self.assertIn('352f5de3ca10ccb1f61c1ffaaec887d491c6a6347a234a0ebdc5195ae30d95b3', initializer['command'][-1])
+        self.assertIn('5ba017e1b973239710beb0005519a3469d4246308fd9de3075fbe976e8dfa76a', initializer['command'][-1])
         rule = self.resources['alert_rules']['spec']['groups'][0]['rules'][1]
         self.assertIn('kube_cronjob_spec_suspend{namespace="joyride",cronjob="joyride-backup"} == 0', rule['expr'])
         self.assertIn('unless on(namespace,cronjob)', rule['expr'])
