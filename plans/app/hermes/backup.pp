@@ -115,7 +115,14 @@ plan nest::app::hermes::backup (
     $dataset = "owl/crypt/home/joy@${snapshot}"
     $prepare = @("SNAPSHOT"/L)
       zfs snapshot ${dataset}
-      trap 'rm -f ${helper}; zfs destroy ${dataset}' EXIT
+      release_capture() {
+        rm -f ${helper}
+        if [ "$(findmnt -rn -M /home/joy/.zfs/snapshot/${snapshot} -o SOURCE)" = '${dataset}' ]; then
+          umount /home/joy/.zfs/snapshot/${snapshot}
+        fi
+        zfs destroy ${dataset}
+      }
+      trap release_capture EXIT
       NEST_CAPTURE_EPOCH=$(zfs get -Hp -o value creation ${dataset})
       export NEST_CAPTURE_EPOCH
       | SNAPSHOT

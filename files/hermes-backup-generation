@@ -254,10 +254,39 @@ def _preserve_board_stages(root: Path) -> None:
         path.unlink()
 
 
+def _container_bundles(snapshot: Path, stage: Path) -> dict[str, Path]:
+    # A second overlay interprets Podman's own 0:0 whiteouts as deletions.
+    # Read these trees directly in the original subordinate-ID namespace.
+    root = snapshot / '.hermes'
+    bundles = {}
+    for home in [root, *(root / 'profiles').glob('*')]:
+        storage = home / '.local/share/containers/storage'
+        if not os.path.lexists(storage):
+            continue
+        if storage.resolve(strict=True) != storage or not storage.is_dir():
+            raise RuntimeError('unexpected container storage path')
+        directory = stage / f'podman-{len(bundles)}'
+        directory.mkdir(mode=0o700)
+        bundle = directory / 'nest-podman-storage.tar'
+        for action in ('--create', '--compare'):
+            result = subprocess.run([
+                '/usr/bin/tar', action, '--numeric-owner', '--acls', '--xattrs',
+                '--file', str(bundle), '--directory', str(storage.parent), 'storage',
+            ], check=True, stdout=sys.stderr, stderr=subprocess.PIPE, env={'PATH': '/usr/bin', 'LC_ALL': 'C'})
+            if result.stderr:
+                raise RuntimeError(f'container storage {action} emitted diagnostics: {result.stderr[:512]!r}')
+        bundles[str(storage.relative_to(root) / bundle.name)] = bundle
+    return bundles
+
+
 def _capture_overlay(snapshot: Path, staged: Path) -> Path:
     upper, work, output = (staged.parent / name for name in ('upper', 'work', 'output'))
     for directory in (upper, work, output):
         directory.mkdir(mode=0o700)
+    bundles = _container_bundles(snapshot, staged.parent)
+    mounts = []
+    for name, bundle in bundles.items():
+        mounts.extend(['--ro-bind', str(bundle.parent), str(Path('/home/joy/.hermes') / Path(name).parent)])
     # SQLite must see main + WAL from one instant and be able to rebuild its
     # shared memory. No immutable=1, live home, service sockets or network.
     subprocess.run([
@@ -269,10 +298,17 @@ def _capture_overlay(snapshot: Path, staged: Path) -> Path:
         '--ro-bind', '/etc', '/etc', '--ro-bind', '/opt/hermes-agent', '/opt/hermes-agent',
         '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
         '--overlay-src', str(snapshot), '--overlay', str(upper), str(work), '/home/joy',
+        *mounts,
         '--bind', str(output), '/capture', '--ro-bind', str(Path(__file__).resolve()), '/helper',
         '--chdir', '/', '/usr/bin/python3', '-I', '/helper', 'capture-overlay',
     ], check=True, stdout=sys.stderr)
     (output / 'home.zip').rename(staged)
+    if bundles:
+        with zipfile.ZipFile(staged) as archive:
+            for name, bundle in bundles.items():
+                with archive.open(name) as member:
+                    if hashlib.file_digest(member, 'sha256').hexdigest() != _sha256(bundle):
+                        raise RuntimeError('container storage custody mismatch')
     return upper
 
 
