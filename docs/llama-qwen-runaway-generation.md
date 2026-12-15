@@ -1,4 +1,7 @@
-# llama-qwen runaway generation guardrails
+# llama-qwen runaway generation guardrails (historical)
+
+> This describes the retired llama.cpp deployment, not current operations.
+> See [the Gufo service](llm.md) for the active endpoint and settings.
 
 `ai/llama-qwen` is the local Qwen3.6 service used by Beryl and other private
 Hermes/Honcho paths.  A runaway Beryl worker on 2026-06-18 showed why the

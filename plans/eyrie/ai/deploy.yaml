@@ -7,8 +7,8 @@ parameters:
     type: Boolean
     default: true
 
-  llama:
-    description: 'Deploy llama-server'
+  llm:
+    description: 'Deploy Gufo local LLM'
     type: Boolean
     default: true
 
@@ -54,9 +54,9 @@ parameters:
 
 steps:
   - description: 'Deploy LLM servers'
-    plan: nest::eyrie::ai::deploy_llama
+    plan: nest::eyrie::ai::deploy_llm
     parameters:
-      deploy: $deploy and $llama
+      deploy: $deploy and $llm
       init: $init
 
   - description: 'Deploy Honcho local embedding service'

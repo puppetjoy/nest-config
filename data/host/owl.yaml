@@ -549,8 +549,6 @@ nest::app::hermes::instances:
         todo: '☑️'
         gitlab: '🦊'
     providers:
-      llama-qwen:
-        __managed_absent__: true
       llm:
         name: 'llm'
         api: 'https://llm.eyrie/v1'

@@ -23,7 +23,7 @@ parameters:
     default: ''
 
 steps:
-  - description: 'Publish the Gufo endpoint'
+  - description: 'Deploy Gufo and the LLM endpoint'
     plan: nest::kubernetes::deploy
     parameters:
       service: 'llm'

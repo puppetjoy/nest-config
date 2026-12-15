@@ -7,7 +7,7 @@ This repo intentionally keeps Honcho's local-Qwen thinking disabled on hot paths
 - id: `qwen-thinking-dream-synthesis-v1`
 - active paths: dream deduction and dream induction specialists
 - no-thinking paths: routine deriver representation batches, summaries, and all dialectic levels (`minimal`, `low`, `medium`, `high`, and `max`)
-- limiter topology: unchanged; Honcho still reaches Qwen through the two-request `llama-qwen-honcho` limiter
+- limiter topology: unchanged; Honcho still reaches Qwen through the two-request `llm-honcho` limiter
 - output budget: dream deduction/induction get an explicit `MAX_OUTPUT_TOKENS=2048` while thinking is enabled, so reasoning tokens do not consume the whole former 1024-token cap before final content
 - output safety: unchanged; length-finished partial output remains rejected instead of being recorded as durable memory
 
