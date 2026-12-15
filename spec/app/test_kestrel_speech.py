@@ -52,6 +52,20 @@ class GatewayTest(unittest.TestCase):
                 self.assertEqual((kind, path), ('stt', '/inference'))
                 self.assertIn(f'name="language"\r\n\r\n{language}\r\n'.encode(), body)
 
+    def test_whisper_transcript_spacing(self):
+        for seconds, windows, expected in [
+            (1, ['  Café!\n    東京\r\n\tA\u00a0 B…\n'], 'Café! 東京 A B…'),
+            (1, ["Don't change iOS, OK?"], "Don't change iOS, OK?"),
+            (1, ['\t\n '], ''),
+            (27, ['One.\n  Two!\n', '\t', ' Three?\tFour.'], 'One. Two! Three? Four.'),
+        ]:
+            with self.subTest(windows=windows), patch.object(service.subprocess, 'run') as decode, patch.object(service, 'infer') as infer:
+                decode.return_value.returncode = 0
+                decode.return_value.stdout = bytes(seconds * 32000)
+                infer.side_effect = [json.dumps({'text': text}).encode() for text in windows]
+                self.assertEqual(service.transcribe(dict(file=b'audio')), {'text': expected})
+                self.assertEqual(infer.call_count, len(windows))
+
     def test_build_and_runtime(self):
         build = (APP / 'build.sh').read_text()
         start = (APP / 'start.sh').read_text()
