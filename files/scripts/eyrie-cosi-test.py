@@ -1,0 +1,128 @@
+#!/usr/bin/python3 -I
+"""Supervise the TEST COSI processes outside the worker network."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess as sp
+import tempfile
+import threading
+import time
+
+NS = 'roost-s3-test'
+IMAGE = '37c2b6730eddc676a3ad1d7c035370563e227ac76a7eb8b05f4fa0c1d6fc831b'
+API = 'https://control-plane.eyrie:6443'
+SOCKET = 'unix:///socket/cosi.sock'
+STOP = threading.Event()
+ROLES = ('controller', 'sidecar')
+
+
+def kubectl(*args):
+    # Only the existing operator runs kubectl. Never mount that kubeconfig.
+    return sp.check_output(['/usr/sbin/runuser', '-u', 'joy', '--', '/usr/sbin/kubectl',
+                            '--request-timeout=15s', *args], timeout=25, text=True).strip()
+
+
+def check_cluster():
+    if kubectl('config', 'view', '--minify', '-o', 'jsonpath={.clusters[0].cluster.server}') != API:
+        raise RuntimeError('unexpected API')
+    if kubectl('get', 'ns', NS, '-o', 'jsonpath={.metadata.uid}') != '15925e3e-bfdb-4316-b74c-351fd89295a9':
+        raise RuntimeError('unexpected TEST namespace')
+    ca = kubectl('config', 'view', '--raw', '--minify', '--flatten', '-o',
+                 'jsonpath={.clusters[0].cluster.certificate-authority-data}')
+    if hashlib.sha256(base64.b64decode(ca)).hexdigest() != '9bae83360f5ce50cae5fde9c19f81310d88e3de7413493d5fdb559a9527f74fa':
+        raise RuntimeError('unexpected API CA')
+    return ca
+
+
+def refresh(root):
+    ca = check_cluster()
+    for role in ROLES:
+        folder = root / role
+        folder.mkdir(mode=0o711, exist_ok=True)
+        config = {'apiVersion': 'v1', 'kind': 'Config', 'current-context': NS,
+                  'clusters': [{'name': NS, 'cluster': {'server': API, 'certificate-authority-data': ca}}],
+                  'contexts': [{'name': NS, 'context': {'cluster': NS, 'namespace': NS, 'user': role}}],
+                  'users': [{'name': role, 'user': {'tokenFile': '/auth/token'}}]}
+        token = kubectl('-n', NS, 'create', 'token', 'roost-' + role, '--duration=1h')
+        if not token or token.count('.') != 2:
+            raise RuntimeError('invalid token response')
+        for name, value in [('config', json.dumps(config)), ('token', token)]:
+            tmp = folder / (name + '.new')
+            tmp.write_text(value)
+            tmp.chmod(0o400)
+            os.chown(tmp, 65534, 65534)
+            tmp.replace(folder / name)
+        folder.chmod(0o711)
+
+
+def storage():
+    info, = json.loads(sp.check_output(['podman', 'container', 'inspect', 'eyrie-s3-test'], timeout=10))
+    if (info['Image'] != IMAGE or info['HostConfig']['NetworkMode'] != 'none' or
+            not info['State']['Running'] or info['State']['Pid'] <= 1):
+        raise RuntimeError('TEST service not available')
+    return info['Id'], info['State']['Pid']
+
+
+def start(root, role, pid):
+    args = ['podman', 'run', '--rm', '--pull=never', '--name=eyrie-cosi-test-' + role,
+            '--cidfile=' + str(root / (role + '.cid')), '--read-only', '--read-only-tmpfs=false',
+            '--user=65534:65534', '--cap-drop=all', '--security-opt=no-new-privileges',
+            '--memory=8g', '--memory-swap=8g', '--cpus=2', '--log-driver=none',
+            '-e', 'GOMEMLIMIT=512MiB', '--entrypoint=/opt/eyrie-s3/bin/' + role]
+    flags = []
+    if role == 'driver':
+        # Share only the isolated loopback, without blocking storage container removal.
+        args += [f'--network=ns:/proc/{pid}/ns/net', '-v', f'{root}/socket:/socket:rw',
+                 '-e', 'COSI_ENDPOINT=' + SOCKET, '-e', 'DRIVERNAME=roost-test.objectstorage.k8s.io',
+                 '-e', 'SEAWEEDFS_FILER=127.0.0.1:18888', '-e', 'ENDPOINT=https://172.22.4.3:18443',
+                 '-e', 'REGION=us-east-1']
+    else:
+        args += ['--network=host', '-e', 'POD_NAMESPACE=' + NS, '-v', f'{root}/{role}:/auth:ro']
+        flags = ['--kubeconfig=/auth/config']
+        if role == 'sidecar':
+            args += ['-v', f'{root}/socket:/socket:ro']
+            flags += ['--driver-addr=' + SOCKET]
+    return sp.Popen(args + [IMAGE] + flags, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+
+def main():
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    with tempfile.TemporaryDirectory(dir='/run', prefix='eyrie-cosi-test-') as work:
+        root = Path(work)
+        (root / 'socket').mkdir()
+        os.chown(root / 'socket', 65534, 65534)
+        refresh(root)
+        renew = time.monotonic() + 1800
+        generation = storage()
+        procs = {}
+        try:
+            for role in ('driver', *ROLES):
+                if STOP.is_set() or generation != storage():
+                    return
+                procs[role] = start(root, role, generation[1])
+            while not STOP.wait(10):
+                for role, proc in procs.items():
+                    if proc.poll() is not None:
+                        raise RuntimeError(f'{role} exited: {proc.returncode}')
+                if generation != storage():
+                    return
+                if time.monotonic() >= renew:
+                    refresh(root)
+                    renew = time.monotonic() + 1800
+        finally:
+            for role, proc in reversed(procs.items()):
+                if proc.poll() is None:
+                    proc.terminate()
+            for role, proc in procs.items():
+                try:
+                    proc.wait(timeout=12)
+                except sp.TimeoutExpired:
+                    sp.run(['podman', 'stop', '-t', '3', '--cidfile', str(root / (role + '.cid'))], timeout=10)
+
+
+if __name__ == '__main__':
+    main()
