@@ -86,15 +86,33 @@ release promotion. Existing captures and scheduled retention behavior are
 unchanged. Rollback stops using the added verification options; preserve prior
 archives, metadata and failure evidence rather than replaying capture or reset.
 
+## Owl capture and recovery points
+
+Full captures use a temporary ZFS snapshot of `owl/crypt/home/joy`. Use the
+receipt's `snapshot_epoch` for the recovery point, not `created_at` (publication).
+The snapshot is released on exit. The installed Hermes backup runs offline
+against a disposable writable overlay so SQLite can recover committed WAL pages
+without modifying the snapshot or live home. Local staging must have room for
+copy-up, SQLite copies and the archive. Only the verified archive and receipt
+are published to backup storage.
+
+Check `verified_ledgers` against the Owl maintenance inventory, shared state and
+all captured Kanban boards. Unpublished Flight Deck replica files, if present,
+are preserved byte-for-byte in `flight-deck/unpublished-board-stages.zip` with
+their relative paths. They are not authoritative boards. For a recovery drill,
+verify the transferred digest and full ZIP CRC, run ordinary `hermes import`
+with a disposable home and no network or live service access, then compare the
+restored ledger bytes with archive members and check SQLite integrity.
+
 ## Scheduled retention writer source
 
 The single Hermes Webapp backup CronJob selects `backup_config_image`, not the
 general rolling `config_image`. The selected immutable multi-architecture index is
-`registry.eyrie/nest/config/main@sha256:0004a84df33b744de7660c47e9e9820ebfc0aaf9457f9d82c2f727a7a02dd220`.
+`registry.eyrie/nest/config/main@sha256:91accec7f0ee42553ae68c5c0978e7aee376e14bfdd87094b0bd290ca7c573b0`.
 Its exact registry bytes and all three member digests match executor pipeline
-11922 at config source `0f9f746b4afe0d4206c147e0121844d4241d836b`.
+14864 at config source `a767a5ac1a8dd572cc1889229b8cfcd1469b30db`.
 The included helper SHA256 is
-`8caf401da04daea60f3c1bed7fa4fd0a8867c746fb2e853648e4ced0950f769c`.
+`57a24070aca4ffbe4c7570205c5886e4f46ca6d971b60e6b57269b641506f837`.
 It implements release-bound holds and refuses pruning on malformed hold records.
 The amd64 executor was exercised; ARM and RISC-V member publication is verified,
 not runtime execution on those architectures.
