@@ -179,6 +179,12 @@ resources:
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: '{{ $labels.producer }}: {{ $labels.reason }}'
+        - alert: NestBackupMeasurementsMissing
+          expr: absent(nest_backup_measured_seconds) or count(count by (producer) (nest_backup_measured_seconds)) != 9 or time() - min(nest_backup_measured_seconds) > 21600
+          for: 2h
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: Backup allocation measurements are incomplete or stale
         - alert: NestBackupGrowth
           expr: |
             max by (producer) (nest_backup_allocated_bytes) - min by (producer) (min_over_time(nest_backup_allocated_bytes[7d]))
@@ -200,34 +206,104 @@ resources:
           annotations:
             summary: Falcon backup free space is below 100 GiB
 
+  # Multiple cluster-wide operators reconcile Alertmanager CRs. Own this
+  # singleton directly rather than changing other stacks' watch scopes.
+  backup_routes:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: backup-routes-v1, namespace: monitoring}
+    data:
+      alertmanager.yml: |
+        route:
+          receiver: 'null'
+          group_by: [route]
+          group_wait: 1m
+          group_interval: 10m
+          repeat_interval: 24h
+          routes:
+          - receiver: nest-admin
+            matchers: ['route="nest-backup"', 'alertname=~"NestBackup.*"']
+        receivers:
+        - name: 'null'
+        - name: nest-admin
+          email_configs:
+          - to: nest@joyfullee.me
+            from: nest@joyfullee.me
+            smarthost: smtp.nest:25
+            require_tls: false
+            send_resolved: true
+  backup_notifier:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: backup-notifier, namespace: monitoring}
+    spec:
+      replicas: 1
+      strategy: {type: Recreate}
+      selector:
+        matchLabels: {app: backup-notifier}
+      template:
+        metadata:
+          labels: {app: backup-notifier}
+        spec:
+          automountServiceAccountToken: false
+          nodeSelector: {kubernetes.io/hostname: falcon}
+          tolerations:
+          - key: node-role.kubernetes.io/workstation
+            operator: Exists
+            effect: NoSchedule
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            fsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+          - name: alertmanager
+            image: quay.io/prometheus/alertmanager:v0.33.1
+            args: [--config.file=/config/alertmanager.yml, --storage.path=/state, --cluster.listen-address=]
+            ports: [{name: http, containerPort: 9093}]
+            readinessProbe:
+              httpGet: {path: /-/ready, port: http}
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            resources:
+              requests: {cpu: 10m, memory: 32Mi}
+              limits: {memory: 256Mi}
+            volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /state}
+          volumes:
+          - name: config
+            configMap: {name: backup-routes-v1}
+          - name: data
+            emptyDir: {sizeLimit: 128Mi}
+  backup_endpoint:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: backup-notifier, namespace: monitoring}
+    spec:
+      selector: {app: backup-notifier}
+      ports: [{name: http, port: 9093, targetPort: http}]
+  backup_network:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: backup-notifier, namespace: monitoring}
+    spec:
+      podSelector:
+        matchLabels: {app: backup-notifier}
+      policyTypes: [Ingress]
+      ingress:
+      - from:
+        - podSelector:
+            matchLabels: {prometheus: kube-prometheus-stack-prometheus}
+        ports: [{port: 9093, protocol: TCP}]
+
 values:
-  alertmanager:
-    enabled: true
-    alertmanagerSpec:
-      nodeSelector: {kubernetes.io/hostname: falcon}
-      tolerations:
-      - key: node-role.kubernetes.io/workstation
-        operator: Exists
-        effect: NoSchedule
-    config:
-      route:
-        receiver: 'null'
-        group_by: [route]
-        group_wait: 1m
-        group_interval: 10m
-        repeat_interval: 24h
-        routes:
-        - receiver: nest-admin
-          matchers: ['route="nest-backup"', 'alertname=~"NestBackup.*"']
-      receivers:
-      - name: 'null'
-      - name: nest-admin
-        email_configs:
-        - to: nest@joyfullee.me
-          from: nest@joyfullee.me
-          smarthost: smtp.nest:25
-          require_tls: false
-          send_resolved: true
+  prometheus:
+    prometheusSpec:
+      alertingEndpoints:
+      - {name: backup-notifier, namespace: monitoring, port: http, apiVersion: v2}
   nodeExporter:
     enabled: true
 

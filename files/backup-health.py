@@ -146,7 +146,21 @@ def evaluate(now, policy, schedule, runs, publication, database=False, parked=Fa
     return 'healthy', max(recent, default=0)
 
 
-def collect(history):
+def measure(storage):
+    # Directory walks (particularly cloned registry generations) can take
+    # minutes on cold disks. Never delay the publication/scheduler poll.
+    while True:
+        for name, (_, _, _, budget) in POLICY.items():
+            if not budget:
+                continue
+            try:
+                storage[name] = (usage(ROOT / name), time.time())
+            except OSError as exc:
+                print(name, 'allocation', type(exc).__name__, flush=True)
+        time.sleep(3600)
+
+
+def collect(history, storage):
     now = time.time()
     rows = []
     cache = {}
@@ -180,7 +194,10 @@ def collect(history):
                             rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
             else:
                 d = ROOT / name
-                rows.append(f'nest_backup_allocated_bytes{{{label}}} {usage(d)}')
+                if name in storage:
+                    allocated, measured = storage[name]
+                    rows.append(f'nest_backup_allocated_bytes{{{label}}} {allocated}')
+                    rows.append(f'nest_backup_measured_seconds{{{label}}} {measured}')
                 rows.append(f'nest_backup_growth_budget_bytes{{{label}}} {budget * 2**30}')
                 if name == 'joyride' and (len(list(d.glob('*.tar'))) > 26 or len(list(d.glob('*.manifest.json'))) > 32):
                     rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
@@ -222,6 +239,8 @@ if __name__ == '__main__':
     server = http.server.ThreadingHTTPServer(('', 9108), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     history = {}
+    storage = {}
+    threading.Thread(target=measure, args=(storage,), daemon=True).start()
     while True:
-        Handler.data = collect(history)
+        Handler.data = collect(history, storage)
         time.sleep(300)

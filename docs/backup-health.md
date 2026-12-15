@@ -1,7 +1,11 @@
 # Backup publication and capacity
 
 `nest::kubernetes::deploy_monitoring` installs the Falcon reader, PodMonitor,
-PrometheusRule and backup-only Alertmanager route. No other alert family goes
+PrometheusRule and standalone backup-only Alertmanager. Bump the versioned
+route ConfigMap name and its Pod reference together when changing routing.
+The replica uses ephemeral deduplication state, so a replacement can repeat
+an open notification. Allocation runs independently, hourly after each walk.
+No other alert family goes
 to the Nest administrator. Check `nest_backup_scan_seconds`, `nest_backup_state`
 and the Alertmanager notification error counter before relying on a green view.
 The observer reads metadata from the nine existing read-only destination
