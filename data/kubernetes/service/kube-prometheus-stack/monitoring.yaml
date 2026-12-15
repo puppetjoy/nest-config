@@ -307,7 +307,7 @@ resources:
         - alert: NestBackupRetention
           expr: |
             max by (producer) (nest_backup_retention_overdue{namespace="monitoring"}) == 1
-              or (max by (producer) (nest_backup_recovery_window_seconds) > 1468800
+              or (max by (producer) (nest_backup_recovery_window_seconds) > 864000
                   unless on (producer) nest_backup:status{reason="maintenance"})
           for: 6h
           labels: {severity: warning, route: nest-backup}
