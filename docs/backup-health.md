@@ -72,7 +72,12 @@ any blocker. Do not resume a stale Job or duplicate a controller catch-up.
 
 Weekly budgets in `POLICY` compare allocated file blocks to their rolling
 minimum. They are not pool accounting (especially registry block clones).
-Watch available space separately. Review the Barman window against its 14-day policy.
+Watch available space separately. GitLab Barman keeps a seven-day recovery
+window, including the preceding base backup needed to reach the cutoff and
+its WAL. While TEST is parked, check the hibernation condition, suspended
+schedule and saved resume intent rather than the last schedule timestamp.
+After a normal wake, verify plugin discovery, archiving and the next scheduled
+backup against the TEST ObjectStore before declaring coverage current.
 
 ### Joyride expiry (production and TEST)
 
