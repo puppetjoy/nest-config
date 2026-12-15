@@ -5,6 +5,15 @@ include:
   - 'nest::service::backup_health'
 
 resources:
+  backup_dashboard:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: nest-backup-dashboard
+      namespace: monitoring
+      labels: {grafana_dashboard: '1'}
+    data:
+      nest-backup.json: "%{nest::service::backup_health::dashboard}"
   backup_observer_code:
     apiVersion: v1
     kind: ConfigMap
@@ -42,7 +51,10 @@ resources:
     metadata: {name: backup-health, namespace: monitoring}
     spec:
       replicas: 1
-      strategy: {type: Recreate}
+      minReadySeconds: 100
+      strategy:
+        type: RollingUpdate
+        rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
       selector:
         matchLabels: {app: backup-health}
       template:
@@ -63,6 +75,9 @@ resources:
           - name: observer
             image: "%{lookup('config_image')}"
             command: [python3, -I, -B, /code/observer.py]
+            readinessProbe:
+              httpGet: {path: /metrics, port: metrics}
+              periodSeconds: 10
             ports:
             - {name: metrics, containerPort: 9108}
             securityContext:
@@ -156,6 +171,18 @@ resources:
         matchLabels: {app: backup-health}
       podMetricsEndpoints:
       - {port: metrics, interval: 1m}
+  notifier_scrape:
+    apiVersion: monitoring.coreos.com/v1
+    kind: PodMonitor
+    metadata:
+      name: backup-notifier
+      namespace: monitoring
+      labels: {release: kube-prometheus-stack}
+    spec:
+      selector:
+        matchLabels: {app: backup-notifier}
+      podMetricsEndpoints:
+      - {port: http, interval: 1m}
   backup_alerts:
     apiVersion: monitoring.coreos.com/v1
     kind: PrometheusRule
@@ -167,24 +194,49 @@ resources:
       groups:
       - name: nest.backup
         rules:
+        # Collapse ephemeral Pod labels before comparing successive failures.
+        - record: nest_backup:last_failure_seconds
+          expr: max by (producer) (max_over_time(nest_backup_failure_seconds{namespace="monitoring"}[7d]))
+        - record: nest_backup:prior_failure_seconds
+          expr: |
+            (nest_backup:last_failure_seconds offset 2m < nest_backup:last_failure_seconds)
+              or max by (producer) (nest_backup_prior_failure_seconds{namespace="monitoring"} > 0)
+        - record: nest_backup:repeated_failure
+          expr: |
+            max_over_time(nest_backup:prior_failure_seconds[7d])
+              > max by (producer) (nest_backup_success_seconds{namespace="monitoring"})
+        - record: nest_backup:status
+          expr: |
+            max by (producer, reason) (nest_backup_state{namespace="monitoring",reason!="healthy"})
+              or on (producer) label_replace(0 * nest_backup:repeated_failure + 1, "reason", "repeated_failure", "producer", ".+")
+              or on (producer) max by (producer, reason) (nest_backup_state{namespace="monitoring",reason="healthy"})
         - alert: NestBackupObserverUnavailable
-          expr: absent(nest_backup_scan_seconds) or time() - max(nest_backup_scan_seconds) > 1200 or count(count by (producer) (nest_backup_state)) != 11
+          expr: absent(nest_backup_scan_seconds) or time() - max(nest_backup_scan_seconds) > 1200 or absent(nest_backup_expected) or (max by (producer) (nest_backup_expected) unless on (producer) nest_backup_state)
           for: 10m
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: Backup inventory is incomplete or not refreshing
+            description: Check Falcon reader readiness, API list access and destination mounts.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupUnhealthy
-          expr: max by (producer, reason) (nest_backup_state{reason!~"healthy|maintenance"}) == 1
+          expr: nest_backup:status{reason!~"healthy|maintenance"} == 1
           for: 10m
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: '{{ $labels.producer }}: {{ $labels.reason }}'
+            description: Compare scheduler and publication ages. Check owner UID, holds and locks before intervening.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupMeasurementsMissing
-          expr: absent(nest_backup_measured_seconds) or count(count by (producer) (nest_backup_measured_seconds)) != 9 or time() - min(nest_backup_measured_seconds) > 21600
+          expr: absent(nest_backup_measured_seconds) or (max by (producer) (nest_backup_allocation_expected == 1) unless on (producer) nest_backup_measured_seconds) or time() - min(nest_backup_measured_seconds) > 21600
           for: 2h
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: Backup allocation measurements are incomplete or stale
+            description: Inspect the allocation worker and mount latency. Do not start another walk.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupGrowth
           expr: |
             max by (producer) (nest_backup_allocated_bytes) - min by (producer) (min_over_time(nest_backup_allocated_bytes[7d]))
@@ -193,18 +245,72 @@ resources:
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: '{{ $labels.producer }} exceeded its weekly storage budget'
+            description: Compare growth with the retention policy and held files before planning cleanup.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupRetention
-          expr: max by (producer) (nest_backup_retention_overdue) == 1
+          expr: |
+            (max by (producer) (nest_backup_retention_overdue{namespace="monitoring"}) == 1
+               unless on (producer) (nest_backup_generations or nest_backup_recovery_window_seconds))
+              or max by (producer) (nest_backup_generations{producer="joyride/joyride-backup",format="tar"}) > 26
+              or max by (producer) (nest_backup_generations{producer="joyride/joyride-backup",format="manifest"}) > 32
+              or (max by (producer) (nest_backup_recovery_window_seconds) > 1468800
+                  unless on (producer) nest_backup:status{reason="maintenance"})
           for: 6h
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: '{{ $labels.producer }} retention needs review'
+            description: Check generation counts and the database recovery window. Verify restore evidence before pruning.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupCapacity
           expr: min(nest_backup_available_bytes) < 107374182400
           for: 30m
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: Falcon backup free space is below 100 GiB
+            description: Check free blocks and active captures on Falcon. Preserve holds and recovery points.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
+
+        - alert: NestBackupInventoryDrift
+          expr: |
+            max(nest_backup_unmanaged_schedules) > 0
+              or max by (producer) (nest_backup_scheduled_interval_seconds != nest_backup_cadence_seconds)
+              or max by (producer) (nest_backup_deadline_seconds != nest_backup_runtime_budget_seconds)
+          for: 15m
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: Backup schedules differ from monitored policy
+            description: Compare CronJobs and ScheduledBackups with POLICY and read-only mounts.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
+        - alert: NestBackupNotifierUnavailable
+          expr: |
+            absent(up{job="monitoring/backup-notifier"}) or max(up{job="monitoring/backup-notifier"}) != 1
+              or absent(alertmanager_notifications_failed_total{job="monitoring/backup-notifier",integration="email"})
+              or min(alertmanager_config_last_reload_successful{job="monitoring/backup-notifier"}) != 1
+              or absent(prometheus_notifications_alertmanagers_discovered{namespace="monitoring"})
+              or max(prometheus_notifications_alertmanagers_discovered{namespace="monitoring"}) != 1
+          for: 10m
+          labels: {severity: critical, route: nest-backup}
+          annotations:
+            summary: Backup notification path unavailable or ambiguous
+            description: Check the notifier target, configuration reload, NetworkPolicy and Prometheus discovery.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
+        - alert: NestBackupDeliveryFailed
+          expr: |
+            sum(increase(alertmanager_notifications_failed_total{job="monitoring/backup-notifier",integration="email"}[15m])) > 0
+              or sum(increase(prometheus_notifications_errors_total{namespace="monitoring"}[15m])) > 0
+              or sum(increase(prometheus_notifications_dropped_total{namespace="monitoring"}[15m])) > 0
+          for: 2m
+          labels: {severity: critical, route: nest-backup}
+          annotations:
+            summary: Backup notification transport reported failures
+            description: Inspect Prometheus delivery errors and SMTP relay acceptance. Check the dashboard directly until recovery.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
 
   # Multiple cluster-wide operators reconcile Alertmanager CRs. Own this
   # singleton directly rather than changing other stacks' watch scopes.

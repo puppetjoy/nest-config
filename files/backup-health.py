@@ -106,13 +106,11 @@ def usage(d):
     return total
 
 
-def evaluate(now, policy, schedule, runs, publication, database=False, parked=False, history=None):
+def evaluate(now, policy, schedule, runs, publication, database=False, parked=False, history=None, metrics=None):
     ns, hours, minutes, _ = policy
     spec = schedule['spec']
-    if parked and spec.get('suspend') and now < stamp(REVIEW):
-        return 'maintenance', 0
-    if spec.get('suspend'):
-        return 'suspended', 0
+    blocked = False
+    runtime = 0
     grace = minutes * 60 + 900
     owned = [r for r in runs if any(o['uid'] == schedule['metadata']['uid'] and o.get('controller')
                                      for o in r['metadata'].get('ownerReferences', []))]
@@ -126,24 +124,65 @@ def evaluate(now, policy, schedule, runs, publication, database=False, parked=Fa
             success = max(success, stamp(status.get('stoppedAt')))
         elif 'Failed' in conditions or status.get('phase') in ('failed', 'walArchivingFailing'):
             failed.append(start)
-        elif 'Complete' not in conditions and (run.get('spec', {}).get('suspend') or now - start > grace):
-            return 'blocked', 0
+        elif 'Complete' not in conditions:
+            runtime = max(runtime, now - start)
+            blocked |= bool(run.get('spec', {}).get('suspend')) or runtime > grace
     if not database and any(a['uid'] not in {r['metadata']['uid'] for r in owned} for a in schedule.get('status', {}).get('active', [])):
-        return 'blocked', 0
+        blocked = True
     # Some CronJobs keep only one failed Job. Keep the last two distinct
     # failures across scans until success; a restart falls back to API history.
     if history is not None:
         uid = schedule['metadata']['uid']
         failed = sorted(set(history.get(uid, []) + failed))[-2:]
         history[uid] = failed
-    recent = [t for t in failed if t > success]
+    recent = sorted({t for t in failed if t > success})
+    failure = max(recent, default=0)
+    limit = hours * 3600 + grace + (3600 if ns != 'joyride' and not database else 0)
+    if metrics is not None:
+        metrics['prior_failure_seconds'] = recent[-2] if len(recent) >= 2 else 0
+        metrics.update(success_seconds=success, active_seconds=runtime, freshness_limit_seconds=limit,
+                       failures_since_success=min(len(recent), 2))
+    if spec.get('suspend'):
+        return ('maintenance' if parked and now < stamp(REVIEW) else 'suspended'), failure
+    if blocked:
+        return 'blocked', failure
     if len(recent) >= 2:
-        return 'repeated_failure', max(recent)
+        return 'repeated_failure', failure
     if not success or not publication:
-        return 'missing', max(recent, default=0)
-    if publication > now + 300 or now - min(success, publication) > hours * 3600 + grace + (3600 if ns != 'joyride' and not database else 0):
-        return 'stale', max(recent, default=0)
-    return 'healthy', max(recent, default=0)
+        return 'missing', failure
+    if max(success, publication) > now + 300 or now - min(success, publication) > limit:
+        return 'stale', failure
+    return 'healthy', failure
+
+
+def cadence(expression):
+    # Only accept the regular daily/hourly schedules used by Nest. Refuse
+    # uneven intervals rather than quietly applying the previous schedule.
+    minute, hour, day, month, weekday = expression.split()
+    if not 0 <= int(minute) < 60 or (day, month, weekday) != ('*', '*', '*'):
+        raise ValueError('unsupported schedule')
+    if hour.isdigit() and int(hour) < 24:
+        return 24
+    span, step = hour.split('/')
+    first, last = (0, 23) if span == '*' else map(int, span.split('-'))
+    interval = int(step)
+    if not (0 <= first <= last < 24 and interval > 0 and 24 % interval == 0 and
+            first < interval and last >= first + 24 - interval):
+        raise ValueError('uneven schedule')
+    return interval
+
+
+def generations(name, d):
+    # Count candidates by format, not verified recovery points. Never walk
+    # payload trees for this gauge. Fixed-name destinations have no history.
+    if name == 'registry':
+        return {'marker': sum(1 for _ in (d / 'generations').glob('*/.complete'))}
+    if name in ('joyride', 'joyride-test'):
+        return {'tar': sum(1 for _ in d.glob('*.tar')),
+                'manifest': sum(1 for _ in d.glob('*.manifest.json'))}
+    pattern = {'hermes': 'hermes-home-cron-*.json', 'media': 'media-config-*.tar.zst',
+               'gitlab': '[0-9]*_gitlab_backup.tar'}.get(name)
+    return {'archive': sum(1 for _ in d.glob(pattern))} if pattern else {}
 
 
 def measure(storage):
@@ -170,17 +209,29 @@ def collect(history, storage):
             cache[path] = api(path)
         return cache[path]
 
+    expected = set()
     for name, policy in POLICY.items():
         ns, hours, minutes, budget = policy
         database = not budget
         key = 'gitlab-cnpg-backup' if database else name + '-backup'
         label = f'producer="{ns}/{key}"'
+        expected.add((database, ns, key))
+        metrics: dict[str, float] = dict(expected=1, allocation_expected=int(not database), cadence_seconds=hours * 3600,
+                                         runtime_budget_seconds=minutes * 60, grace_seconds=900)
         failure = publication = 0
         try:
             base = 'postgresql.cnpg.io/v1/' if database else 'batch/v1/'
             schedule = next(x for x in items(base + ('scheduledbackups' if database else 'cronjobs'))
                             if x['metadata']['namespace'] == ns and x['metadata']['name'] == key)
             runs = items(base + ('backups' if database else 'jobs'))
+            expression = schedule['spec']['schedule']
+            if database:
+                seconds, expression = expression.split(maxsplit=1)
+                if seconds != '0':
+                    raise ValueError('unsupported seconds')
+            else:
+                metrics['deadline_seconds'] = schedule['spec']['jobTemplate']['spec'].get('activeDeadlineSeconds', 0)
+            metrics['scheduled_interval_seconds'] = cadence(expression) * 3600
             parked = False
             if database:
                 parked = ns == 'test' and any(x['metadata']['name'] == 'gitlab-cnpg' and x['metadata']['namespace'] == ns and
@@ -190,7 +241,10 @@ def collect(history, storage):
                     if store['metadata']['namespace'] == ns and store['metadata']['name'] == 'gitlab-cnpg-backups':
                         window = store.get('status', {}).get('serverRecoveryWindow', {}).get('gitlab-cnpg', {})
                         publication = stamp(window.get('lastSuccessfulBackupTime'))
-                        if not parked and publication and publication - stamp(window.get('firstRecoverabilityPoint')) > 17 * 86400:
+                        first = stamp(window.get('firstRecoverabilityPoint'))
+                        if first and publication:
+                            metrics['recovery_window_seconds'] = publication - first
+                        if not parked and publication and publication - first > 17 * 86400:
                             rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
             else:
                 d = ROOT / name
@@ -199,22 +253,33 @@ def collect(history, storage):
                     rows.append(f'nest_backup_allocated_bytes{{{label}}} {allocated}')
                     rows.append(f'nest_backup_measured_seconds{{{label}}} {measured}')
                 rows.append(f'nest_backup_growth_budget_bytes{{{label}}} {budget * 2**30}')
-                if name == 'joyride' and (len(list(d.glob('*.tar'))) > 26 or len(list(d.glob('*.manifest.json'))) > 32):
+                counts = generations(name, d)
+                for kind, count in counts.items():
+                    rows.append(f'nest_backup_generations{{{label},format="{kind}"}} {count}')
+                if name == 'joyride' and (counts['tar'] > 26 or counts['manifest'] > 32):
                     rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
                 try:
                     publication = published(name, d)
-                except (OSError, ValueError, KeyError, TypeError):
+                except (FileNotFoundError, ValueError, KeyError, TypeError):
                     publication = 0
-            state, failure = evaluate(now, policy, schedule, runs, publication, database, parked, history)
+            state, failure = evaluate(now, policy, schedule, runs, publication, database, parked, history, metrics)
         except StopIteration:
             state = 'missing_schedule'
         except Exception as exc:
             print(name, type(exc).__name__, flush=True)
             state = 'observation_failed'
+        for metric, value in metrics.items():
+            rows.append(f'nest_backup_{metric}{{{label}}} {value}')
         rows.append(f'nest_backup_state{{{label},reason="{state}"}} 1')
         rows.append(f'nest_backup_published_seconds{{{label}}} {publication}')
         rows.append(f'nest_backup_failure_seconds{{{label}}} {failure}')
+    unseen = sum(1 for path, schedules in cache.items() if path.endswith(('cronjobs', 'scheduledbackups'))
+                 for obj in schedules if (path.endswith('scheduledbackups') or obj['metadata']['name'].endswith('-backup'))
+                 and (path.endswith('scheduledbackups'), obj['metadata']['namespace'], obj['metadata']['name']) not in expected)
+    if 'batch/v1/cronjobs' in cache and 'postgresql.cnpg.io/v1/scheduledbackups' in cache:
+        rows.append(f'nest_backup_unmanaged_schedules {unseen}')
     disk = os.statvfs(ROOT / 'gitlab')
+    rows.append(f'nest_backup_capacity_bytes {disk.f_blocks * disk.f_frsize}')
     rows.append(f'nest_backup_available_bytes {disk.f_bavail * disk.f_frsize}')
     rows.append(f'nest_backup_scan_seconds {now}')
     return ('\n'.join(rows) + '\n').encode()
