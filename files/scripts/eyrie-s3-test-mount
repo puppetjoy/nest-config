@@ -1,0 +1,52 @@
+#!/bin/bash
+# Mount only the retained TEST allocation. Never create a replacement on startup.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+claim=e5960221-f228-43fe-8348-332df363082c
+dataset=roost/eyrie/test/objects/pvc-$claim
+mountpoint=/srv/eyrie/s3-test
+verify() {
+  /usr/local/sbin/eyrie-allocate verify test objects "$claim" 824633720832 3093709000502602399
+}
+[[ $# == 0 || ( $# == 1 && $1 == initialize ) ]]
+exec 9>/run/eyrie-s3-test.lock
+flock -n 9
+verify
+[[ $(findmnt -T /srv -no SOURCE) == kestrel/crypt/srv ]]
+[[ $(stat -c %u:%g:%a /srv/eyrie) == 0:0:700 ]]
+[[ $(realpath -e "$mountpoint") == "$mountpoint" ]]
+if ! mountpoint -q "$mountpoint"; then
+  [[ $(stat -c %u:%g:%a "$mountpoint") == 0:0:700 ]]
+  [[ -z $(find "$mountpoint" -mindepth 1 -maxdepth 1 -print -quit) ]]
+  [[ $(zfs get -Ho value mounted "$dataset") == no ]]
+  mount -t zfs -o nosuid,nodev,noexec "$dataset" "$mountpoint"
+fi
+[[ $(findmnt -nro SOURCE,FSTYPE -M "$mountpoint") == "$dataset zfs" ]]
+[[ $(zfs get -Ho value mounted "$dataset") == yes ]]
+verify
+[[ $(stat -c %u:%g "$mountpoint") == 0:0 ]]
+chmod 0700 "$mountpoint"
+cd "$mountpoint"
+if [[ ${1:-} == initialize ]]; then
+  [[ -z $(find . -mindepth 1 -maxdepth 1 -print -quit) ]]
+  install -d -m 0700 -o 65534 -g 65534 data private
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -x509 -nodes -days 365 \
+    -subj /CN=roost-s3-test -addext subjectAltName=IP:172.22.4.3,IP:127.0.0.1 \
+    -keyout private/server.key -out private/server.crt
+  python3 -I - <<'PY'
+import json, secrets
+with open('private/iam.json', 'x') as out:
+    json.dump({'identities': [{'name': 'administrator', 'actions': ['Admin'], 'credentials': [
+        {'accessKey': secrets.token_hex(10), 'secretKey': secrets.token_hex(24)}]}]}, out)
+PY
+  chmod 0600 private/{server.key,server.crt,iam.json}
+  chown 65534:65534 private/{server.key,server.crt,iam.json}
+fi
+for dir in data private; do
+  [[ -d $dir && ! -L $dir && $(stat -c %u:%g:%a "$dir") == 65534:65534:700 ]]
+done
+for file in private/{server.key,server.crt,iam.json}; do
+  [[ -s $file && -f $file && ! -L $file && $(stat -c %u:%g:%a "$file") == 65534:65534:600 ]]
+done
+openssl x509 -in private/server.crt -noout -checkend 0
