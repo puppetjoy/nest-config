@@ -1,0 +1,62 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "roost-canary",
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted"
+        }
+      }
+    },
+    {
+      "apiVersion": "storage.k8s.io/v1",
+      "kind": "CSIDriver",
+      "metadata": {
+        "name": "canary.roost.eyrie"
+      },
+      "spec": {
+        "attachRequired": false,
+        "podInfoOnMount": true,
+        "fsGroupPolicy": "None",
+        "volumeLifecycleModes": [
+          "Persistent"
+        ],
+        "storageCapacity": false,
+        "requiresRepublish": false,
+        "seLinuxMount": false
+      }
+    },
+    {
+      "apiVersion": "storage.k8s.io/v1",
+      "kind": "StorageClass",
+      "metadata": {
+        "name": "roost-canary-files"
+      },
+      "provisioner": "canary.roost.eyrie",
+      "parameters": {
+        "kind": "files",
+        "csi.storage.k8s.io/fstype": "nfs4"
+      },
+      "reclaimPolicy": "Retain",
+      "volumeBindingMode": "Immediate"
+    },
+    {
+      "apiVersion": "storage.k8s.io/v1",
+      "kind": "StorageClass",
+      "metadata": {
+        "name": "roost-canary-block"
+      },
+      "provisioner": "canary.roost.eyrie",
+      "parameters": {
+        "kind": "block",
+        "csi.storage.k8s.io/fstype": "ext4"
+      },
+      "reclaimPolicy": "Retain",
+      "volumeBindingMode": "Immediate"
+    }
+  ]
+}
