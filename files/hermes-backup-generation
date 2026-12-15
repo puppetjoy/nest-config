@@ -217,6 +217,96 @@ def _read_completed_metadata(archive: Path, checkpoint: str) -> dict[str, object
     return metadata
 
 
+def _preserve_board_stages(root: Path) -> None:
+    # Flight Deck builds replicas in mkstemp files before atomic replacement.
+    # Mid-copy pages (including a missing SQLite header) are not databases.
+    # Preserve the entire unpublished set verbatim, including journals, in
+    # the disposable overlay only. Never reinterpret the published kanban.db.
+    if subprocess.check_output(['findmnt', '-n', '-o', 'FSTYPE', '-M', '/home/joy'], text=True).strip() != 'overlay':
+        raise RuntimeError('not a disposable overlay')
+    base = root / 'flight-deck/snapshots'
+    if not base.exists():
+        return
+    if base.resolve() != base:
+        raise RuntimeError('unexpected snapshot export link')
+    stages = []
+    for directory in base.iterdir():
+        if directory.is_symlink():
+            raise RuntimeError('unexpected board directory link')
+        if directory.is_dir():
+            for path in directory.iterdir():
+                if re.fullmatch(r'\.board-snapshot-[a-z0-9_]{8}\.db(?:-journal|-wal|-shm)?', path.name):
+                    if not stat.S_ISREG(path.lstat().st_mode):
+                        raise RuntimeError('invalid board stage type')
+                    stages.append(path)
+    if not stages:
+        return
+    bundle = root / 'flight-deck/unpublished-board-stages.zip'
+    with zipfile.ZipFile(bundle, 'x') as out:
+        for path in stages:
+            out.write(path, str(path.relative_to(root)))
+    with zipfile.ZipFile(bundle) as saved:
+        for path in stages:
+            with saved.open(str(path.relative_to(root))) as member:
+                if hashlib.file_digest(member, 'sha256').hexdigest() != _sha256(path):
+                    raise RuntimeError('board stage custody mismatch')
+    for path in stages:
+        path.unlink()
+
+
+def _capture_overlay(snapshot: Path, staged: Path) -> Path:
+    upper, work, output = (staged.parent / name for name in ('upper', 'work', 'output'))
+    for directory in (upper, work, output):
+        directory.mkdir(mode=0o700)
+    # SQLite must see main + WAL from one instant and be able to rebuild its
+    # shared memory. No immutable=1, live home, service sockets or network.
+    subprocess.run([
+        'bwrap', '--die-with-parent', '--unshare-all', '--clearenv',
+        '--setenv', 'HOME', '/home/joy', '--setenv', 'PATH', '/usr/local/bin:/usr/bin',
+        '--setenv', 'TMPDIR', '/capture', '--setenv', 'PYTHONDONTWRITEBYTECODE', '1',
+        '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
+        '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+        '--ro-bind', '/etc', '/etc', '--ro-bind', '/opt/hermes-agent', '/opt/hermes-agent',
+        '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+        '--overlay-src', str(snapshot), '--overlay', str(upper), str(work), '/home/joy',
+        '--bind', str(output), '/capture', '--ro-bind', str(Path(__file__).resolve()), '/helper',
+        '--chdir', '/', '/usr/bin/python3', '-I', '/helper', 'capture-overlay',
+    ], check=True, stdout=sys.stderr)
+    (output / 'home.zip').rename(staged)
+    return upper
+
+
+def _snapshot_capture(snapshot: Path, staged: Path, inventory: str) -> dict:
+    if snapshot.parent != Path('/home/joy/.zfs/snapshot') or not re.fullmatch(r'hermes-capture-[A-Za-z0-9]+', snapshot.name):
+        raise ValueError('invalid capture root')
+    if os.statvfs(snapshot).f_flag & os.ST_RDONLY == 0 or not (snapshot / '.hermes').is_dir():
+        raise RuntimeError('expected read-only home snapshot')
+    epoch = int(os.environ['NEST_CAPTURE_EPOCH'])
+    ledgers = json.loads(inventory)['required_ledgers']
+    required = {name for _, name in ledgers} | {'shared-state.db'}
+    root = snapshot / '.hermes'
+    required.update(str(path.relative_to(root)) for path in (root / 'kanban/boards').glob('*/kanban.db'))
+    for name in required:
+        if not stat.S_ISREG((root / name).lstat().st_mode) or not (root / name).stat().st_size:
+            raise RuntimeError(f'invalid source ledger: {name}')
+    upper = _capture_overlay(snapshot, staged)
+    with zipfile.ZipFile(staged) as archive:
+        seen = set()
+        for member in archive.infolist():
+            if member.filename in required:
+                if member.filename in seen or not member.file_size or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG):
+                    raise RuntimeError('invalid captured ledger')
+                seen.add(member.filename)
+        if seen != required:
+            raise RuntimeError(f'missing captured ledgers: {sorted(required - seen)}')
+        bundle = 'flight-deck/unpublished-board-stages.zip'
+        if (upper / '.hermes' / bundle).exists():
+            with archive.open(bundle) as member:
+                if hashlib.file_digest(member, 'sha256').hexdigest() != _sha256(upper / '.hermes' / bundle):
+                    raise RuntimeError('missing or damaged board stage evidence')
+    return {'snapshot': snapshot.name, 'snapshot_epoch': epoch, 'verified_ledgers': sorted(required)}
+
+
 def create_generation(args: argparse.Namespace) -> dict[str, object]:
     if args.retain < 1:
         raise ValueError('retain must be at least 1')
@@ -233,6 +323,8 @@ def create_generation(args: argparse.Namespace) -> dict[str, object]:
         completed = _read_completed_metadata(archive, checkpoint)
         if completed is not None:
             verification = _verify_archive(archive, tuple(args.required_profile), strict_database_members=args.strict_database_members)
+            if args.snapshot and not (completed.get('snapshot_epoch') and completed.get('verified_ledgers')):
+                raise RuntimeError('receipt does not cover a verified snapshot capture')
             if args.strict_database_members and (
                 not completed.get('verified')
                 or completed.get('required_database_members') != verification['required_database_members']
@@ -250,17 +342,22 @@ def create_generation(args: argparse.Namespace) -> dict[str, object]:
         stage_dir = _local_stage(args.stage_dir, backup_dir)
         with tempfile.TemporaryDirectory(prefix='hermes-generation-', dir=stage_dir) as temporary:
             staged = Path(temporary) / archive.name
-            subprocess.run(
-                [str(args.hermes_bin), "backup", "--output", str(staged)],
-                check=True,
-                stdout=sys.stderr,
-                env={**os.environ, 'TMPDIR': temporary},
-            )
+            source = {}
+            if args.snapshot:
+                source = _snapshot_capture(args.snapshot, staged, args.inventory)
+            else:
+                subprocess.run(
+                    [str(args.hermes_bin), "backup", "--output", str(staged)],
+                    check=True,
+                    stdout=sys.stderr,
+                    env={**os.environ, 'TMPDIR': temporary},
+                )
             os.chmod(staged, 0o600)
             verification = _verify_archive(staged, tuple(args.required_profile), full_crc=True, strict_database_members=args.strict_database_members)
             digest = _sha256(staged)
             _publish_archive(staged, archive, digest)
         metadata: dict[str, object] = {
+            **source,
             "archive": archive.name,
             "bytes": verification["bytes"],
             "checkpoint": checkpoint,
@@ -557,6 +654,8 @@ def parser() -> argparse.ArgumentParser:
 
     backup = subparsers.add_parser("backup")
     common(backup, strict=True)
+    backup.add_argument('--snapshot', type=Path)
+    backup.add_argument('--inventory')
     backup.add_argument("--checkpoint")
     backup.add_argument("--hermes-bin", type=Path, required=True)
     backup.add_argument("--stage-dir", type=Path, required=True)
@@ -595,6 +694,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    if sys.argv[1:] == ['capture-overlay']:
+        _preserve_board_stages(Path('/home/joy/.hermes'))
+        os.execl('/usr/local/bin/hermes', 'hermes', 'backup', '--output', '/capture/home.zip')
     args = parser().parse_args()
     if hasattr(args, "required_profile") and not args.required_profile:
         args.required_profile = list(DEFAULT_PROFILES)

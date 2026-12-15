@@ -102,6 +102,26 @@ plan nest::app::hermes::backup (
   $required_profile_args = $required_profiles.map |$required_profile| {
     ['--required-profile', $required_profile]
   }.flatten
+  $capture = (!$verify_only and !$prune_only and !$cleanup_legacy)
+  if $capture {
+    if $backup_target.name != 'owl' or $user != 'joy' {
+      fail_plan('Full capture requires the Owl home dataset')
+    }
+    $suffix = split($helper, '[.]')[-1]
+    if $suffix !~ Pattern[/\A[A-Za-z0-9]{8}\z/] {
+      fail_plan('Unexpected capture identifier')
+    }
+    $snapshot = "hermes-capture-${suffix}"
+    $dataset = "owl/crypt/home/joy@${snapshot}"
+    $prepare = @("SNAPSHOT"/L)
+      zfs snapshot ${dataset}
+      trap 'rm -f ${helper}; zfs destroy ${dataset}' EXIT
+      NEST_CAPTURE_EPOCH=$(zfs get -Hp -o value creation ${dataset})
+      export NEST_CAPTURE_EPOCH
+      | SNAPSHOT
+  } else {
+    $prepare = 'true'
+  }
   if $verify_only {
     $helper_args = [
       $helper, 'verify',
@@ -145,6 +165,9 @@ plan nest::app::hermes::backup (
       '--backup-dir', $backup_dir,
       '--hermes-bin', '/usr/local/bin/hermes',
       '--stage-dir', $stage_dir,
+      '--snapshot', "/home/joy/.zfs/snapshot/${snapshot}",
+      '--inventory', file('nest/app/hermes/owl-maintenance-ledgers.json'),
+      '--strict-database-members',
       '--retain', String($retain),
     ] + $required_profile_args + $checkpoint_args + $retention_args
     $description = 'Create or reuse Hermes full-home backup generation'
@@ -156,7 +179,9 @@ plan nest::app::hermes::backup (
   }
   $command = @("COMMAND"/L)
     set -euo pipefail
-    trap 'rm -f ${helper}' EXIT HUP INT TERM
+    trap 'rm -f ${helper}' EXIT
+    trap 'exit 1' HUP INT TERM
+    ${prepare}
     ${initialize_directory}
     chown ${user.shellquote}:${user.shellquote} ${helper.shellquote}
     chmod 0700 ${helper.shellquote}
