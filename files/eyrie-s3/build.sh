@@ -63,3 +63,57 @@ sha=0ed46dfcf2dd04c954a073d37aad4ccb2d3680c1
 checkout https://github.com/seaweedfs/seaweedfs-cosi-driver.git v0.5.0 "$sha"
 cd v0.5.0
 build driver ./cmd/seaweedfs-cosi-driver "$sha"
+
+# Keep the IAM control socket and the COSI sidecar local to the store.
+cd "$work"
+sha=f75d47509dae3e4ed0fd18ce0a60474b78e8d29b
+checkout https://github.com/kubernetes-sigs/container-object-storage-interface.git v0.2.2 "$sha"
+cd v0.2.2
+export GOPROXY=off
+build_cosi() {
+  local name=$1 modified=$2
+  go build -p "$jobs" -mod=vendor -trimpath -ldflags='-s -w' -o "$dest/$name" "./$name/cmd"
+  go version -m "$dest/$name" | tee "$work/$name.meta"
+  grep -F "vcs.revision=$sha" "$work/$name.meta"
+  grep -F "vcs.modified=$modified" "$work/$name.meta"
+  sha256sum "$dest/$name"
+}
+build_cosi sidecar false
+# Remove when upstream preserves ready status across optimistic retries.
+# Both the exact checkout above and the patched file below are pinned.
+git apply --unidiff-zero - <<'PATCH'
+--- a/controller/pkg/bucketclaim/bucketclaim.go
++++ b/controller/pkg/bucketclaim/bucketclaim.go
+@@ -136 +136 @@
+-	if bucketClaim.Status.BucketReady {
++	if bucketClaim.Status.BucketReady && bucketClaim.Status.BucketName != "" && controllerutil.ContainsFinalizer(bucketClaim, util.BucketClaimFinalizer) {
+@@ -236 +236,11 @@
+-		// Apply the status changes to the latest version
++		if latest.UID != inputBucketClaim.UID || !latest.DeletionTimestamp.IsZero() {
++			return fmt.Errorf("claim replaced or deleting during provisioning")
++		}
++		if latest.Status.BucketName != "" && latest.Status.BucketName != statusBucketName {
++			return fmt.Errorf("claim binding changed during provisioning")
++		}
++		// The sidecar may already have acknowledged this binding while we retried.
++		if latest.Status.BucketName == statusBucketName && (latest.Status.BucketReady || !statusBucketReady) {
++			bucketClaim = latest
++			return nil
++		}
+@@ -238 +248 @@
+-		latest.Status.BucketReady = statusBucketReady
++		latest.Status.BucketReady = latest.Status.BucketReady || statusBucketReady
+@@ -268 +278,6 @@
+-		// Add the finalizer to the latest version
++		if latest.UID != inputBucketClaim.UID || !latest.DeletionTimestamp.IsZero() {
++			return fmt.Errorf("claim replaced or deleting before finalization")
++		}
++		if controllerutil.ContainsFinalizer(latest, util.BucketClaimFinalizer) {
++			return nil
++		}
+PATCH
+sha256sum -c <<'EOF'
+2b81c2e733d4ac8d1b690da959e616bb607bafd015721055fb96dcca9e06e432  controller/pkg/bucketclaim/bucketclaim.go
+EOF
+go test -mod=vendor -p "$jobs" ./controller/pkg/bucketclaim
+build_cosi controller true
