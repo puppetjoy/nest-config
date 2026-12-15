@@ -20,7 +20,10 @@ def verify_export(fd, permit, nonce):
     if not isinstance(nonce, bytes) or len(nonce) != 32:
         raise PermissionError('missing export challenge')
     expected = permit.handle.encode() + b':' + nonce.hex().encode()
-    mark = os.open('.roost-export', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    try:
+        mark = os.open('.roost-export-' + nonce.hex(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except FileNotFoundError as exc:
+        raise PermissionError('missing export challenge') from exc
     try:
         st = os.fstat(mark)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o022 or st.st_size != len(expected) or os.read(mark, 256) != expected:
