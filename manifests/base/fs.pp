@@ -37,7 +37,7 @@ class nest::base::fs {
 
     nest::lib::package { 'sys-block/fio':
       ensure => installed,
-      use    => 'aio -gtk',
+      use    => ['aio', '-gtk'],
       tag    => 'storage_transport',
     }
   }
