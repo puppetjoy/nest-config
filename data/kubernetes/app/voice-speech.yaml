@@ -12,46 +12,11 @@ roundtrip_monitor_schedule: '17 * * * *'
 roundtrip_monitor_image: "%{lookup('config_registry')}/nest/stage1/server"
 roundtrip_monitor_expected_words: 'Joy,Talon,Star,voice,speech,request,recorded'
 roundtrip_monitor_max_rtf: '1.0'
-roundtrip_monitor_max_restarts: '0'
-roundtrip_monitor_restart_window_seconds: '7200'
 
 resources:
   backup: {}
   restore: {}
   registry_auths: {}
-
-  roundtrip-monitor-service-account:
-    apiVersion: v1
-    kind: ServiceAccount
-    metadata:
-      name: "%{nest::kubernetes::service}-roundtrip-monitor"
-      namespace: "%{nest::kubernetes::namespace}"
-
-  roundtrip-monitor-role:
-    apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: "%{nest::kubernetes::service}-roundtrip-monitor"
-      namespace: "%{nest::kubernetes::namespace}"
-    rules:
-      - apiGroups: ['']
-        resources: ['pods']
-        verbs: ['get', 'list']
-
-  roundtrip-monitor-role-binding:
-    apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: "%{nest::kubernetes::service}-roundtrip-monitor"
-      namespace: "%{nest::kubernetes::namespace}"
-    subjects:
-      - kind: ServiceAccount
-        name: "%{nest::kubernetes::service}-roundtrip-monitor"
-        namespace: "%{nest::kubernetes::namespace}"
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: "%{nest::kubernetes::service}-roundtrip-monitor"
 
   roundtrip-monitor-script:
     apiVersion: v1
@@ -62,10 +27,8 @@ resources:
     data:
       monitor.py: |
         import contextlib
-        import datetime
         import json
         import os
-        import ssl
         import struct
         import sys
         import tempfile
@@ -76,18 +39,15 @@ resources:
         import uuid
         import wave
 
-        ENDPOINT = os.environ.get('VOICE_SPEECH_ENDPOINT', 'http://voice-speech').rstrip('/')
-        EXPECTED_VERSION = os.environ.get('EXPECTED_VERSION', '')
+        ENDPOINT = os.environ.get('VOICE_SPEECH_ENDPOINT', 'http://voice-speech.nest').rstrip('/')
         EXPECTED_VOICES = [v for v in os.environ.get('EXPECTED_VOICES', 'af_alloy,af_nova').split(',') if v]
         EXPECTED_WORDS = [w.lower() for w in os.environ.get('EXPECTED_WORDS', '').split(',') if w]
         MAX_RTF = float(os.environ.get('MAX_RTF', '1.0'))
-        MAX_RESTARTS = int(os.environ.get('MAX_RESTARTS', '0'))
-        RESTART_WINDOW_SECONDS = int(os.environ.get('RESTART_WINDOW_SECONDS', '7200'))
         PROMPT = os.environ.get(
             'ROUNDTRIP_PROMPT',
             'Joy—voice speech monitor. Talon and Star use voice-speech. Request recorded and task recorded.',
         )
-        STT_MODEL = os.environ.get('STT_MODEL', 'whisper-medium')
+        STT_MODEL = os.environ.get('STT_MODEL', 'whisper-large-v3-turbo')
         STT_PROMPT = os.environ.get('STT_PROMPT', 'Talon Star Eyrie KubeCM voice-speech Kokoro')
 
         def fail(message, **details):
@@ -162,58 +122,21 @@ resources:
                         'rms': rms,
                     }
 
-        def pod_restarts():
-            token_path = '/var/run/secrets/kubernetes.io/serviceaccount/token'
-            ca_path = '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
-            namespace_path = '/var/run/secrets/kubernetes.io/serviceaccount/namespace'
-            if not os.path.exists(token_path):
-                return None
-            namespace = open(namespace_path, encoding='utf-8').read().strip()
-            token = open(token_path, encoding='utf-8').read().strip()
-            host = os.environ.get('KUBERNETES_SERVICE_HOST')
-            port = os.environ.get('KUBERNETES_SERVICE_PORT', '443')
-            if not host:
-                return None
-            url = f'https://{host}:{port}/api/v1/namespaces/{namespace}/pods?labelSelector=app%3Dvoice-speech'
-            request = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
-            context = ssl.create_default_context(cafile=ca_path)
-            with urllib.request.urlopen(request, timeout=30, context=context) as response:
-                pods = json.loads(response.read().decode('utf-8')).get('items', [])
-            restarts = {}
-            for pod in pods:
-                statuses = pod.get('status', {}).get('containerStatuses', [])
-                last_terminations = [
-                    cs.get('lastState', {}).get('terminated', {})
-                    for cs in statuses
-                    if cs.get('lastState', {}).get('terminated', {}).get('finishedAt')
-                ]
-                latest = max(last_terminations, key=lambda state: state['finishedAt']) if last_terminations else {}
-                restarts[pod['metadata']['name']] = {
-                    'count': sum(cs.get('restartCount', 0) for cs in statuses),
-                    'last_finished_at': latest.get('finishedAt'),
-                    'last_reason': latest.get('reason'),
-                }
-            return restarts
+        def check_gpu(health):
+            if (health.get('status') != 'ok' or health.get('device') != 'vulkan'
+                    or health.get('stt_model') != STT_MODEL or health.get('tts_model') != 'kokoro'):
+                fail('incorrect speech backend or model', health=health)
+            calls = {}
+            for path, stages in [('tts', ('graphs', 'matmuls')), ('stt', ('encoder', 'decoder'))]:
+                evidence = health.get('evidence', {}).get(path, {})
+                if evidence.get('backend') != 'Vulkan0' or any(int(evidence.get(k, 0)) < 1 for k in stages):
+                    fail('missing GPU inference evidence', path=path, evidence=evidence)
+                calls[path] = int(evidence['calls'])
+            return calls
 
-        def recent_excess_restarts(restarts):
-            now = datetime.datetime.now(datetime.timezone.utc)
-            recent = {}
-            for name, details in restarts.items():
-                if details['count'] <= MAX_RESTARTS or not details['last_finished_at']:
-                    continue
-                finished_at = datetime.datetime.fromisoformat(details['last_finished_at'].replace('Z', '+00:00'))
-                age_seconds = max(0, int((now - finished_at).total_seconds()))
-                if age_seconds <= RESTART_WINDOW_SECONDS:
-                    recent[name] = {**details, 'age_seconds': age_seconds}
-            return recent
 
         def main():
-            health = get_json('/health')
-            if not health.get('ok'):
-                fail('health not ok', health=health)
-            if EXPECTED_VERSION and health.get('version') != EXPECTED_VERSION:
-                fail('source/live version drift', expected_version=EXPECTED_VERSION, live_version=health.get('version'))
-
+            before = check_gpu(get_json('/health'))
             voices = get_json('/v1/audio/voices')
             available = set(voices.get('recommended', [])) | set(voices.get('cached', []))
             missing_voices = sorted(set(EXPECTED_VOICES) - available)
@@ -233,7 +156,7 @@ resources:
             stats = wav_stats(audio)
             if stats['duration'] <= 1.0 or stats['rms'] <= 1:
                 fail('tts audio is too short or silent', audio_stats=stats)
-            rtf = float(headers.get('x-nest-tts-rtf', '0') or 0)
+            rtf = wall / stats['duration']
             if rtf > MAX_RTF:
                 fail('tts rtf too high', rtf=rtf, max_rtf=MAX_RTF, audio_stats=stats)
 
@@ -246,38 +169,20 @@ resources:
                 fail('stt transcript missing expected words', missing_words=missing_words, transcript=transcript)
 
             health = get_json('/health')
-            if not health.get('ok') or not health.get('cuda_available'):
-                fail('required GPU is not healthy', health=health)
-            for path in ('tts', 'stt'):
-                evidence = health.get('inference', {}).get(path, {})
-                if evidence.get('model_devices') != ['cuda:0'] or not evidence.get('stages'):
-                    fail('missing GPU inference evidence', path=path, evidence=evidence)
-                for stage, details in evidence['stages'].items():
-                    if details.get('calls', 0) < 1 or details.get('inputs') != ['cuda:0'] or details.get('outputs') != ['cuda:0']:
-                        fail('non-GPU inference stage', path=path, stage=stage, details=details)
-
-            restarts = pod_restarts()
-            if restarts is not None:
-                bad = recent_excess_restarts(restarts)
-                if bad:
-                    fail(
-                        'voice-speech pod restarted recently',
-                        recent_restarts=bad,
-                        max_restarts=MAX_RESTARTS,
-                        restart_window_seconds=RESTART_WINDOW_SECONDS,
-                    )
+            after = check_gpu(health)
+            if any(after[k] <= before[k] for k in before):
+                fail('stale GPU counters or service restart', before=before, after=after)
 
             print(json.dumps({
                 'ok': True,
-                'health_version': health.get('version'),
+                'model': health['stt_model'],
                 'voices_checked': EXPECTED_VOICES,
                 'tts_wall_seconds': round(wall, 3),
                 'tts_rtf': rtf,
                 'stt_wall_seconds': round(stt_wall, 3),
-                'gpu_inference': health.get('inference'),
+                'gpu_inference': health['evidence'],
                 'audio': stats,
                 'transcript': transcript,
-                'pod_restarts': restarts,
             }, sort_keys=True))
 
         if __name__ == '__main__':
@@ -316,7 +221,7 @@ resources:
               affinity: "%{alias('affinity')}"
               tolerations: "%{alias('tolerations')}"
               restartPolicy: Never
-              serviceAccountName: "%{nest::kubernetes::service}-roundtrip-monitor"
+              automountServiceAccountToken: false
               containers:
                 - name: monitor
                   image: "%{lookup('roundtrip_monitor_image')}"
@@ -324,21 +229,15 @@ resources:
                   command: ['python3', '/monitor/monitor.py']
                   env:
                     - name: VOICE_SPEECH_ENDPOINT
-                      value: "http://%{nest::kubernetes::service}"
-                    - name: EXPECTED_VERSION
-                      value: "%{lookup('app_version')}"
+                      value: "http://voice-speech.nest"
                     - name: EXPECTED_VOICES
                       value: 'af_alloy,af_nova'
                     - name: EXPECTED_WORDS
                       value: "%{lookup('roundtrip_monitor_expected_words')}"
                     - name: MAX_RTF
                       value: "%{lookup('roundtrip_monitor_max_rtf')}"
-                    - name: MAX_RESTARTS
-                      value: "%{lookup('roundtrip_monitor_max_restarts')}"
-                    - name: RESTART_WINDOW_SECONDS
-                      value: "%{lookup('roundtrip_monitor_restart_window_seconds')}"
                     - name: STT_MODEL
-                      value: 'whisper-medium'
+                      value: 'whisper-large-v3-turbo'
                     - name: STT_PROMPT
                       value: 'Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro'
                   volumeMounts:

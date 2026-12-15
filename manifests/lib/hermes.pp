@@ -85,7 +85,7 @@ define nest::lib::hermes (
   Boolean              $stt_enabled                = false,
   String[1]            $stt_provider               = 'voice-speech',
   Optional[String[1]]  $stt_voice_speech_endpoint  = undef,
-  String[1]            $stt_voice_speech_model     = 'whisper-medium',
+  String[1]            $stt_voice_speech_model     = 'whisper-large-v3-turbo',
   String[1]            $stt_voice_speech_language  = 'en',
   String[1]            $stt_voice_speech_prompt    = 'Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro',
   String[1]            $stt_voice_speech_temp      = '0.0',

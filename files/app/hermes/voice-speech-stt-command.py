@@ -111,7 +111,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--endpoint", required=True, help="voice-speech base URL or /v1/audio/transcriptions URL")
     parser.add_argument("--input", required=True, help="audio file to transcribe")
     parser.add_argument("--output", required=True, help="transcript output path")
-    parser.add_argument("--model", default="whisper-medium")
+    parser.add_argument("--model", default="whisper-large-v3-turbo")
     parser.add_argument("--language", default="en")
     parser.add_argument("--format", default="txt", choices=("txt", "json"))
     parser.add_argument("--initial-prompt", default="")

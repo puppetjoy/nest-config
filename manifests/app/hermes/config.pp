@@ -324,7 +324,7 @@ class nest::app::hermes::config {
     $instance_stt_enabled       = pick($config['stt_enabled'], $instance_voice_auto_tts)
     $instance_stt_provider      = pick($config['stt_provider'], 'voice-speech')
     $instance_voice_speech_url  = $config['stt_voice_speech_endpoint']
-    $instance_voice_speech_model = pick($config['stt_voice_speech_model'], 'whisper-medium')
+    $instance_voice_speech_model = pick($config['stt_voice_speech_model'], 'whisper-large-v3-turbo')
     $instance_voice_speech_lang = pick($config['stt_voice_speech_language'], 'en')
     $instance_voice_speech_prompt = pick($config['stt_voice_speech_prompt'], 'Talon Star Honcho Eyrie KubeCM llama-qwen GitLab Puppet Kubernetes OpenVox ROCm kubectl owl voice-speech Kokoro')
     $instance_voice_speech_temp = pick($config['stt_voice_speech_temp'], pick($config['stt_voice_speech_temperature'], '0.0'))
