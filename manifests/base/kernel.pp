@@ -60,7 +60,7 @@ class nest::base::kernel {
   # Sources w/o config, just like a provided package
   file_line { 'package.provided-kernel':
     path    => '/etc/portage/profile/package.provided',
-    line    => "sys-kernel/vanilla-sources-${nest::kernel_version.regsubst('-', '_')}",
+    line    => "sys-kernel/vanilla-sources-${nest::kernel_source_version.regsubst('-', '_')}",
     match   => '^sys-kernel/vanilla-sources-',
     require => Nest::Lib::Src_repo['/usr/src/linux'],
     before  => Nest::Lib::Build['kernel'],
