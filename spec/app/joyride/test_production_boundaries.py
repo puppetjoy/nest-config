@@ -299,7 +299,14 @@ class ProductionBoundaries(unittest.TestCase):
             'python3', '-B', '/trusted/backup.py', '--stage-root', '/scratch', '--environment', 'production',
             '--file-source', 'local-readonly', '--format', 'objects-v2'])
         self.assertEqual(pod['serviceAccountName'], 'joyride-backup')
-        self.assertEqual(container['env'][1]['valueFrom']['fieldRef']['fieldPath'], 'metadata.uid')
+        env = {entry['name']: entry for entry in container['env']}
+        self.assertEqual(env['POD_UID']['valueFrom']['fieldRef']['fieldPath'], 'metadata.uid')
+        api = '/var/run/secrets/kubernetes.io/serviceaccount'
+        self.assertEqual(env['KUBECONFIG']['value'], api + '/kubeconfig')
+        client = yaml.safe_load(self.resources['backup_client']['data']['kubeconfig'])
+        self.assertEqual(client['users'], [{'name': 'backup', 'user': {'tokenFile': api + '/token'}}])
+        self.assertEqual(client['clusters'][0]['cluster'], {
+            'server': 'https://kubernetes.default.svc', 'certificate-authority': api + '/ca.crt'})
         self.assertEqual(self.resources['backup_binding']['subjects'], [
             {'kind': 'ServiceAccount', 'namespace': 'joyride', 'name': 'joyride-backup'}])
         self.assertEqual(self.resources['backup_role']['rules'], [
