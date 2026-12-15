@@ -649,7 +649,8 @@ resources:
       name: "%{nest::kubernetes::service}"
       namespace: "%{nest::kubernetes::namespace}"
     spec:
-      replicas: 1
+      # Keep the Falcon deployment and caches available for rollback to CUDA.
+      replicas: 0
       strategy:
         type: Recreate
       selector:
