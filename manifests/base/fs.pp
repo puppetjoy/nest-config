@@ -7,6 +7,14 @@ class nest::base::fs {
     default => undef,
   }
 
+  if $nfs_gss {
+    nest::lib::package_use { 'net-libs/libtirpc':
+      use    => 'kerberos',
+      before => Nest::Lib::Package['net-fs/nfs-utils'],
+      tag    => 'storage_gss',
+    }
+  }
+
   nest::lib::package { 'net-fs/nfs-utils':
     ensure => installed,
     use    => $nfs_use,
