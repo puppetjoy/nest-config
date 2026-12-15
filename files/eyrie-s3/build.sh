@@ -35,10 +35,10 @@ build() {
   sha256sum "$dest/$name"
 }
 
-sha=a98c9e27185cf1003eca095761a39973c60734db
-checkout https://github.com/seaweedfs/seaweedfs.git 4.55 "$sha"
+sha=de24ffb097c85e6db7facb198439db38c8952b3a
+checkout https://github.com/seaweedfs/seaweedfs.git 4.58 "$sha"
 (
-  cd 4.55
+  cd 4.58
   # Legacy Bolt lacks riscv64 constants. Keep the adaptation outside the
   # verified module cache, and remove it when the dependency is replaced.
   go mod download github.com/boltdb/bolt@v1.3.1

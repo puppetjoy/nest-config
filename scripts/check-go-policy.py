@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Blocking Stage1 recipe and compiler checks. No public network required."""
+import hashlib
 import http.server
 import os
 from pathlib import Path
@@ -29,13 +30,19 @@ class Policy(unittest.TestCase):
                      'manifests/base/portage.pp', 'Containerfile'):
             self.assertIn('GOTOOLCHAIN=local', (ROOT / name).read_text())
         self.assertIn('/opt/eyrie-control/nest-go', (ROOT / 'files/eyrie-control/build.sh').read_text())
+        self.assertIn('/opt/eyrie-s3/nest-go', (ROOT / 'files/eyrie-s3/build.sh').read_text())
+        # The source-only Portage backport names the Go release tarball
+        # and checks the active selector. Require review of every byte.
+        compiler = ROOT / 'files/eyrie-s3/compiler.sh'
+        self.assertEqual(hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                         'd627d99ad9ec051efd3b6a3e45434e4ebb9510c37d31b853beab42219bcc616d')
         for name in ('stage0', 'stage1', 'stage2', 'stage3', 'tool'):
             self.assertIn('--env=GOTOOLCHAIN=local', (ROOT / f'plans/build/{name}.pp').read_text())
         for name in ('Containerfile', '.gitlab-ci.yml', '.gitlab', 'bin', 'data', 'plans',
                      'manifests', 'templates', 'files', 'scripts', 'tasks'):
             base = ROOT / name
             for path in base.rglob('*') if base.is_dir() else [base]:
-                if not path.is_file() or path.is_symlink() or path in (GO, Path(__file__).resolve()):
+                if not path.is_file() or path.is_symlink() or path in (GO, compiler, Path(__file__).resolve()):
                     continue
                 if path.suffix in ('.md', '.pyc'):
                     continue
