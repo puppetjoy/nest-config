@@ -49,11 +49,6 @@ steps:
       resources: true
       deploy: $deploy and $registry
 
-  - description: 'Initialize registry'
-    plan: nest::eyrie::registry::init
-    parameters:
-      init: $init and $registry
-
   - description: 'Deploy GitLab'
     plan: nest::eyrie::deploy_gitlab
     parameters:

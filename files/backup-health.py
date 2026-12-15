@@ -18,7 +18,7 @@ TOKEN = Path('/var/run/secrets/kubernetes.io/serviceaccount')
 POLICY = {
     'hermes': ('ai', 3, 120, 160), 'honcho': ('ai', 3, 30, 10),
     'bitwarden': ('default', 3, 120, 2), 'gitlab': ('default', 3, 120, 40),
-    'puppet': ('default', 3, 120, 5), 'registry': ('default', 6, 165, 100),
+    'puppet': ('default', 3, 120, 5),
     'joyride': ('joyride', 3, 60, 24), 'joyride-test': ('test', 3, 60, 32),
     'media': ('media', 24, 120, 50),
     'gitlab-cnpg': ('default', 24, 180, 0), 'gitlab-cnpg-test': ('test', 24, 180, 0),
@@ -46,14 +46,6 @@ def regular(path, size=None):
 
 
 def published(name, d):
-    if name == 'registry':
-        target = os.readlink(d / 'current')
-        if not re.fullmatch(r'generations/[0-9]{8}T[0-9]{6}-[0-9]+', target):
-            raise ValueError('selector')
-        root = d / target
-        if (root / '.complete').read_text().strip() != root.name or not (root / 'data/docker/registry/v2/blobs').is_dir():
-            raise ValueError('incomplete')
-        return regular(root / '.complete')
     if name == 'gitlab':
         link = d / 'latest_gitlab_backup.tar'
         target = os.readlink(link)
@@ -191,8 +183,6 @@ def expiry_overdue(d, schedules, now):
 def generations(name, d):
     # Count candidates by format, not verified recovery points. Never walk
     # payload trees for this gauge. Fixed-name destinations have no history.
-    if name == 'registry':
-        return {'marker': sum(1 for _ in (d / 'generations').glob('*/.complete'))}
     if name in ('joyride', 'joyride-test'):
         return {'tar': sum(1 for _ in d.glob('*.tar')),
                 'manifest': sum(1 for _ in d.glob('*.manifest.json'))}
@@ -202,11 +192,9 @@ def generations(name, d):
 
 
 def measure(storage):
-    # Directory walks (particularly cloned registry generations) can take
-    # minutes on cold disks. Never delay the publication/scheduler poll.
+    # Never delay the publication/scheduler poll with cold directory walks.
     while True:
-        # Walk the largest clone tree last so a cold scan cannot hide other producers.
-        for name in sorted(POLICY, key=lambda key: key == 'registry'):
+        for name in POLICY:
             budget = POLICY[name][3]
             if not budget:
                 continue
@@ -215,6 +203,63 @@ def measure(storage):
             except OSError as exc:
                 print(name, 'allocation', type(exc).__name__, flush=True)
         time.sleep(3600)
+
+
+def bootstrap(d, code, schedules, jobs, now, controllers):
+    worker = next(s for s in schedules if s['metadata']['namespace'] == 'monitoring'
+                  and s['metadata']['name'] == 'registry-bootstrap')
+    # A small verification stamp advances even when no archive needs replacing.
+    verified = regular(d / 'verified')
+    if worker['spec'].get('suspend') or not 0 <= now - verified <= 9 * 3600:
+        return False
+    for job in jobs:
+        if (any(o['uid'] == worker['metadata']['uid'] for o in job['metadata'].get('ownerReferences', [])) and
+                any(c['type'] == 'Failed' and c['status'] == 'True' and stamp(c['lastTransitionTime']) > verified
+                    for c in job.get('status', {}).get('conditions', []))):
+            return False
+    target = os.readlink(d / 'current')
+    if not re.fullmatch(r'kit\.[A-Za-z0-9]{10}', target):
+        return False
+    kit = d / target
+    if not stat.S_ISDIR(kit.lstat().st_mode) or kit.lstat().st_mode & 0o077:
+        return False
+    sums = (kit / 'SHA256SUMS').read_bytes()
+    if hashlib.sha256(sums).hexdigest() != (d / 'verified').read_text().strip():
+        return False
+    expected = (code / 'registry-bootstrap.images').read_bytes()
+    if not expected or (kit / 'images').read_bytes() != expected or (kit / 'README.md').read_bytes() != (code / 'registry-bootstrap.md').read_bytes():
+        return False
+    names = {'refs', 'images', 'README.md'}
+    refs = (kit / 'refs').read_text().splitlines()
+    for line, requirement in zip(refs, expected.decode().splitlines(), strict=True):
+        digest, source = line.split(' ', 1)
+        if not re.fullmatch('[a-f0-9]{64}', digest) or source != requirement:
+            return False
+        if '@' in source and not source.split()[0].endswith('@sha256:' + digest):
+            return False
+        names.add(digest + '.tar')
+    sources = {line.split()[0] for line in expected.decode().splitlines()}
+    for obj in [*schedules, *controllers]:
+        spec = obj['spec']
+        pod = spec['jobTemplate']['spec'] if 'jobTemplate' in spec else spec
+        template = pod['template']['spec']
+        for container in template.get('initContainers', []) + template['containers']:
+            image = container['image']
+            if image.startswith('registry.eyrie/'):
+                if ':' not in image:
+                    image += ':latest'
+                if image not in sources:
+                    return False
+    checks = {name: sha for sha, name in (line.split('  ') for line in sums.decode().splitlines())}
+    if checks.keys() != names:
+        return False
+    for name, checksum in checks.items():
+        path = kit / name
+        if regular(path) > verified or not re.fullmatch('[a-f0-9]{64}', checksum):
+            return False
+        if not name.endswith('.tar') and hashlib.sha256(path.read_bytes()).hexdigest() != checksum:
+            return False
+    return True
 
 
 def collect(history, storage):
@@ -295,6 +340,13 @@ def collect(history, storage):
         rows.append(f'nest_backup_state{{{label},reason="{state}"}} 1')
         rows.append(f'nest_backup_published_seconds{{{label}}} {publication}')
         rows.append(f'nest_backup_failure_seconds{{{label}}} {failure}')
+    try:
+        controllers = [obj for kind in ('deployments', 'statefulsets', 'daemonsets') for obj in items('apps/v1/' + kind)]
+        covered = bootstrap(ROOT / 'registry-bootstrap', Path('/code'), items('batch/v1/cronjobs'), items('batch/v1/jobs'), now, controllers)
+    except Exception as exc:
+        print('registry-bootstrap', type(exc).__name__, flush=True)
+        covered = False
+    rows.append(f'nest_backup_registry_bootstrap {int(covered)}')
     unseen = sum(1 for path, schedules in cache.items() if path.endswith(('cronjobs', 'scheduledbackups'))
                  for obj in schedules if (path.endswith('scheduledbackups') or obj['metadata']['name'].endswith('-backup'))
                  and (path.endswith('scheduledbackups'), obj['metadata']['namespace'], obj['metadata']['name']) not in expected)
