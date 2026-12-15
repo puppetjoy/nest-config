@@ -1,0 +1,99 @@
+#!/usr/bin/python3 -I
+"""Allocate retained ZFS capacity. Never mount, publish, format or destroy.
+
+create <environment> <kind> <claim UID> <quota bytes>
+grow|verify <environment> <kind> <claim UID> <quota bytes> <dataset GUID>
+
+The caller must persist the returned GUID with the volume handle. Only use
+create for a new allocation or retry before publication, never for recovery.
+Quota includes filesystem overhead, snapshots and any block image padding.
+"""
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+
+ROOT = 'roost/eyrie'
+LIMIT = 4 << 40
+HEADROOM = 64 << 30
+PARENTS = {f'{ROOT}/{env}/{kind}' for env in ('test', 'production') for kind in ('block', 'files', 'objects')}
+CONTAINERS = PARENTS | {ROOT, ROOT + '/test', ROOT + '/production'}
+UID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+FIELDS = 'name,type,guid,quota,used,available,org.eyrie:claim,canmount,mountpoint,mounted,origin,reservation,refreservation,refquota'
+POLICY = 'encryptionroot,encryption,keystatus,sync,sharenfs,sharesmb,devices,setuid,exec'
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}).rstrip('\n')
+
+
+def inventory():
+    require(run('zpool', 'get', '-Hp', '-o', 'value', 'guid,health,cachefile', 'roost') == '15134428992196793194\nONLINE\nnone', 'unexpected pool')
+    require(run('zpool', 'status', '-x', 'roost') == "pool 'roost' is healthy", 'pool health')
+    with open('/sys/module/zfs/parameters/zfs_nocacheflush') as flag:
+        require(flag.read().strip() == '0', 'flushes disabled')
+    rows = {}
+    claims = set()
+    committed = 0
+    for line in run('zfs', 'list', '-Hpr', '-t', 'filesystem,volume', '-o', FIELDS + ',' + POLICY, ROOT).splitlines():
+        values = line.split('\t')
+        require(values[14:] == [ROOT, 'aes-256-gcm', 'available', 'standard'] + ['off'] * 5, 'unsafe dataset properties')
+        row = dict(zip(FIELDS.split(','), values[:14], strict=True))
+        name = row['name']
+        require(row['type'] == 'filesystem' and values[10:14] == ['-', '0', '0', '0'], 'unexpected layout')
+        quota = int(row['quota'])
+        if name in CONTAINERS:
+            require(values[6:10] == ['-', 'off', 'none', 'no'] and quota == (LIMIT if name == ROOT else 0), 'container drift')
+        else:
+            parent, leaf = name.rsplit('/', 1)
+            require(parent in PARENTS and re.fullmatch('pvc-' + UID, leaf) and leaf not in claims, 'invalid or duplicate claim')
+            require(values[6:9] == [leaf, 'noauto', 'legacy'] and quota > 0, 'claim drift')
+            claims.add(leaf)
+            committed += quota
+        rows[name] = row
+    require(CONTAINERS <= rows.keys() and rows[ROOT]['guid'] == '4257408400822016031', 'wrong storage root')
+    return rows, committed
+
+
+def main(args):
+    require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel', 'requires Kestrel root')
+    require(len(args) in (5, 6), 'expected operation environment kind UID quota [GUID]')
+    op, env, kind, uid, size, *guid = args
+    require((op == 'create' and not guid) or (op in ('grow', 'verify') and len(guid) == 1), 'invalid operation or GUID')
+    require(env in ('test', 'production') and kind in ('files', 'block', 'objects') and re.fullmatch(UID, uid), 'invalid claim')
+    require(re.fullmatch('[1-9][0-9]{0,12}', size) and (16 << 20) <= int(size) <= LIMIT and not int(size) % (1 << 20), 'invalid quota')
+    leaf = 'pvc-' + uid
+    name = f'{ROOT}/{env}/{kind}/{leaf}'
+    with open('/run/eyrie-storage.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows, committed = inventory()
+        old = rows.get(name)
+        if old:
+            require(not guid or guid == [old['guid']], 'dataset identity changed')
+            require(op == 'grow' or old['quota'] == size, 'quota conflict')
+        else:
+            require(op == 'create' and not any(r['org.eyrie:claim'] == leaf for r in rows.values()), 'unknown or misplaced claim')
+        delta = int(size) - (int(old['quota']) if old else 0)
+        require(delta >= 0, 'cannot shrink')
+        if delta:
+            require(committed + delta <= LIMIT - HEADROOM and int(rows[ROOT]['available']) >= delta + HEADROOM, 'insufficient capacity')
+            if old:
+                run('zfs', 'set', 'quota=' + size, name)
+            else:
+                run('zfs', 'create', '-o', 'mountpoint=legacy', '-o', 'canmount=noauto', '-o', 'quota=' + size, '-o', 'org.eyrie:claim=' + leaf, name)
+            rows, committed = inventory()
+        result = rows[name]
+        require(result['quota'] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
+        print(json.dumps({'dataset': name, 'guid': result['guid'], 'quota': int(size), 'committed': committed}))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

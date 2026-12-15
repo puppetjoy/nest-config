@@ -10,6 +10,14 @@ class nest::host::kestrel::eyrie_storage {
     source => 'puppet:///modules/nest/scripts/eyrie-storage',
   }
 
+  file { '/usr/local/sbin/eyrie-allocate':
+    ensure => file,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0700',
+    source => 'puppet:///modules/nest/scripts/eyrie-allocate',
+  }
+
   systemd::manage_unit { 'eyrie-storage.service':
     unit_entry    => {
       'Description'       => 'Import roost and unlock Eyrie storage without mounting or sharing datasets',
