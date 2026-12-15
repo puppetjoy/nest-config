@@ -22,7 +22,7 @@ ROLES = ('controller', 'sidecar')
 def kubectl(*args):
     # Only the existing operator runs kubectl. Never mount that kubeconfig.
     return sp.check_output(['/usr/sbin/runuser', '-u', 'joy', '--', '/usr/sbin/kubectl',
-                            '--request-timeout=15s', *args], timeout=25, text=True).strip()
+                            '--kubeconfig=/nest/home/kubeconfigs/eyrie.conf', '--request-timeout=15s', *args], timeout=25, text=True).strip()
 
 
 def check_cluster():
