@@ -24,6 +24,8 @@ podman run --rm --network=none --read-only --cap-drop=all --security-opt=no-new-
       sha256sum "/out/$2"
     }
     cd /provisioner
+    build amd64 controller /src/controller.go
+    build amd64 claim /src/claim.go
     build amd64 client /src/client.go
     build amd64 node-amd64 /src/node.go
     build arm64 node-arm64 /src/node.go
