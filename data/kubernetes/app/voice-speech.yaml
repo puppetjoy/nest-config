@@ -221,6 +221,7 @@ resources:
               affinity: "%{alias('affinity')}"
               tolerations: "%{alias('tolerations')}"
               restartPolicy: Never
+              serviceAccountName: default
               automountServiceAccountToken: false
               containers:
                 - name: monitor
