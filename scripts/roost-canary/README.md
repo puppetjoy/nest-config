@@ -15,6 +15,7 @@ git clone --depth 1 -b v6.4.1 https://github.com/kubernetes-csi/external-provisi
 git clone --depth 1 -b v2.18.1 https://github.com/kubernetes-csi/node-driver-registrar.git build/registrar
 bash scripts/roost-canary/build.sh
 python3 -B scripts/roost-canary/check_controller.py
+python3 -B scripts/roost-canary/check_relay.py
 for test in serial transfer registration lifecycle; do
   unshare -Urmi --propagation private python3 -B "scripts/roost-canary/check_$test.py" || exit 1
 done
@@ -35,6 +36,28 @@ be unpublished before normal shutdown. A failed detach requires reconciliation
 against the receipt, not forced unmount or reuse of the device. A deadline
 limits publication, not access to a mount already in use; the exporter must
 enforce a separate hard deadline. These tests do not qualify live fencing.
+
+## Transport boundary
+
+`relay.py DEADLINE PERMIT_JSON...` is a stream adapter, not an exporter.
+Run only under a bounded private PID, mount and loopback network namespace
+with the original network namespace on descriptor 8. The deadline is an
+integer CLOCK_BOOTTIME second on the local machine. The launcher must cap
+the entire process tree independently, including TLS shutdown and exporter
+lifetime. Use a new root-only directory, random 32-byte `epoch` in hex,
+`ca.crt` and per-host `<hostname>.crt` and `<hostname>.key` for each run.
+Issue only single DNS SAN `<hostname>.lab` certificates for the approved
+participants. Do not copy private keys between machines. Never restart the
+relay in an existing epoch. The marker is a volume identity check, not a
+substitute for the worker certificate.
+
+The server binds only 172.22.4.3:42460. File sessions can reconnect from
+both authorized workers. Block sessions consume a single grant before
+opening the private Unix socket, including on connection failure. Hold an
+exclusive exporter lock on the verified image, stop the exporter and verify
+its exit, device detach and mount cleanup before issuing another grant.
+The loopback test exercises real TLS against a test echo backend; it does
+not establish device fencing or run the privileged launcher.
 
 ## Bounded allocation
 
