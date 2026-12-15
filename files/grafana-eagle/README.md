@@ -1,0 +1,7 @@
+# Eagle display
+
+Only the dedicated Firefox profile on Eagle (`~/.local/share/nest-overview/firefox`, mode 0700) holds the client identity. Use `security.default_personal_cert` = `Select Automatically` in that profile only, with the Eyrie server CA trusted. Launch `https://grafana-eagle.eyrie/d/nest-overview/nest-overview?kiosk&refresh=1m`. Do not use this profile for browsing.
+
+Contour passes TLS through to nginx so a direct Service connection also requires the certificate. Grafana trusts only the loopback proxy, which replaces the identity, strips cookies and allows dashboard queries from the expected origin. The datasource accepts only expressions from the two mounted dashboard ConfigMaps. Review dashboard query changes as changes to this allowlist. Bump `desk/provisioning` when changing inline configuration. Server certificates come from cert-manager.
+
+Check expiry with `certutil -L -d sql:$HOME/.local/share/nest-overview/firefox -n eagle-desk` on Eagle. Rotate before December 2029 or on device replacement. Stop the kiosk, retire the old profile and enclosing nest-overview directory securely, then run `bolt script run files/grafana-eagle/enroll.sh -t eagle` as the normal Bolt operator. Existing enrollment is read-only on rerun. Only the public PEM belongs in client-ca.pem. Merge the new anchor and run `bolt plan run nest::kubernetes::deploy_grafana_eagle`. Verify the rollout, denial without the new identity and live Viewer data before restarting the kiosk. To revoke immediately, withdraw this isolated endpoint; shared Grafana is independent.
