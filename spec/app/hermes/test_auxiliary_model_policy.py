@@ -15,8 +15,8 @@ OWL_DATA = REPO_ROOT / "data/host/owl.yaml"
 
 EXPECTED_PROVIDER = "openai-codex"
 EXPECTED_HELPER_MODEL = "gpt-6-luna"
-EXPECTED_LOCAL_PROVIDER = "custom:llama-qwen"
-EXPECTED_LOCAL_MODEL = "qwen-3.6"
+EXPECTED_LOCAL_PROVIDER = "custom:llm"
+EXPECTED_LOCAL_MODEL = "Qwen4-35B-A3B"
 
 
 def load_yaml(path: Path) -> dict:

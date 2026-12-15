@@ -47,8 +47,8 @@ RSpec.describe 'Hermes main model assignments' do
 
   it 'moves hosted helper routes to GPT-6 Luna while leaving Beryl local' do
     expect(instances.fetch('beryl')).to include(
-      'model_provider' => 'custom:llama-qwen',
-      'model_name' => 'qwen-3.6',
+      'model_provider' => 'custom:llm',
+      'model_name' => 'Qwen4-35B-A3B',
     )
     expect(instances.fetch('star')).not_to have_key('auxiliary_provider')
     expect(instances.fetch('star')).not_to have_key('delegation_provider')
