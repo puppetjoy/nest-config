@@ -13,6 +13,24 @@ IPS = {'eagle': '172.22.4.10', 'kite': '172.22.4.11', 'kestrel': '172.22.4.3'}
 PORT = 42460
 
 
+def loopback_only(host):
+    links = socket.if_nameindex()
+    if links == [(1, 'lo')]:
+        return True
+    # Kestrel creates a dormant fallback tunnel in every new namespace.
+    if host != 'kestrel' or links != [(1, 'lo'), (2, 'sit0')]:
+        return False
+    import json
+    import subprocess
+    def ip(*args):
+        return json.loads(subprocess.check_output(['ip', '-j', *args], timeout=5))
+    tunnel, = ip('-d', 'addr', 'show', 'dev', 'sit0')
+    return (tunnel['ifindex'] == 2 and tunnel['link_type'] == 'sit' and tunnel['netns-immutable']
+            and tunnel['operstate'] == 'DOWN' and 'UP' not in tunnel['flags'] and not tunnel['addr_info']
+            and all(route.get('dev') == 'lo' for family in ('-4', '-6')
+                    for route in ip(family, 'route', 'show', 'table', 'all')))
+
+
 def ticket(permit, nonce):
     if len(nonce) != 32:
         raise ValueError('epoch')
@@ -137,7 +155,7 @@ async def main(deadline, *paths):
     epoch = Epoch([Permit(**json.loads(Path(p).read_text())) for p in paths], bytes.fromhex(nonce))
     if os.geteuid() or not os.path.samefile('/proc/1/ns/net', '/proc/self/ns/net'):
         raise PermissionError('namespace')
-    if socket.if_nameindex() != [(1, 'lo')] or os.path.samefile('/proc/self/ns/net', '/proc/self/fd/8'):
+    if not loopback_only(host) or os.path.samefile('/proc/self/ns/net', '/proc/self/fd/8'):
         raise PermissionError('not loopback-only')
     ctx = tls(host)
     # The launcher creates a fresh root-only directory and PKI per session.

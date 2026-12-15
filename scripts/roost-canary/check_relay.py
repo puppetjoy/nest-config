@@ -103,6 +103,18 @@ async def trial(kind):
 
 if __name__ == '__main__':
     import contextlib
+    import json
+    from unittest.mock import patch
+    tunnel = dict(ifindex=2, link_type='sit', operstate='DOWN', flags=['NOARP'], addr_info=[])
+    tunnel['netns-immutable'] = True
+    with patch('socket.if_nameindex', return_value=[(1, 'lo'), (2, 'sit0')]):
+        assert not relay.loopback_only('kite')
+        for changes, routes, ok in [({}, [], True), ({'flags': ['UP']}, [], False),
+                                    ({'addr_info': [{}]}, [], False), ({'link_type': 'ether'}, [], False),
+                                    ({}, [{'dev': 'sit0'}], False)]:
+            outputs = [json.dumps([tunnel | changes]), '[]', json.dumps(routes)]
+            with patch('subprocess.check_output', side_effect=outputs):
+                assert relay.loopback_only('kestrel') is ok
     relay.IPS.update(eagle='127.0.0.10', kite='127.0.0.11')
     with tempfile.TemporaryDirectory() as root, contextlib.chdir(root):
         credentials()
