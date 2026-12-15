@@ -1,10 +1,30 @@
 # Release-bound Hermes generation retention
 
 `nest::app::hermes::retain_generation` adds explicit durable holds to the existing
-full-home generation helper. Ordinary generation-count retention keeps its newest
-N archives PLUS every held archive. Multiple releases may hold the same archive;
+full-home generation helper. Both retention policies keep every held archive in addition
+to their ordinary recovery points. Multiple releases may hold the same archive;
 removing one hold does not release another. No expiry, background service, restore,
 new capture, pruning invocation or archive deletion is added by this interface.
+
+## Rolling week on Owl
+
+Keep the three-hourly capture schedule. The scheduled writer keeps the newest
+snapshot on each of the last seven successful local dates before the latest
+snapshot date, plus the two most recent successful snapshots overall. That is
+at most nine routine ZIPs, not 56. Budget another full ZIP for publication,
+plus holds, manual checkpoints, exceptions and growth. Do not assume Falcon
+deduplicates repeated content. If a day fails it consumes no slot. Nothing
+expires against wall time, and capture failure does not initiate pruning.
+
+The scheduled set uses the reserved `cron-YYYYMMDDTHH` UTC namespace and the
+snapshot epoch in the verified publication receipt. Dates use America/New_York.
+Receipt checks under `.generation.lock` do not rehash old archives; continue
+independent digest checks and isolated recovery drills. Unrecognized or
+incomplete pairs, including pre-snapshot scheduled receipts, stay on disk
+outside the count. Scheduled captures do not
+prune manual checkpoints. Manual capture retains `retain` published manual
+checkpoints (minimum two); explicit `prune_only` reconciles both policies.
+Release holds always win. Pruning leaves legacy archives alone.
 
 ## Source floor and authority
 

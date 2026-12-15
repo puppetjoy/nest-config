@@ -430,13 +430,14 @@ class HermesBackupGenerationTest(unittest.TestCase):
         self.assertTrue((self.backup_dir / str(first['archive'])).exists())
         self.assertTrue((self.backup_dir / str(second['archive'])).exists())
         self.assertTrue(generation.retain_generation(self.hold_args(first, 'check-hold'))['held'])
+        self.backup('third', 1)
         released = generation.retain_generation(self.hold_args(first, 'release-hold'))
         self.assertFalse(released['held'])
         self.assertFalse(path.exists())
         self.assertTrue((self.backup_dir / str(first['archive'])).exists())
         self.run_helper('prune', '--backup-dir', str(self.backup_dir), '--retain', '1')
         self.assertFalse((self.backup_dir / str(first['archive'])).exists())
-        self.assertEqual(self.call_log.read_text(), 'backup\nbackup\n')
+        self.assertEqual(self.call_log.read_text(), 'backup\nbackup\nbackup\n')
 
     def test_exclusive_hold_locks_use_writable_descriptors_for_nfs(self) -> None:
         receipt = self.backup('nfs-lock')
@@ -601,7 +602,39 @@ class HermesBackupGenerationTest(unittest.TestCase):
                 generation.retain_generation(args)
             self.assertTrue((self.backup_dir / '.generation-hold-fixture-hold.json').exists())
 
-    def test_retention_is_global_generation_count(self) -> None:
+    def test_week_counts_successful_snapshot_dates_and_keeps_latest_pair(self) -> None:
+        manual = self.backup('manual')
+        checkpoints = {}
+        for day, hour in [(day, 17) for day in range(1, 10)] + [(22, 5), (22, 8), (22, 11)]:
+            stamp = datetime(2025, 1, day, hour, tzinfo=timezone.utc)
+            result = self.backup(stamp.strftime('cron-%Y%m%dT%H'), 1, '--no-prune')
+            archive = self.backup_dir / str(result['archive'])
+            receipt = archive.with_suffix('.json')
+            data = json.loads(receipt.read_text())
+            databases = ['state.db', 'kanban/boards/agent-requests/kanban.db',
+                         'kanban/boards/agent-requests-dev/kanban.db',
+                         *(f'profiles/{name}/state.db' for name in PROFILES)]
+            data.update(snapshot_epoch=int(stamp.timestamp()), required_database_members=databases,
+                        verified_ledgers=databases + ['kanban.db', 'shared-state.db'])
+            receipt.write_text(json.dumps(data))
+            checkpoints[day, hour] = archive
+        # An incomplete generation, changed mtime and a long outage cannot advance retention.
+        orphan = self.backup_dir / 'hermes-home-cron-20250201T08.zip'
+        orphan.write_bytes(b'incomplete')
+        checkpoints[1, 17].touch()
+        damaged = checkpoints[22, 11].with_suffix('.json')
+        original = damaged.read_bytes()
+        damaged.write_text('{}')
+        self.assertEqual(generation._prune(self.backup_dir, 1, protect=checkpoints[22, 11]), [])
+        damaged.write_bytes(original)
+        latest = checkpoints[22, 11]
+        removed = generation._prune(self.backup_dir, 1, protect=latest)
+        self.assertEqual(set(removed), {str(checkpoints[key]) for key in [(1, 17), (2, 17), (22, 5)]})
+        self.assertTrue(orphan.exists())
+        self.assertTrue((self.backup_dir / str(manual['archive'])).exists())
+        self.assertEqual(generation._prune(self.backup_dir, 1), [])
+
+    def test_retention_is_manual_generation_count(self) -> None:
         self.backup("checkpoint-1", retain=2)
         self.backup("checkpoint-2", retain=2)
         self.backup("checkpoint-3", retain=2)

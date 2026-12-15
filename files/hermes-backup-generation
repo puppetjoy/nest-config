@@ -18,6 +18,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 GENERATION_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -177,23 +178,87 @@ def _generation_archives(backup_dir: Path) -> list[Path]:
     return sorted(archives, key=lambda path: (path.stat().st_mtime_ns, path.name), reverse=True)
 
 
+def _published_receipt(archive: Path) -> dict | None:
+    # Only native committed pairs are eligible. Never count a partial upload,
+    # unknown format or unsafe leaf against the recovery floor.
+    receipt = _metadata_for(archive)
+    try:
+        for path in (archive, receipt):
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size == 0):
+                return None
+        data = json.loads(receipt.read_bytes(), object_pairs_hook=_unique_fields)
+        if (not isinstance(data, dict) or data.get('format') != 'full-hermes-home-v1'
+                or data.get('verified') is not True or data.get('archive') != archive.name
+                or data.get('checkpoint') != ARCHIVE_RE.fullmatch(archive.name).group(1)
+                or data.get('required_shared') != list(REQUIRED_SHARED)
+                or data.get('verified_by') != 'local full CRC, SHA256 transfer readback and atomic publication'
+                or not isinstance(data['required_profiles'], list)
+                or not set(DEFAULT_PROFILES) <= set(data['required_profiles'])
+                or type(data['bytes']) is not int or data['bytes'] != archive.stat().st_size
+                or type(data['members']) is not int or data['members'] <= 0
+                or not re.fullmatch('[0-9a-f]{64}', data['sha256'])):
+            return None
+        published = datetime.strptime(data['created_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        if published > datetime.now(timezone.utc):
+            return None
+        if data['checkpoint'].startswith('cron-'):
+            epoch = data['snapshot_epoch']
+            required = {'state.db', 'kanban.db', 'shared-state.db', 'kanban/boards/agent-requests/kanban.db',
+                        'kanban/boards/agent-requests-dev/kanban.db',
+                        *(f'profiles/{profile}/state.db' for profile in DEFAULT_PROFILES)}
+            if (type(epoch) is not int or not 0 < epoch <= published.timestamp()
+                    or data['checkpoint'] != time.strftime('cron-%Y%m%dT%H', time.gmtime(epoch))
+                    or not isinstance(data['verified_ledgers'], list)
+                    or not isinstance(data['required_database_members'], list)
+                    or not required <= set(data['verified_ledgers'])
+                    or not required - {'kanban.db', 'shared-state.db'} <= set(data['required_database_members'])):
+                return None
+        return data
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _prune(backup_dir: Path, retain: int, protect: Path | None = None) -> list[str]:
     if retain < 1:
-        raise ValueError("retain must be at least 1")
-    archives = _generation_archives(backup_dir)
-    # Validate every hold before deleting anything. A damaged or dangling hold
-    # is an operator-visible refusal, never permission to prune its generation.
-    keep = set(archives[:retain]) | _held_archives(backup_dir)
+        raise ValueError('retain must be at least 1')
+    keep = _held_archives(backup_dir)
+    scheduled = {}
+    manual = []
+    for archive in _generation_archives(backup_dir):
+        data = _published_receipt(archive)
+        if data is None:
+            continue
+        if data['checkpoint'].startswith('cron-'):
+            scheduled[archive] = data['snapshot_epoch']
+        elif protect is None or not protect.name.startswith('hermes-home-cron-'):
+            manual.append(archive)
+
+    # A manual capture cannot advance the scheduled window, or vice versa.
+    # Count successful local snapshot dates, not elapsed time or ZIP mtimes.
     if protect is not None:
         keep.add(protect)
-    removed: list[str] = []
-    for archive in archives:
-        if archive in keep:
-            continue
-        metadata = _metadata_for(archive)
-        archive.unlink()
-        metadata.unlink(missing_ok=True)
-        removed.append(str(archive))
+        if protect not in scheduled:
+            scheduled.clear()
+    ordered = sorted(scheduled, key=scheduled.__getitem__, reverse=True)
+    keep.update(ordered[:2])
+    days = set()
+    local_zone = ZoneInfo('America/New_York')
+    for archive in ordered:
+        day = datetime.fromtimestamp(scheduled[archive], local_zone).date()
+        if day not in days and len(days) < 8:  # current day and seven prior successful dates
+            days.add(day)
+            keep.add(archive)
+    keep.update(manual[:max(2, retain)])
+    removed = []
+    for archive in ordered + manual:
+        if archive not in keep:
+            archive.unlink()
+            _metadata_for(archive).unlink()
+            removed.append(str(archive))
+    if removed:
+        _sync_directory(backup_dir)
     return removed
 
 
