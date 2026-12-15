@@ -19,6 +19,26 @@ import registration as r
 for name in ('getinfo','registrar-amd64'):
     shutil.copy('build/roost-bin/'+name,base/name)
 import worker as transport
+from unittest.mock import patch
+import errno
+transport.check_mounts('/proc/self')
+pid = os.fork()
+if not pid:
+    os._exit(0)
+try:
+    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    transport.check_mounts(f'/proc/{pid}')
+finally:
+    os.waitpid(pid, 0)
+for content, error in [(b'1 2 43:480 / /mnt', PermissionError),
+                       (OSError(errno.EINVAL, 'bad mountinfo'), OSError)]:
+    with patch.object(Path, 'read_bytes', side_effect=[content, b'1 (test) S 0']):
+        try:
+            transport.check_mounts('/proc/self')
+        except error:
+            pass
+        else:
+            raise AssertionError('unsafe mount scan accepted')
 import array, lifecycle,transfer as t
 os.chroot(base);os.chdir('/');os.umask(0o077)
 Path(r.PLUGIN).parent.mkdir(parents=True);Path(r.REGISTRY).mkdir()
