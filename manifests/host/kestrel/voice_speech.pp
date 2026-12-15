@@ -4,7 +4,7 @@ class nest::host::kestrel::voice_speech {
   apache::mod { 'authz_host': }
 
   nest::lib::container { 'voice-speech':
-    image   => 'registry.gitlab.joyfullee.me/nest/tools/voice-speech@sha256:f066a56bdd90fa542d4e9d65c49cdc7476d409f46a4b18d04e5a2c0428317283',
+    image   => 'registry.gitlab.joyfullee.me/nest/tools/voice-speech@sha256:80ecea5a10c653a76e62c8ae4d20be4a2b1e38a839a5337f60e87c781818ca3a',
     devices => ['/dev/dri/renderD128'],
     publish => ['127.0.0.1:18090:8090'],
     tmpfs   => ['/tmp:rw,nosuid,nodev,mode=1777,size=1g'],
