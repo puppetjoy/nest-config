@@ -45,7 +45,7 @@ resources:
         MAX_RTF = float(os.environ.get('MAX_RTF', '1.0'))
         PROMPT = os.environ.get(
             'ROUNDTRIP_PROMPT',
-            'Joy—voice speech monitor. Talon and Star use voice-speech. Request recorded and task recorded.',
+            'Talon and Star use voice speech to send a message to Joy. Your request has been recorded.',
         )
         STT_MODEL = os.environ.get('STT_MODEL', 'whisper-large-v3-turbo')
         STT_PROMPT = os.environ.get('STT_PROMPT', 'Talon Star Eyrie KubeCM voice-speech Kokoro')
