@@ -1,0 +1,21 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  backup: {}
+  restore: {}
+
+  bucket-class:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClass
+    metadata:
+      name: roost-s3-test
+    driverName: roost-test.objectstorage.k8s.io
+    deletionPolicy: Retain
+  access-class:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccessClass
+    metadata:
+      name: roost-s3-test
+    driverName: roost-test.objectstorage.k8s.io
+    authenticationType: Key
