@@ -26,6 +26,9 @@ token_service: 'Container registry'
     effect: NoSchedule
 
 resources:
+  # Rebuild from source after seeding the standalone bootstrap images.
+  backup: {}
+  restore: {}
   registry_auths: {}
 
   certs:

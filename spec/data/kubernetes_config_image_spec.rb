@@ -8,7 +8,7 @@ RSpec.describe 'Kubernetes config image references' do
   let(:honcho_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/honcho.yaml')) }
   let(:monitoring_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/kube-prometheus-stack.yaml')) }
   let(:monitoring_values) { YAML.safe_load(monitoring_yaml, aliases: true).fetch('values').fetch('kube-state-metrics') }
-  let(:registry_yaml) { File.read(File.join(repo_root, 'data/kubernetes/service/registry.yaml')) }
+  let(:registry_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/registry.yaml')) }
   let(:ci_yaml) { File.read(File.join(repo_root, '.gitlab-ci.yml')) }
 
   it 'defines the Nest config image with an explicit tag' do
@@ -42,31 +42,16 @@ RSpec.describe 'Kubernetes config image references' do
     expect(honcho_yaml).not_to match(%r{^  backup:\n    apiVersion:})
   end
 
-  it 'gives registry backup and restore separate nonoverlapping maximum windows' do
-    registry = YAML.safe_load(registry_yaml)
-    backup_deadline_minutes = registry.fetch('backup_job_active_deadline_seconds') / 60
-    restore_deadline_minutes = registry.fetch('restore_job_active_deadline_seconds') / 60
-    expand_hours = ->(schedule) do
-      range, step = schedule.split[1].split('/')
-      first, last = range.split('-').map(&:to_i)
-      (first..last).step(step.to_i).to_a
+  it 'opts the standalone registry out of inherited full backups and restores' do
+    expect(YAML.safe_load(registry_yaml, aliases: true).fetch('resources')).to include('backup' => {}, 'restore' => {})
+  end
+
+  it 'covers pinned Eyrie images in the offline bootstrap set' do
+    images = File.readlines(File.join(repo_root, 'files/registry-bootstrap.images')).map { |line| line.split.first }
+    pins = Dir[File.join(repo_root, 'data/kubernetes/app/**/*.yaml')].flat_map do |path|
+      File.read(path).scan(%r{registry\.eyrie/[\w./-]+@sha256:[a-f0-9]{64}})
     end
-
-    expect(registry.fetch('backup_schedule')).to eq('0 2-20/6 * * *')
-    expect(registry.fetch('restore_schedule')).to eq('0 5-23/6 * * *')
-    expect(backup_deadline_minutes).to eq(165)
-    expect(restore_deadline_minutes).to eq(165)
-
-    events = expand_hours.call(registry.fetch('backup_schedule')).map { |hour| [hour * 60, backup_deadline_minutes] }
-    events += expand_hours.call(registry.fetch('restore_schedule')).map { |hour| [hour * 60, restore_deadline_minutes] }
-    events.sort_by!(&:first)
-    windows = events.each_with_index.map do |(start, deadline), index|
-      next_start = events[(index + 1) % events.length].first
-      next_start += 24 * 60 if index == events.length - 1
-      [deadline, next_start - start]
-    end
-
-    expect(windows).to all(satisfy { |deadline, available| deadline < available })
+    expect(pins - images).to be_empty
   end
 
   it 'bounds restores and allows services to override complete backup and restore schedules' do

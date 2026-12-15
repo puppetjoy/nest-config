@@ -20,6 +20,64 @@ resources:
     metadata: {name: backup-health, namespace: monitoring}
     binaryData:
       observer.py: "%{nest::service::backup_health::encoded}"
+      registry-bootstrap.sh: "%{nest::service::backup_health::bootstrap}"
+      registry-bootstrap.images: "%{nest::service::backup_health::images}"
+      registry-bootstrap.md: "%{nest::service::backup_health::runbook}"
+  registry_bootstrap:
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata: {name: registry-bootstrap, namespace: monitoring}
+    spec:
+      schedule: '23 */6 * * *'
+      timeZone: UTC
+      concurrencyPolicy: Forbid
+      startingDeadlineSeconds: 300
+      successfulJobsHistoryLimit: 2
+      failedJobsHistoryLimit: 2
+      jobTemplate:
+        spec:
+          activeDeadlineSeconds: 10800
+          backoffLimit: 0
+          template:
+            spec:
+              automountServiceAccountToken: false
+              restartPolicy: Never
+              nodeSelector: {kubernetes.io/hostname: falcon}
+              tolerations:
+              - key: node-role.kubernetes.io/workstation
+                operator: Exists
+                effect: NoSchedule
+              containers:
+              - name: refresh
+                image: quay.io/skopeo/stable@sha256:af4f4c401fa480b83d92e3aea873b944a4a79b357fadebf89c59f0f8cc1aef0b
+                command: [/bin/bash, /code/registry-bootstrap.sh]
+                env:
+                - {name: SSL_CERT_FILE, value: /ca.crt}
+                - {name: TMPDIR, value: /tmp}
+                securityContext:
+                  runAsUser: 0
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities: {drop: [ALL]}
+                  seccompProfile: {type: RuntimeDefault}
+                resources:
+                  requests: {memory: 128Mi, cpu: 100m, ephemeral-storage: 32Gi}
+                  limits: {memory: 1Gi, ephemeral-storage: 48Gi}
+                volumeMounts:
+                - {name: code, mountPath: /code, readOnly: true}
+                - {name: trust, mountPath: /ca.crt, readOnly: true}
+                - {name: work, mountPath: /tmp}
+                - {name: work, mountPath: /var/tmp}
+                - {name: kit, mountPath: /kit}
+              volumes:
+              - name: code
+                configMap: {name: backup-health}
+              - name: trust
+                hostPath: {path: /etc/ssl/certs/ca-certificates.crt, type: File}
+              - name: work
+                emptyDir: {sizeLimit: 48Gi}
+              - name: kit
+                hostPath: {path: /nest/backup/registry-bootstrap, type: DirectoryOrCreate}
   joyride_expiry_code:
     apiVersion: v1
     kind: ConfigMap
@@ -85,6 +143,9 @@ resources:
     kind: ClusterRole
     metadata: {name: nest-backup-health}
     rules:
+    - apiGroups: [apps]
+      resources: [deployments, statefulsets, daemonsets]
+      verbs: [list]
     - apiGroups: [batch]
       resources: [jobs, cronjobs]
       verbs: [list]
@@ -162,7 +223,7 @@ resources:
               mountPath: /nest/backup/media
               readOnly: true
             - name: registry
-              mountPath: /nest/backup/registry
+              mountPath: /nest/backup/registry-bootstrap
               readOnly: true
             - name: hermes
               mountPath: /nest/backup/hermes
@@ -197,8 +258,8 @@ resources:
               type: Directory
           - name: registry
             hostPath:
-              path: /nest/backup/registry
-              type: Directory
+              path: /nest/backup/registry-bootstrap
+              type: DirectoryOrCreate
           - name: hermes
             hostPath:
               path: /nest/backup/hermes
@@ -266,6 +327,14 @@ resources:
             max by (producer, reason) (nest_backup_state{namespace="monitoring",reason!="healthy"})
               or on (producer) label_replace(0 * nest_backup:repeated_failure + 1, "reason", "repeated_failure", "producer", ".+")
               or on (producer) max by (producer, reason) (nest_backup_state{namespace="monitoring",reason="healthy"})
+        - alert: NestBackupRegistryBootstrap
+          expr: absent(nest_backup_registry_bootstrap) or nest_backup_registry_bootstrap != 1
+          for: 15m
+          labels: {severity: critical, route: nest-backup}
+          annotations:
+            summary: Registry bootstrap coverage is missing, invalid or outdated
+            description: Check Falcon's kit, required digests and the last monitoring/registry-bootstrap checksum run.
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupObserverUnavailable
           expr: absent(nest_backup_scan_seconds) or time() - max(nest_backup_scan_seconds) > 1200 or absent(nest_backup_expected) or (max by (producer) (nest_backup_expected) unless on (producer) nest_backup_state)
           for: 10m

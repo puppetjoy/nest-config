@@ -58,7 +58,7 @@ Restore drills remain necessary.
 | default/bitwarden | 3h | 120m | SQL |
 | default/gitlab | 3h | 120m | latest link promotion, tar and secrets |
 | default/puppet | 3h | 120m | metadata, dump and SSL |
-| default/registry | 6h | 165m | current, completion ID and blob tree |
+| monitoring/registry-bootstrap | 6h | 180m | current OCI set, required references and fresh checksums |
 | joyride/joyride and test/joyride-test | 3h | 60m | receipt plus tar or manifest and object sizes |
 | media/media | 24h | 120m | media config tar.zst |
 | default and test/gitlab-cnpg | 24h | 180m | owned completed Backup plus Barman recovery window |
@@ -71,7 +71,7 @@ Check owner UID, maintenance, capacity and actual lock owners before clearing
 any blocker. Do not resume a stale Job or duplicate a controller catch-up.
 
 Weekly budgets in `POLICY` compare allocated file blocks to their rolling
-minimum. They are not pool accounting (especially registry block clones).
+minimum. They are not pool accounting.
 Watch available space separately. GitLab Barman keeps a seven-day recovery
 window, including the preceding base backup needed to reach the cutoff and
 its WAL. Alert above ten days, allowing three daily cycles for the preceding
@@ -104,6 +104,26 @@ Run `python3 -B spec/files/test_backup_health.py` for scheduler and destination
 controls. For a routing drill use one short-lived, clearly labeled NestBackup
 canary with `route=nest-backup`, verify delivery and resolution, and check
 relay acceptance. Do not simulate failure by moving backups or stopping jobs.
+
+## Standalone Eyrie registry
+
+There is no full capture or TEST mirror restore. Falcon holds only the
+[offline kit](../files/registry-bootstrap.md) in `/nest/backup/registry-bootstrap`.
+`monitoring/registry-bootstrap` verifies all checksums every six hours, resolves
+mutable tags and stages changed OCI archives on local disk before switching
+`current`. Unchanged archives are hard-linked across the switch. Only the
+verification stamp changes on an unchanged run. No registry push credentials
+are mounted. Treat the kit like private source; copy under shared `.lock`.
+
+`nest_backup_registry_bootstrap` must be 1. Check the CronJob, its latest
+logs, `verified` (nine-hour limit), and `sha256sum -c SHA256SUMS` in the
+selected directory. A missing controller reference, changed pin, failed
+checksum or suspended verifier is not coverage. Update
+`files/registry-bootstrap.images` with new host/CI and controller references,
+including the GitLab Workhorse version and all required Linux platforms.
+Refresh before cutover and drill the new set before retiring old requirements.
+Do not run full captures. On damage preserve the current set, repair from
+verified media or re-stage separately; don't edit checksums to clear alerts.
 
 ## Reading the [backup dashboard](https://grafana.eyrie/d/nest-backup/backup-health)
 
