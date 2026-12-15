@@ -4,4 +4,5 @@ class nest::service::backup_health {
   $script = file('nest/backup-health.py')
   $encoded = base64('encode', $script)
   $digest = sha256($script)
+  $expiry = base64('encode', file('nest/joyride-expiry.py'))
 }

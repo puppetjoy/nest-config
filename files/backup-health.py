@@ -172,6 +172,22 @@ def cadence(expression):
     return interval
 
 
+def expiry_overdue(d, schedules, now):
+    worker = next((s for s in schedules if s['metadata']['namespace'] == 'monitoring' and
+                   s['metadata']['name'] == 'joyride-expiry'), None)
+    if (not worker or worker['spec'].get('suspend') or
+            now - stamp(worker.get('status', {}).get('lastSuccessfulTime')) > 4 * 3600):
+        return True
+    holds = json.loads((d / 'holds.json').read_bytes())
+    if not isinstance(holds, list) or any(d.glob('*.expiring')):
+        return True
+    for receipt in sorted(d.glob('*.complete.json'), reverse=True)[2:]:
+        stem = receipt.name.removesuffix('.complete.json')
+        if now - stamp(stem[:16]) > 7 * 86400 and not any(stem + ext in holds for ext in ('.tar', '.manifest.json')):
+            return True
+    return False
+
+
 def generations(name, d):
     # Count candidates by format, not verified recovery points. Never walk
     # payload trees for this gauge. Fixed-name destinations have no history.
@@ -244,7 +260,7 @@ def collect(history, storage):
                         first = stamp(window.get('firstRecoverabilityPoint'))
                         if first and publication:
                             metrics['recovery_window_seconds'] = publication - first
-                        if not parked and publication and publication - first > 17 * 86400:
+                        if not parked and first and publication and publication - first > 17 * 86400:
                             rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
             else:
                 d = ROOT / name
@@ -256,8 +272,12 @@ def collect(history, storage):
                 counts = generations(name, d)
                 for kind, count in counts.items():
                     rows.append(f'nest_backup_generations{{{label},format="{kind}"}} {count}')
-                if name == 'joyride' and (counts['tar'] > 26 or counts['manifest'] > 32):
-                    rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
+                if name in ('joyride', 'joyride-test'):
+                    try:
+                        overdue = expiry_overdue(d, items('batch/v1/cronjobs'), now)
+                    except (OSError, ValueError, TypeError, KeyError):
+                        overdue = True
+                    metrics['retention_overdue'] = int(overdue)
                 try:
                     publication = published(name, d)
                 except (FileNotFoundError, ValueError, KeyError, TypeError):
