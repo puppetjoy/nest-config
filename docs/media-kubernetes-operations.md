@@ -145,12 +145,21 @@ service-identity create/remove and actual segment throughput after replacement.
 The daily `media-backup` CronJob runs `nest::eyrie::media::backup`. It resolves
 and verifies the exact retained ZFS PV handles, then uses inventory-backed Bolt
 with escalation on Falcon. The task atomically snapshots the five config
-filesystems, including databases/WALs, archives each complete snapshot without
+filesystems, including databases/WALs, archives each snapshot without
 following symlinks, stages on local `/var/tmp`, validates compression, and
 publishes to direct `/nest/backup/media` with mode 0600. It reads the published
 archive back and retains two normal backup generations. Failed snapshot sets
 are preserved and block subsequent capture until reconciled, bounding failure
 accumulation. Migration rollback snapshots are never selected for cleanup.
+
+[Plex permits omitting Cache on Linux](https://support.plex.tv/articles/201539237-backing-up-plex-media-server-data/).
+We omit only single-link regular JPEG and PNG derivatives under Plex's
+`Library/Application Support/Plex Media Server/Cache/PhotoTranscoder` with a
+40-character lowercase hex stem and matching two-character shard. Plex can
+resize artwork again on demand. Restore normally; expect a cold image cache.
+Keep the rest of Cache, all Metadata and Media (including chapter images),
+preferences, and the other applications intact. `plex_photo_bytes_omitted`
+counts uncompressed snapshot payload, not compressed archive savings.
 
 Downloads are not archived wholesale; the old downloads source and cutover
 snapshot remain the migration rollback, while configuration backups protect
