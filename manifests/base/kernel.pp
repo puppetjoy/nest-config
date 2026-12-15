@@ -57,6 +57,13 @@ class nest::base::kernel {
     notify      => Class['nest::base::dracut'],
   }
 
+  # A scheduled run may already have converged .config without compiling.
+  if $facts['build'] == 'kernel' and $facts['force_kernel_build'] {
+    notify { 'forcing-kernel-build':
+      notify => Exec['kernel-build'],
+    }
+  }
+
   # Sources w/o config, just like a provided package
   file_line { 'package.provided-kernel':
     path    => '/etc/portage/profile/package.provided',
