@@ -7,7 +7,7 @@ backend_port: 9137
 
 plan_base: 'nest::app::hermes'
 node_role: compute
-backup_config_image: 'registry.eyrie/nest/config/main@sha256:f8ca12632667969db93617ac725e4f76e1a03eaa454225b4e736c883d86e7cf7'
+backup_config_image: 'registry.eyrie/nest/config/main@sha256:814f29c119248106e3b1c87c3a8a4ee8ab01544a51e207c0e96cc2b309c7798a'
 
 .affinity: &affinity
   nodeAffinity:
