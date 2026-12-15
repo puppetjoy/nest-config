@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,27 @@ DEST = Path("/nest/backup/media")
 
 def run(argv):
     return subprocess.check_output(argv, text=True).strip()
+
+
+def photo_exclusions(root, output):
+    # Walk only Plex's known cache layout, never through a snapshot symlink.
+    cache = root
+    for part in ("Library", "Application Support", "Plex Media Server", "Cache", "PhotoTranscoder"):
+        cache /= part
+        if cache.is_symlink() or not cache.is_dir():
+            return 0
+    omitted = 0
+    for shard in cache.iterdir():
+        if not re.fullmatch("[0-9a-f]{2}", shard.name) or shard.is_symlink() or not shard.is_dir():
+            continue
+        for image in shard.iterdir():
+            if not re.fullmatch(shard.name + r"[0-9a-f]{38}\.(?:jpe?g|png)", image.name):
+                continue
+            info = image.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                output.write(f"./{image.relative_to(root)}\n")
+                omitted += info.st_size
+    return omitted
 
 
 def backup(volumes):
@@ -59,6 +81,7 @@ def backup(volumes):
     # Failure preserves this bounded snapshot set for diagnosis, not automatic deletion.
     with tempfile.TemporaryDirectory(prefix="media-backup-", dir="/var/tmp") as tmp:
         staging = Path(tmp)
+        omitted = 0
         for app, ds in datasets.items():
             mount = run(["zfs", "get", "-H", "-o", "value", "mountpoint", ds])
             if mount == "legacy":
@@ -66,7 +89,13 @@ def backup(volumes):
             root = Path(mount) / ".zfs" / "snapshot" / snap
             if not root.is_dir():
                 raise ValueError("Snapshot path is unavailable")
-            run(["tar", "--acls", "--xattrs", "--numeric-owner", "-cf", str(staging / (app + ".tar")), "-C", str(root), "."])
+            options = []
+            if app == "plex":
+                exclusions = staging / "photo-exclusions"
+                with exclusions.open("w", encoding="ascii") as output:
+                    omitted = photo_exclusions(root, output)
+                options = ["--anchored", "--no-wildcards", "--exclude-from", str(exclusions)]
+            run(["tar", "--acls", "--xattrs", "--numeric-owner", *options, "-cf", str(staging / (app + ".tar")), "-C", str(root), "."])
         run(["tar", "-cf", str(staging / "config.tar"), "-C", str(staging), *[app + ".tar" for app in APPS]])
         for app in APPS:
             (staging / (app + ".tar")).unlink()
@@ -86,7 +115,8 @@ def backup(volumes):
     previous = sorted(p for p in DEST.glob("media-config-*.tar.zst") if re.fullmatch(r"media-config-\d{8}T\d{6}Z\.tar\.zst", p.name))
     for expired in previous[:-2]:
         expired.unlink()
-    return {"archive": str(final), "datasets": len(datasets), "consistency": "atomic ZFS snapshot with SQLite WAL", "retained_generations": min(len(previous), 2)}
+    return {"archive": str(final), "datasets": len(datasets), "consistency": "atomic ZFS snapshot with SQLite WAL",
+            "retained_generations": min(len(previous), 2), "plex_photo_bytes_omitted": omitted}
 
 
 def main():

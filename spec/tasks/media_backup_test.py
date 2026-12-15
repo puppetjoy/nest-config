@@ -34,6 +34,13 @@ class MediaBackupTests(unittest.TestCase):
             mounts = {BACKUP.POOL + "/" + uid: root / app for app, uid in volumes.items()}
             snapshots = []
             destroyed = []
+            server = Path("Library/Application Support/Plex Media Server")
+            photo = server / "Cache/PhotoTranscoder/ab"
+            derivative = photo / ("ab" * 20 + ".jpg")
+            keep = [server / "Preferences.xml", server / "Metadata/custom.jpg",
+                    server / "Media/localhost/Contents/Chapters/chapter1.jpg",
+                    photo / "custom.jpg", photo / ("cd" * 20 + ".jpg"),
+                    Path("other") / derivative, server / "Cache/CloudAccount.dat"]
             original_temporary_directory = tempfile.TemporaryDirectory
             real_run = BACKUP.run
 
@@ -50,11 +57,17 @@ class MediaBackupTests(unittest.TestCase):
                             ds, name = snapshot.split("@")
                             path = mounts[ds] / ".zfs" / "snapshot" / name
                             path.mkdir(parents=True)
+                            for relative in [derivative, *keep]:
+                                (path / relative).parent.mkdir(parents=True, exist_ok=True)
+                                (path / relative).write_bytes(b"fixture")
+                            (path / photo / ("ab" * 20 + ".png")).symlink_to("custom.jpg")
                             db = sqlite3.connect(path / "app.db")
+                            self.addCleanup(db.close)
+                            db.execute("pragma journal_mode=wal")
                             db.execute("create table preserved (value text)")
                             db.execute("insert into preserved values ('identity preserved')")
                             db.commit()
-                            db.close()
+
                             (path / "link").symlink_to("app.db")
                         return ""
                     if argv[1] == "destroy":
@@ -67,7 +80,21 @@ class MediaBackupTests(unittest.TestCase):
 
             with mock.patch.object(BACKUP, "DEST", root / "backup"), mock.patch.object(BACKUP, "run", command), mock.patch.object(BACKUP.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(10 ** 12, 0, 10 ** 12)), mock.patch.object(BACKUP.tempfile, "TemporaryDirectory", side_effect=lambda **kw: original_temporary_directory(prefix=kw.get("prefix"), dir=root)):
                 result = BACKUP.backup(volumes)
+                archive = Path(result["archive"])
+                older = archive.with_name("media-config-20000101T000000Z.tar.zst")
+                prior = archive.with_name("media-config-20000102T000000Z.tar.zst")
+                shutil.copyfile(archive, older)
+                archive.rename(prior)
+                for mount in mounts.values():
+                    (mount / ".zfs").rename(mount / "old-snapshots")
+                snapshots.clear()
+                destroyed.clear()
+                result = BACKUP.backup(volumes)
+                self.assertEqual(result["retained_generations"], 2)
+                self.assertFalse(older.exists())
+                self.assertTrue(prior.is_file())
             self.assertEqual(len(snapshots), 5)
+            self.assertEqual(result["plex_photo_bytes_omitted"], len(b"fixture"))
             self.assertEqual(destroyed, snapshots)
             self.assertEqual(len({s.split("@")[1] for s in snapshots}), 1)
             archive = Path(result["archive"])
@@ -84,6 +111,11 @@ class MediaBackupTests(unittest.TestCase):
                 target.mkdir()
                 with tarfile.open(restored / (app + ".tar")) as tar:
                     tar.extractall(target, filter="data")
+                self.assertEqual((target / derivative).exists(), app != "plex")
+                self.assertTrue((target / photo / ("ab" * 20 + ".png")).is_symlink())
+                for relative in keep:
+                    self.assertEqual((target / relative).read_bytes(), b"fixture")
+                self.assertGreater((target / "app.db-wal").stat().st_size, 0)
                 self.assertTrue((target / "link").is_symlink())
                 db = sqlite3.connect(target / "app.db")
                 self.assertEqual(db.execute("pragma integrity_check").fetchone()[0], "ok")
