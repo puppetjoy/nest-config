@@ -205,7 +205,9 @@ def measure(storage):
     # Directory walks (particularly cloned registry generations) can take
     # minutes on cold disks. Never delay the publication/scheduler poll.
     while True:
-        for name, (_, _, _, budget) in POLICY.items():
+        # Walk the largest clone tree last so a cold scan cannot hide other producers.
+        for name in sorted(POLICY, key=lambda key: key == 'registry'):
+            budget = POLICY[name][3]
             if not budget:
                 continue
             try:
@@ -260,7 +262,7 @@ def collect(history, storage):
                         first = stamp(window.get('firstRecoverabilityPoint'))
                         if first and publication:
                             metrics['recovery_window_seconds'] = publication - first
-                        if not parked and first and publication and publication - first > 17 * 86400:
+                        if not parked and first and publication and publication - first > 10 * 86400:
                             rows.append(f'nest_backup_retention_overdue{{{label}}} 1')
             else:
                 d = ROOT / name

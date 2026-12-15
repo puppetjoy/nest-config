@@ -60,6 +60,15 @@ class BackupHealth(unittest.TestCase):
         self.schedule['status']['lastSuccessfulTime'] = ago(60)
         self.assertEqual(self.check(), 'healthy')
 
+    def test_database_needs_owned_completion_and_destination(self):
+        self.schedule['status'] = {'lastScheduleTime': ago(30)}
+        self.assertEqual(self.check(db=True), 'missing')
+        self.job['status'] = {'phase': 'completed', 'stoppedAt': ago(60)}
+        self.assertEqual(self.check([self.job], db=True, publication=0), 'missing')
+        self.assertEqual(self.check([self.job], db=True), 'healthy')
+        self.job['metadata']['ownerReferences'][0]['uid'] = 'other'
+        self.assertEqual(self.check([self.job], db=True), 'missing')
+
     def test_schedule_drift(self):
         for expression, hours in [('12 */3 * * *', 3), ('0 2-20/6 * * *', 6), ('31 5 * * *', 24)]:
             self.assertEqual(health['cadence'](expression), hours)

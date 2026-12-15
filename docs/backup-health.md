@@ -74,7 +74,8 @@ Weekly budgets in `POLICY` compare allocated file blocks to their rolling
 minimum. They are not pool accounting (especially registry block clones).
 Watch available space separately. GitLab Barman keeps a seven-day recovery
 window, including the preceding base backup needed to reach the cutoff and
-its WAL. While TEST is parked, check the hibernation condition, suspended
+its WAL. Alert above ten days, allowing three daily cycles for the preceding
+base and cleanup. While TEST is parked, check the hibernation condition, suspended
 schedule and saved resume intent rather than the last schedule timestamp.
 After a normal wake, verify plugin discovery, archiving and the next scheduled
 backup against the TEST ObjectStore before declaring coverage current.
