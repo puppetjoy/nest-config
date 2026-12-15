@@ -1,6 +1,45 @@
 class nest::base::fs {
+  $iscsi_client = $nest::kernel_config['CONFIG_ISCSI_TCP'] in ['y', 'Y', 'm']
+  $iscsi_target = $nest::kernel_config['CONFIG_ISCSI_TARGET'] in ['y', 'Y', 'm']
+  $nfs_gss = $nest::kernel_config['CONFIG_RPCSEC_GSS_KRB5_ENCTYPES_AES_SHA2'] in ['y', 'Y']
+  $nfs_use = $nfs_gss ? {
+    true    => 'kerberos',
+    default => undef,
+  }
+
   nest::lib::package { 'net-fs/nfs-utils':
     ensure => installed,
+    use    => $nfs_use,
+    tag    => 'storage_gss',
+  }
+
+  if $iscsi_client {
+    nest::lib::package { 'sys-block/open-iscsi':
+      ensure => installed,
+      use    => 'tcp',
+      tag    => 'storage_transport',
+    }
+  }
+
+  if $iscsi_target {
+    nest::lib::package { 'sys-block/targetcli-fb':
+      ensure => installed,
+      tag    => 'storage_transport',
+    }
+  }
+
+  if $iscsi_client or $iscsi_target {
+    nest::lib::package { 'net-vpn/wireguard-tools':
+      ensure => installed,
+      use    => '-wg-quick',
+      tag    => 'storage_transport',
+    }
+
+    nest::lib::package { 'sys-block/fio':
+      ensure => installed,
+      use    => 'aio -gtk',
+      tag    => 'storage_transport',
+    }
   }
 
   if $nest::fileserver {
