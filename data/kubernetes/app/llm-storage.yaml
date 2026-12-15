@@ -1,0 +1,40 @@
+---
+# Durable storage release. Keep both original claim identities across workload changes.
+cache_size: 320Gi
+storage_class: owl-crypt
+
+resources:
+  backup: {}
+  restore: {}
+  registry_auths: {}
+
+  storage:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: "%{nest::kubernetes::service}-cache"
+      annotations:
+        helm.sh/resource-policy: keep
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: "%{lookup('cache_size')}"
+      storageClassName: "%{lookup('storage_class')}"
+
+  gufo-cache:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: "%{nest::kubernetes::service}-gufo"
+      namespace: "%{nest::kubernetes::namespace}"
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 72Gi
+      storageClassName: "%{lookup('storage_class')}"

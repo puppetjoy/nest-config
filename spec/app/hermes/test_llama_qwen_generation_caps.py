@@ -8,8 +8,8 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-LLAMA_APP = REPO_ROOT / "data/kubernetes/app/llama-server.yaml"
-LLAMA_SERVICE = REPO_ROOT / "data/kubernetes/service/llama-qwen.yaml"
+LLAMA_APP = REPO_ROOT / "data/kubernetes/app/llm.yaml"
+LLAMA_SERVICE = REPO_ROOT / "data/kubernetes/service/llm.yaml"
 OWL_DATA = REPO_ROOT / "data/host/owl.yaml"
 HERMES_LIB = REPO_ROOT / "manifests/lib/hermes.pp"
 HERMES_CONFIG = REPO_ROOT / "manifests/app/hermes/config.pp"
@@ -53,7 +53,7 @@ def test_gufo_uses_split_q8_with_native_mtp_and_vision() -> None:
     assert args[args.index("--mmproj") + 1] == "/cache/%{lookup('mmproj_file')}"
     assert "--sessions" in args and service["parallel_requests"] == "2"
     assert "--context" in args and service["ctx_size"] == "262144"
-    assert {"llama-qwen", "qwen-3.6"} <= set(args)
+    assert [args[i + 1] for i, arg in enumerate(args) if arg == "--served-model-name"] == ["Qwen4-35B-A3B"]
 
 
 def test_beryl_local_qwen_model_has_output_cap() -> None:

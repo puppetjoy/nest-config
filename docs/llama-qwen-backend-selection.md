@@ -1,4 +1,7 @@
-# llama-qwen backend selection and comparison
+# llama-qwen backend selection and comparison (historical)
+
+> This describes the retired llama.cpp deployment, not current operations.
+> See [the Gufo service](llm.md) for the active endpoint and settings.
 
 `ai/llama-qwen` uses the Nest `llama.cpp:zen5` tool image.  The zen5 image
 builds two explicit server binaries from the same pinned llama.cpp revision:

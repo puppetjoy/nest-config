@@ -604,7 +604,7 @@ resources:
       labels:
         app: "%{lookup('honcho_llm_limiter_service')}"
         component: qwen-limiter
-    data: &limiter_data
+    data:
       limiter.py: |-
         import http.client
         import json
@@ -951,103 +951,6 @@ resources:
       type: ClusterIP
       selector:
         app: "%{lookup('honcho_llm_limiter_service')}"
-        component: qwen-limiter
-      ports:
-        - name: http
-          port: 80
-          targetPort: 8000
-
-  # Retain the original adapter until both consumers have rolled.
-  previous-limiter-script:
-    apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: "llama-qwen-honcho-script"
-      namespace: "%{nest::kubernetes::namespace}"
-      labels:
-        app: "llama-qwen-honcho"
-        component: qwen-limiter
-    data: *limiter_data
-
-  previous-limiter-deployment:
-    apiVersion: apps/v1
-    kind: Deployment
-    metadata:
-      name: "llama-qwen-honcho"
-      namespace: "%{nest::kubernetes::namespace}"
-    spec:
-      replicas: 1
-      selector:
-        matchLabels:
-          app: "llama-qwen-honcho"
-          component: qwen-limiter
-      template:
-        metadata:
-          labels:
-            app: "llama-qwen-honcho"
-            component: qwen-limiter
-        spec:
-          affinity: *affinity
-          tolerations: *tolerations
-          containers:
-            - name: limiter
-              image: "%{lookup('honcho_image')}"
-              imagePullPolicy: Always
-              command:
-                - /app/.venv/bin/python
-                - /opt/honcho-qwen-limiter/limiter.py
-              env:
-                - name: MAX_CONCURRENT
-                  value: "%{alias('honcho_llm_max_concurrent')}"
-                - name: QUEUE_TIMEOUT_SECONDS
-                  value: "%{alias('honcho_llm_queue_timeout_seconds')}"
-                - name: UPSTREAM_HOST
-                  value: "llama-qwen"
-                - name: UPSTREAM_PORT
-                  value: '80'
-                - name: UPSTREAM_503_RETRY_ATTEMPTS
-                  value: "%{alias('honcho_llm_upstream_503_retry_attempts')}"
-                - name: UPSTREAM_503_RETRY_BASE_DELAY_SECONDS
-                  value: "%{alias('honcho_llm_upstream_503_retry_base_delay_seconds')}"
-                - name: UPSTREAM_503_RETRY_MAX_DELAY_SECONDS
-                  value: "%{alias('honcho_llm_upstream_503_retry_max_delay_seconds')}"
-              ports:
-                - name: http
-                  containerPort: 8000
-              readinessProbe:
-                httpGet:
-                  path: /limiter/status
-                  port: 8000
-                periodSeconds: 5
-                timeoutSeconds: 2
-              livenessProbe:
-                httpGet:
-                  path: /limiter/status
-                  port: 8000
-                periodSeconds: 10
-                timeoutSeconds: 2
-              volumeMounts:
-                - name: limiter-script
-                  mountPath: /opt/honcho-qwen-limiter
-                  readOnly: true
-          volumes:
-            - name: limiter-script
-              configMap:
-                name: "llama-qwen-honcho-script"
-
-  previous-limiter-service:
-    apiVersion: v1
-    kind: Service
-    metadata:
-      name: "llama-qwen-honcho"
-      namespace: "%{nest::kubernetes::namespace}"
-      labels:
-        app: "llama-qwen-honcho"
-        component: qwen-limiter
-    spec:
-      type: ClusterIP
-      selector:
-        app: "llama-qwen-honcho"
         component: qwen-limiter
       ports:
         - name: http
