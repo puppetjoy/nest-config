@@ -119,12 +119,12 @@ restored ledger bytes with archive members and check SQLite integrity.
 
 The single Hermes Webapp backup CronJob selects `backup_config_image`, not the
 general rolling `config_image`. The selected immutable multi-architecture index is
-`registry.eyrie/nest/config/main@sha256:814f29c119248106e3b1c87c3a8a4ee8ab01544a51e207c0e96cc2b309c7798a`.
+`registry.eyrie/nest/config/main@sha256:0f015e0bf07523c1a2cbab60f25e5c5569bd4721b7871115e534603e1f62c8d1`.
 Its exact registry bytes and all three member digests match executor pipeline
-14999 at config source `6fe55d0d89454b1e8dfa8274b03f96c3e3d5955c`.
+15029 at config source `92a0b153331a90abca577960eef727e333a46064`.
 The included helper SHA256 is
-`3b2d171c374829162dec3106d174f7ba1bbf0f84c7b675c343f843a6a78fc7c8`.
-It implements [rolling retention](hermes-backup-retention.md) and release-bound
+`6c6815d94ce1cf427c7a4d004201273fb99232402dffb104eeaefe7a2d116c09`.
+It implements [elapsed-week retention](hermes-backup-retention.md) and release-bound
 holds and refuses pruning on malformed hold records.
 The amd64 executor was exercised; ARM and RISC-V member publication is verified,
 not runtime execution on those architectures.
