@@ -4,7 +4,7 @@ service_name: "%{nest::kubernetes::service}"
 
 cert_issuer: eyrie-ca
 cert_issuer_kind: ClusterIssuer
-honcho_image: registry.eyrie/nest/forks/honcho@sha256:9c8f7ac11f9b3e3a879f43806d8283377898e07debe6dbc7cf5ca073fd839944
+honcho_image: registry.eyrie/nest/forks/honcho@sha256:2379d325a4064202a892f17343cb77b7240dc5b2a1e04e6c0b35a097b698dc2a
 honcho_database: honcho
 honcho_user: honcho
 ingress_class: contour-compute
