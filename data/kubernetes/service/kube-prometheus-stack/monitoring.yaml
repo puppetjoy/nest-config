@@ -1,7 +1,233 @@
 ---
 service_name: grafana
 
+include:
+  - 'nest::service::backup_health'
+
+resources:
+  backup_observer_code:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: backup-health, namespace: monitoring}
+    binaryData:
+      observer.py: "%{nest::service::backup_health::encoded}"
+  backup_observer_identity:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata: {name: backup-health, namespace: monitoring}
+  backup_observer_role:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata: {name: nest-backup-health}
+    rules:
+    - apiGroups: [batch]
+      resources: [jobs, cronjobs]
+      verbs: [list]
+    - apiGroups: [postgresql.cnpg.io]
+      resources: [scheduledbackups, backups, clusters]
+      verbs: [list]
+    - apiGroups: [barmancloud.cnpg.io]
+      resources: [objectstores]
+      verbs: [list]
+  backup_observer_binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata: {name: nest-backup-health}
+    subjects:
+    - {kind: ServiceAccount, name: backup-health, namespace: monitoring}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nest-backup-health}
+  backup_observer:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: backup-health, namespace: monitoring}
+    spec:
+      replicas: 1
+      strategy: {type: Recreate}
+      selector:
+        matchLabels: {app: backup-health}
+      template:
+        metadata:
+          labels: {app: backup-health}
+          annotations:
+            checksum/observer: "%{nest::service::backup_health::digest}"
+        spec:
+          serviceAccountName: backup-health
+          nodeSelector: {kubernetes.io/hostname: falcon}
+          tolerations:
+          - key: node-role.kubernetes.io/workstation
+            operator: Exists
+            effect: NoSchedule
+          imagePullSecrets:
+          - name: kube-prometheus-stack-registry-auths
+          containers:
+          - name: observer
+            image: "%{lookup('config_image')}"
+            command: [python3, -I, -B, /code/observer.py]
+            ports:
+            - {name: metrics, containerPort: 9108}
+            securityContext:
+              runAsUser: 0
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+                add: [DAC_OVERRIDE]
+              seccompProfile: {type: RuntimeDefault}
+            resources:
+              requests: {cpu: 25m, memory: 64Mi}
+              limits: {cpu: 500m, memory: 256Mi}
+            volumeMounts:
+            - {name: code, mountPath: /code, readOnly: true}
+            - name: bitwarden
+              mountPath: /nest/backup/bitwarden
+              readOnly: true
+            - name: gitlab
+              mountPath: /nest/backup/gitlab
+              readOnly: true
+            - name: puppet
+              mountPath: /nest/backup/puppet
+              readOnly: true
+            - name: media
+              mountPath: /nest/backup/media
+              readOnly: true
+            - name: registry
+              mountPath: /nest/backup/registry
+              readOnly: true
+            - name: hermes
+              mountPath: /nest/backup/hermes
+              readOnly: true
+            - name: joyride
+              mountPath: /nest/backup/joyride
+              readOnly: true
+            - name: joyride-test
+              mountPath: /nest/backup/joyride-test
+              readOnly: true
+            - name: honcho
+              mountPath: /nest/backup/honcho
+              readOnly: true
+          volumes:
+          - name: code
+            configMap: {name: backup-health}
+          - name: bitwarden
+            hostPath:
+              path: /nest/backup/bitwarden
+              type: Directory
+          - name: gitlab
+            hostPath:
+              path: /nest/backup/gitlab
+              type: Directory
+          - name: puppet
+            hostPath:
+              path: /nest/backup/puppet
+              type: Directory
+          - name: media
+            hostPath:
+              path: /nest/backup/media
+              type: Directory
+          - name: registry
+            hostPath:
+              path: /nest/backup/registry
+              type: Directory
+          - name: hermes
+            hostPath:
+              path: /nest/backup/hermes
+              type: Directory
+          - name: joyride
+            hostPath:
+              path: /nest/backup/joyride
+              type: Directory
+          - name: joyride-test
+            hostPath:
+              path: /nest/backup/joyride-test
+              type: Directory
+          - name: honcho
+            hostPath:
+              path: /nest/backup/honcho
+              type: Directory
+  backup_scrape:
+    apiVersion: monitoring.coreos.com/v1
+    kind: PodMonitor
+    metadata:
+      name: backup-health
+      namespace: monitoring
+      labels: {release: kube-prometheus-stack}
+    spec:
+      selector:
+        matchLabels: {app: backup-health}
+      podMetricsEndpoints:
+      - {port: metrics, interval: 1m}
+  backup_alerts:
+    apiVersion: monitoring.coreos.com/v1
+    kind: PrometheusRule
+    metadata:
+      name: backup-health
+      namespace: monitoring
+      labels: {release: kube-prometheus-stack}
+    spec:
+      groups:
+      - name: nest.backup
+        rules:
+        - alert: NestBackupObserverUnavailable
+          expr: absent(nest_backup_scan_seconds) or time() - max(nest_backup_scan_seconds) > 1200 or count(count by (producer) (nest_backup_state)) != 11
+          for: 10m
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: Backup inventory is incomplete or not refreshing
+        - alert: NestBackupUnhealthy
+          expr: max by (producer, reason) (nest_backup_state{reason!~"healthy|maintenance"}) == 1
+          for: 10m
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: '{{ $labels.producer }}: {{ $labels.reason }}'
+        - alert: NestBackupGrowth
+          expr: |
+            max by (producer) (nest_backup_allocated_bytes) - min by (producer) (min_over_time(nest_backup_allocated_bytes[7d]))
+              > max by (producer) (nest_backup_growth_budget_bytes)
+          for: 3h
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: '{{ $labels.producer }} exceeded its weekly storage budget'
+        - alert: NestBackupRetention
+          expr: max by (producer) (nest_backup_retention_overdue) == 1
+          for: 6h
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: '{{ $labels.producer }} retention needs review'
+        - alert: NestBackupCapacity
+          expr: min(nest_backup_available_bytes) < 107374182400
+          for: 30m
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: Falcon backup free space is below 100 GiB
+
 values:
+  alertmanager:
+    enabled: true
+    alertmanagerSpec:
+      nodeSelector: {kubernetes.io/hostname: falcon}
+      tolerations:
+      - key: node-role.kubernetes.io/workstation
+        operator: Exists
+        effect: NoSchedule
+    config:
+      route:
+        receiver: 'null'
+        group_by: [route]
+        group_wait: 1m
+        group_interval: 10m
+        repeat_interval: 24h
+        routes:
+        - receiver: nest-admin
+          matchers: ['route="nest-backup"', 'alertname=~"NestBackup.*"']
+      receivers:
+      - name: 'null'
+      - name: nest-admin
+        email_configs:
+        - to: nest@joyfullee.me
+          from: nest@joyfullee.me
+          smarthost: smtp.nest:25
+          require_tls: false
+          send_resolved: true
   nodeExporter:
     enabled: true
 
