@@ -3,7 +3,7 @@
 Use `https://llm.eyrie/v1` and the case-sensitive model `Qwen4-35B-A3B`.
 Beryl uses `custom:llm` with a 262144-token context and a 4096-token
 output cap. Honcho API and deriver use `http://llm-honcho/v1` in `ai`;
-the adapter limits concurrency to two and forwards to `http://llm:80`.
+the adapter reserves one of two sessions for interactive use by limiting Honcho to one request and forwards to `http://llm:80`.
 Embeddings use a separate BGE-M3 service.
 
 Deploy with `bolt plan run nest::eyrie::ai::deploy_llm` after checking
