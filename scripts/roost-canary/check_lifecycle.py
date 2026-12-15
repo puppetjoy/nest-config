@@ -19,6 +19,7 @@ import registration as r
 for name in ('getinfo','registrar-amd64'):
     shutil.copy('build/roost-bin/'+name,base/name)
 import worker as transport
+from reconcile import Absent
 from unittest.mock import patch
 import errno
 transport.check_mounts('/proc/self')
@@ -82,3 +83,26 @@ for worker in ('eagle','kite'):
         assert not Path(r.PLUGIN).exists() and not list(Path(r.REGISTRY).iterdir()) and not list(Path('/state').iterdir())
         assert os.waitpid(consumer,0)[1]==0
         a.close();print(worker,kind,'full session passed')
+        broker = Absent(p, ns)
+        request = dict(Handle=p.handle, Target=p.target, Attributes=None, Action='unpublish')
+        def refuse(item):
+            try:
+                broker.dispatch(item)
+            except PermissionError:
+                return
+            raise AssertionError('unsafe acknowledgement')
+        refuse(dict(request, Action='publish', Attributes=ctx))
+        refuse(dict(request, Target=p.target+'x'))
+        refuse(dict(request, Handle=p.handle+'0'))
+        Path(p.target).mkdir(exist_ok=True)
+        call(libc.mount,b'tmpfs',os.fsencode(p.target),b'tmpfs',ctypes.c_ulong(14),b'size=64k')
+        refuse(request)
+        call(libc.umount2,os.fsencode(p.target),0)
+        Path(p.target,'foreign').touch()
+        refuse(request)
+        assert not broker.confirmed
+        Path(p.target,'foreign').unlink()
+        broker.dispatch(request)
+        Path(p.target).rmdir()
+        broker.dispatch(request)
+        assert broker.confirmed

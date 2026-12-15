@@ -94,6 +94,18 @@ Check the live namespace, PV, PVC, Pod and node UIDs, source hashes, both
 workers’ device and registration state, pool and service health and remaining
 budget before starting. Only use independently verified permits. Run one
 volume at a time. No automatic lease transfer, replay or fallback on error.
+Pin each worker’s locally verified Stage1 digest with `imagePullPolicy: Never`.
+Do not pull or unpack images as part of a session.
+
+After a worker reboot, kubelet may still need NodeUnpublishVolume for a
+terminating pod even though its mount is gone. Verify boot change, exact
+terminating pod UID, claim, prior permit, absence of mounts and sandbox,
+exporter shutdown and idle devices. Reconcile only verified dead socket
+inodes from the old session. Stage `reconcile.py` with the worker modules,
+node, registrar and original permit in a fresh directory, without keys.
+Run `python3 -Bu reconcile.py` there under a bounded transient unit. It
+rejects all publishes and acknowledges only the exact absent target. Check
+pod removal, socket cleanup and CSINode deregistration before any new grant.
 
 * Kestrel: `bash export.sh MODE KIND CLAIM_UID GUID PERMIT_JSON...`.
   `init` requires an empty dataset. Only `block` creates and formats a new
