@@ -12,7 +12,7 @@ import time
 
 from lifecycle import child, now, wait_socket
 from publish_guard import Permit
-from relay import Epoch, IPS
+from relay import Epoch, IPS, loopback_only
 
 
 def require(condition):
@@ -123,7 +123,7 @@ def main(mode, expiry, *paths):
     deadline = int(expiry)
     require(mode in ('init', 'resume') and 30 < deadline - now() <= 1700)
     require(os.getpid() == 1 and os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
-    require(socket.if_nameindex() == [(1, 'lo')] and not os.path.samefile('/proc/self/ns/net', '/proc/self/fd/8'))
+    require(loopback_only('kestrel') and not os.path.samefile('/proc/self/ns/net', '/proc/self/fd/8'))
     require(output('findmnt', '-no', 'PROPAGATION', '-M', '/') == 'private')
     require(output('findmnt', '-no', 'FSTYPE', '-M', '/run') == 'tmpfs')
     nonce = bytes.fromhex(Path('epoch').read_text().strip())
