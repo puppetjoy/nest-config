@@ -11,6 +11,20 @@ SPEC.loader.exec_module(m)
 
 
 class InfrastructureTestSafety(unittest.TestCase):
+    def test_parked_identity_requires_current_monitor_owner_and_fsid(self):
+        cluster = {'metadata': {'uid': 'current'}, 'status': {'ceph': {}}}
+        fsid = m.base64.b64encode(b'a0a508d3-cffb-4d5f-aeaf-a10f02f4d79c').decode()
+        with patch.object(m, 'kubectl') as read:
+            for value in ('', 'old:' + fsid, 'current:wrong'):
+                read.return_value = value
+                with self.assertRaises(AssertionError):
+                    m.check_parked_identity(cluster)
+            read.return_value = 'current:' + fsid
+            m.check_parked_identity(cluster)
+            cluster['status']['ceph']['fsid'] = 'foreign'
+            with self.assertRaises(AssertionError):
+                m.check_parked_identity(cluster)
+
     def test_inspection_cannot_resume_apps_or_cross_a_failed_gate(self):
         state = {'phase': 'asleep'}
         storage = [{'name': 'rook-ceph-' + x} for x in ('mon-a', 'tools', 'osd-2', 'mgr-a', 'mds-a')]

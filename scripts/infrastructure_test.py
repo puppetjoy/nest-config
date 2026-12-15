@@ -5,6 +5,7 @@ No namespace deletion, PVC mutation, schedule re-enablement or autosleep.
 The ConfigMap is a small rollback ledger, not a controller.
 """
 import argparse
+import base64
 import json
 import subprocess
 import time
@@ -339,6 +340,17 @@ def assert_data(state):
             assert x['spec'].get('suspend', False) == state['cronjobs'][name], 'CronJob intent changed'
 
 
+def check_parked_identity(cluster):
+    # Rook can omit the FSID from status while reconciliation is paused.
+    # Project only the controlling UID and public ID, never the monitor keys.
+    expected = 'a0a508d3-cffb-4d5f-aeaf-a10f02f4d79c'
+    projection = '{.metadata.ownerReferences[?(@.controller==true)].uid}{":"}{.data.fsid}'
+    identity = kubectl('get', 'secret', 'rook-ceph-mon', '-o', 'jsonpath=' + projection)
+    uid = cluster['metadata']['uid']
+    assert uid and identity == uid + ':' + base64.b64encode(expected.encode()).decode(), 'Unexpected TEST monitor identity'
+    assert cluster['status']['ceph'].get('fsid', expected) == expected, 'Conflicting TEST status identity'
+
+
 def inspection_guard(state):
     assert state and state['phase'] in ('asleep', 'inspecting', 'inspecting-ready'), 'Park mirrors before storage inspection'
     assert_data(state)
@@ -349,7 +361,7 @@ def inspection_guard(state):
         obj = get(kind, name)
         assert obj['metadata']['labels'][SKIP] == 'true', 'TEST reconciliation is not parked'
         if kind == 'cephcluster':
-            assert obj['status']['ceph']['fsid'] == 'a0a508d3-cffb-4d5f-aeaf-a10f02f4d79c'
+            check_parked_identity(obj)
     for name in CLUSTERS:
         db = get('cluster', name)
         assert db['metadata']['annotations']['cnpg.io/hibernation'] == 'on'
