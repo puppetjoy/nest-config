@@ -211,7 +211,7 @@ resources:
   backup_routes:
     apiVersion: v1
     kind: ConfigMap
-    metadata: {name: backup-routes-v1, namespace: monitoring}
+    metadata: {name: backup-routes-v2, namespace: monitoring}
     data:
       alertmanager.yml: |
         route:
@@ -227,7 +227,7 @@ resources:
         - name: 'null'
         - name: nest-admin
           email_configs:
-          - to: nest@joyfullee.me
+          - to: nest@falcon.nest
             from: nest@joyfullee.me
             smarthost: smtp.nest:25
             require_tls: false
@@ -275,7 +275,7 @@ resources:
             - {name: data, mountPath: /state}
           volumes:
           - name: config
-            configMap: {name: backup-routes-v1}
+            configMap: {name: backup-routes-v2}
           - name: data
             emptyDir: {sizeLimit: 128Mi}
   backup_endpoint:
