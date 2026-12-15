@@ -70,6 +70,13 @@ describe 'nest::app::hermes' do
 
       it { is_expected.to compile }
 
+      it 'keeps the session reasoning effort and answer depth for dictation' do
+        config = YAML.safe_load(catalogue.resource('File', '/home/joy/.hermes/profiles/talon/managed-config.yaml')[:content], aliases: true)
+
+        expect(config.fetch('voice').fetch('concise_responses')).to be(false)
+        expect(config.fetch('auxiliary').fetch('voice_chat').fetch('reasoning_effort')).to eq('')
+      end
+
       it 'keeps the Native Wizard disabled with empty routing by default' do
         config = YAML.safe_load(catalogue.resource('File', '/home/joy/.hermes/profiles/talon/managed-config.yaml')[:content], aliases: true)
 

@@ -901,7 +901,8 @@ define nest::lib::hermes (
       'extract_backend' => 'firecrawl',
     },
     'voice'            => {
-      'auto_tts' => $voice_auto_tts,
+      'auto_tts'          => $voice_auto_tts,
+      'concise_responses' => false,
     },
     'approvals'        => {
       'mode' => $approval_mode,
@@ -922,6 +923,10 @@ define nest::lib::hermes (
       'providers' => $tts_custom_providers,
     }),
     'auxiliary'        => {
+      # Empty effort inherits the session's choice; 'none' disables reasoning.
+      'voice_chat' => {
+        'reasoning_effort' => '',
+      },
       'title_generation' => {
         'provider' => $auxiliary_provider,
         'model'    => $auxiliary_title_model,
