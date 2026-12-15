@@ -118,7 +118,7 @@ def transcribe(fields):
         parts.append(transcribe_window(pcm[:cut], fields, language, temperature, prompt))
         pcm = pcm[cut:]
     parts.append(transcribe_window(pcm, fields, language, temperature, prompt))
-    return {'text': ' '.join(parts).strip()}
+    return {'text': ' '.join(' '.join(parts).split())}
 
 
 def transcribe_window(pcm, fields, language, temperature, prompt):
