@@ -225,34 +225,43 @@ def _prune(backup_dir: Path, retain: int, protect: Path | None = None) -> list[s
         raise ValueError('retain must be at least 1')
     keep = _held_archives(backup_dir)
     scheduled = {}
-    manual = []
+    manual = {}
     for archive in _generation_archives(backup_dir):
         data = _published_receipt(archive)
         if data is None:
             continue
         if data['checkpoint'].startswith('cron-'):
             scheduled[archive] = data['snapshot_epoch']
-        elif protect is None or not protect.name.startswith('hermes-home-cron-'):
-            manual.append(archive)
+        else:
+            published = datetime.strptime(data['created_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+            manual[archive] = published.timestamp()
 
-    # A manual capture cannot advance the scheduled window, or vice versa.
-    # Count successful local snapshot dates, not elapsed time or ZIP mtimes.
     if protect is not None:
+        if protect not in scheduled and protect not in manual:
+            return []  # Publication did not qualify; never advance retention.
         keep.add(protect)
-        if protect not in scheduled:
-            scheduled.clear()
+
+    # A manual checkpoint does not displace a verified scheduled snapshot.
+    # Preserve a fallback pair even on installations without a scheduler.
     ordered = sorted(scheduled, key=scheduled.__getitem__, reverse=True)
     keep.update(ordered[:2])
+    cutoff = time.time() - 7 * 86400
     days = set()
     local_zone = ZoneInfo('America/New_York')
     for archive in ordered:
+        if scheduled[archive] < cutoff:
+            break
         day = datetime.fromtimestamp(scheduled[archive], local_zone).date()
-        if day not in days and len(days) < 8:  # current day and seven prior successful dates
+        if day not in days:
             days.add(day)
             keep.add(archive)
-    keep.update(manual[:max(2, retain)])
+    # _generation_archives gives deterministic newest-first order for ties
+    # within the publisher's one-second timestamp resolution.
+    checkpoints = sorted(manual, key=manual.__getitem__, reverse=True)
+    keep.update(checkpoints[:max(0, 2 - len(ordered))])
+    keep.update(path for path in checkpoints[:max(2, retain)] if manual[path] >= cutoff)
     removed = []
-    for archive in ordered + manual:
+    for archive in ordered + checkpoints:
         if archive not in keep:
             archive.unlink()
             _metadata_for(archive).unlink()
