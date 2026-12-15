@@ -20,6 +20,62 @@ resources:
     metadata: {name: backup-health, namespace: monitoring}
     binaryData:
       observer.py: "%{nest::service::backup_health::encoded}"
+  joyride_expiry_code:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: joyride-expiry, namespace: monitoring}
+    binaryData:
+      expire.py: "%{nest::service::backup_health::expiry}"
+  joyride_expiry:
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata: {name: joyride-expiry, namespace: monitoring}
+    spec:
+      schedule: '0 2-23/3 * * *'
+      timeZone: UTC
+      concurrencyPolicy: Forbid
+      startingDeadlineSeconds: 300
+      successfulJobsHistoryLimit: 2
+      failedJobsHistoryLimit: 2
+      jobTemplate:
+        spec:
+          activeDeadlineSeconds: 900
+          backoffLimit: 0
+          template:
+            spec:
+              automountServiceAccountToken: false
+              restartPolicy: Never
+              nodeSelector: {kubernetes.io/hostname: falcon}
+              tolerations:
+              - key: node-role.kubernetes.io/workstation
+                operator: Exists
+                effect: NoSchedule
+              imagePullSecrets:
+              - name: kube-prometheus-stack-registry-auths
+              containers:
+              - name: expiry
+                image: "%{lookup('config_image')}"
+                command: [python3, -I, -B, /code/expire.py, --apply]
+                securityContext:
+                  runAsUser: 0
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities: {drop: [ALL]}
+                  seccompProfile: {type: RuntimeDefault}
+                resources:
+                  requests: {memory: 128Mi, cpu: 100m}
+                  limits: {memory: 512Mi}
+                volumeMounts:
+                - {name: code, mountPath: /code, readOnly: true}
+                - {name: prod, mountPath: /nest/backup/joyride}
+                - {name: test, mountPath: /nest/backup/joyride-test}
+              volumes:
+              - name: code
+                configMap: {name: joyride-expiry}
+              - name: prod
+                hostPath: {path: /nest/backup/joyride, type: Directory}
+              - name: test
+                hostPath: {path: /nest/backup/joyride-test, type: Directory}
   backup_observer_identity:
     apiVersion: v1
     kind: ServiceAccount
@@ -250,17 +306,14 @@ resources:
             runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupRetention
           expr: |
-            (max by (producer) (nest_backup_retention_overdue{namespace="monitoring"}) == 1
-               unless on (producer) (nest_backup_generations or nest_backup_recovery_window_seconds))
-              or max by (producer) (nest_backup_generations{producer="joyride/joyride-backup",format="tar"}) > 26
-              or max by (producer) (nest_backup_generations{producer="joyride/joyride-backup",format="manifest"}) > 32
+            max by (producer) (nest_backup_retention_overdue{namespace="monitoring"}) == 1
               or (max by (producer) (nest_backup_recovery_window_seconds) > 1468800
                   unless on (producer) nest_backup:status{reason="maintenance"})
           for: 6h
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: '{{ $labels.producer }} retention needs review'
-            description: Check generation counts and the database recovery window. Verify restore evidence before pruning.
+            description: Check Joyride expiry, holds and expired receipts or the database recovery window.
             dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
             runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupCapacity

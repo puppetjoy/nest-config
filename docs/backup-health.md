@@ -34,13 +34,27 @@ any blocker. Do not resume a stale Job or duplicate a controller catch-up.
 
 Weekly budgets in `POLICY` compare allocated file blocks to their rolling
 minimum. They are not pool accounting (especially registry block clones).
-Watch available space separately. For Joyride, review hot backlog with the
-pinned producer's `docs/backup-production.md` maintenance procedure. Keep
-two newest originals per format plus daily, weekly, monthly and held copies.
-Prepare cold objects only under the shared lock and with sufficient headroom;
-verify reconstruction and isolated recovery before a fresh plan and retirement.
-Never expire unknown files, failure evidence, unique payloads or holds by age.
-Cold bytes can still grow. Review the Barman window against its 14-day policy.
+Watch available space separately. Review the Barman window against its 14-day policy.
+
+### Joyride expiry (production and TEST)
+
+`monitoring/joyride-expiry` runs on Falcon every three hours at 02:00,
+05:00, etc. UTC, outside both capture windows. The observer stays read-only.
+Keep seven days from the original UTC capture name, the newest two completed
+points across formats and all holds. No conversion. Under each `.backup.lock`,
+maintain `holds.json` as a JSON array of exact archive basenames (`[]` for
+none). Readers must take the same lock. Missing ledgers stop deletion.
+
+Run `python3 -IB files/joyride-expiry.py` without options for a locked plan.
+Only the scheduled writer passes `--apply`. It withdraws receipts before
+unlinking originals, cold indexes and exclusively referenced objects. Unmatched
+tars, unknown objects, diagnostic files and quarantine are not garbage.
+Unmatched indexes, ambiguous references and `.expiring` markers require
+reconciliation under lock; do not clear markers or sweep objects blindly.
+Check the worker logs and held list if expired receipts persist or the last
+successful sweep exceeds four hours. The six-hour alert delay allows the next
+sweep to clear a normal cadence overlap. Exercise the policy with
+`python3 -B spec/files/test_joyride_expiry.py`.
 
 Run `python3 -B spec/files/test_backup_health.py` for scheduler and destination
 controls. For a routing drill use one short-lived, clearly labeled NestBackup
