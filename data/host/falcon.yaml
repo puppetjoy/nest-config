@@ -41,6 +41,7 @@ nest::kernel_cmdline:
   - 'nvidia_drm.modeset=1'
 
 nest::kernel_config:
+  CONFIG_ISCSI_TCP: m
   CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE: y
   CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE: n
   # Keep standard PCIe error reporting for the workstation.
