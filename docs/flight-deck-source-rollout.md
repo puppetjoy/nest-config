@@ -33,10 +33,16 @@ moved, qualify the revision actually fetched before using it for promotion.
 
 ## Production: deliberate promotion
 
-After DEV verification and separate promotion approval, set
-`flight_deck_source_revision` in `data/kubernetes/service/flight-deck.yaml` to
+Joy’s standing direction covers routine production promotion of runtime changes
+after DEV verification. Do not stop at DEV or request approval again. Respect
+explicit holds and DEV-only scope. Check the delta from the current pin, green
+CI on the exact revision and any competing promotions. Resolve failed checks,
+conflicts or regressions before proceeding; escalate material new risks.
+
+Set `flight_deck_source_revision` in `data/kubernetes/service/flight-deck.yaml` to
 the full lowercase SHA actually verified in DEV. Use the normal Nest Config MR
-and CI. Do not override the committed pin in private Hiera. Then run:
+and CI. Do not override the committed pin in private Hiera. After merge, verify
+the resulting main pipeline and pin, then run from that accepted tree:
 
 ```sh
 ./bin/bolt-wrapper plan run nest::eyrie::ai::deploy_flight_deck_prod \
@@ -46,9 +52,10 @@ and CI. Do not override the committed pin in private Hiera. Then run:
 Set `ACCEPTED_SHA` to the committed pin. The parameter verifies the pin; it
 does not override it. The changed pin updates the pod template; the init container
 checks out and verifies that exact commit. Check the Ready production pod,
-template pin, runtime revision and production read-only API. Do not substitute a
-restart for changing the production pin. Roll back by restoring the previous
-verified pin and deploying through the same production plan.
+template pin, runtime revision and production read-only API. Verify the changed
+behavior over user-facing HTTPS without creating or editing live requests.
+Do not substitute a restart for changing the production pin. Roll back by
+restoring the previous verified pin and deploying through the same production plan.
 
 For render-only checks, use `render_to` with a private, mounted project `build/`
 path and verify a nonempty host-visible manifest. `deploy=false` checks the
