@@ -84,9 +84,7 @@ resources:
       - get
       - update
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
+      - registry
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -94,9 +92,7 @@ resources:
       verbs:
       - update
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
+      - registry
   roost-controller-role-binding:
     apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
@@ -205,9 +201,7 @@ resources:
       - get
       - update
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
+      - registry
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -215,9 +209,7 @@ resources:
       verbs:
       - update
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
+      - registry
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -227,10 +219,7 @@ resources:
       - update
       - delete
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
-      - sample-next
+      - registry
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -238,10 +227,7 @@ resources:
       verbs:
       - update
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
-      - sample-next
+      - registry
     - apiGroups:
       - ''
       resources:
@@ -251,10 +237,7 @@ resources:
       - update
       - delete
       resourceNames:
-      - sample-a
-      - sample-b
-      - sample-c
-      - sample-next
+      - registry
     - apiGroups:
       - ''
       resources:
@@ -296,10 +279,10 @@ resources:
       matchConditions:
       - name: test-scope
         expression: request.namespace == 'roost-s3-test' && (request.userInfo.username == 'system:serviceaccount:roost-s3-test:roost-sidecar'
-          || object.metadata.name in ['sample-a', 'sample-b', 'sample-c', 'sample-next'])
+          || object.metadata.name == 'registry')
       validations:
       - expression: request.userInfo.username == 'system:serviceaccount:roost-s3-test:roost-sidecar' && object.metadata.name
-          in ['sample-a', 'sample-b', 'sample-c', 'sample-next'] && object.type == 'Opaque' && has(object.data) && size(object.data)
+          == 'registry' && object.type == 'Opaque' && has(object.data) && size(object.data)
           == 1 && 'BucketInfo' in object.data
         message: Restricted to the retained Roost TEST credentials contract.
   credentials-binding:
@@ -339,9 +322,8 @@ resources:
           == 'roost-s3-test')
       validations:
       - expression: 'request.namespace == ''roost-s3-test'' && object.spec.bucketAccessClassName == ''roost-s3-test''
-          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name in [''sample-a'', ''sample-b'',
-          ''sample-c'', ''sample-next''] && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
-          == (object.metadata.name == ''sample-next'' ? ''sample-a'' : object.metadata.name) && object.spec.protocol
+          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name == ''registry'' && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
+          == object.metadata.name && object.spec.protocol
           == ''S3'' && !has(object.spec.serviceAccountName)'
         message: Restricted to the retained Roost TEST access contract.
   access-binding:
@@ -377,7 +359,7 @@ resources:
           == 'roost-s3-test')
       validations:
       - expression: request.namespace == 'roost-s3-test' && object.spec.bucketClassName == 'roost-s3-test' && (oldObject
-          == null || oldObject.spec == object.spec) && object.metadata.name in ['sample-a', 'sample-b', 'sample-c']
+          == null || oldObject.spec == object.spec) && object.metadata.name == 'registry'
           && !has(object.spec.existingBucketName) && object.spec.protocols == ['S3']
         message: Restricted to the retained Roost TEST claim contract.
   claim-binding:
@@ -417,7 +399,7 @@ resources:
       validations:
       - expression: '[object, oldObject].all(b, b == null || (b.spec.driverName == ''roost-test.objectstorage.k8s.io''
           && b.spec.bucketClassName == ''roost-s3-test'' && b.spec.deletionPolicy == ''Retain'' && b.spec.bucketClaim.namespace
-          == ''roost-s3-test'' && b.spec.bucketClaim.name in [''sample-a'', ''sample-b'', ''sample-c''] && b.metadata.name
+          == ''roost-s3-test'' && b.spec.bucketClaim.name == ''registry'' && b.metadata.name
           == ''bucket-'' + b.spec.bucketClaim.uid && !has(b.spec.existingBucketID) && !has(b.spec.parameters) && b.spec.protocols
           == [''S3''])) && (object == null || oldObject == null || object.spec == oldObject.spec)'
         message: Restricted to the retained Roost TEST bucket contract.
