@@ -1,0 +1,216 @@
+---
+include:
+  - 'nest::service::grafana_eagle'
+
+resources:
+  backup: {}
+  restore: {}
+  nest_registry_auths: {}
+  certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: grafana-eagle, namespace: monitoring}
+    spec:
+      secretName: grafana-eagle-tls
+      dnsNames: [grafana-eagle.eyrie]
+      issuerRef: {name: eyrie-ca, kind: ClusterIssuer}
+  ingress:
+    apiVersion: projectcontour.io/v1
+    kind: HTTPProxy
+    metadata: {name: grafana-eagle, namespace: monitoring}
+    spec:
+      ingressClassName: contour
+      virtualhost:
+        fqdn: grafana-eagle.eyrie
+        tls: {passthrough: true}
+      tcpproxy:
+        services:
+          - {name: grafana-eagle, port: 8443}
+  service:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: grafana-eagle, namespace: monitoring}
+    spec:
+      selector: {app: grafana-eagle}
+      ports:
+        - {name: https, port: 8443, targetPort: 8443}
+  policy:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: grafana-eagle, namespace: monitoring}
+    spec:
+      podSelector:
+        matchLabels: {app: grafana-eagle}
+      policyTypes: [Ingress, Egress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: projectcontour}
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: envoy
+                  app.kubernetes.io/instance: ingress
+          ports: [{port: 8443}]
+      egress:
+        - to:
+            - podSelector:
+                matchLabels: {prometheus: kube-prometheus-stack-prometheus}
+          ports: [{port: 9090}]
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  config:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: grafana-eagle, namespace: monitoring}
+    binaryData:
+      client-ca.pem: "%{nest::service::grafana_eagle::ca}"
+      queries.py: "%{nest::service::grafana_eagle::queries}"
+    data:
+      dashboards.yaml: |
+        apiVersion: 1
+        providers:
+          - name: Desk
+            type: file
+            updateIntervalSeconds: 30
+            options: {path: /dashboards}
+      datasource.yaml: |
+        apiVersion: 1
+        datasources:
+          - name: Prometheus
+            uid: prometheus
+            type: prometheus
+            access: proxy
+            url: http://127.0.0.1:9091
+            isDefault: true
+            editable: false
+            jsonData: {timeInterval: 30s, httpMethod: POST}
+      nginx.conf: |
+        pid /tmp/nginx.pid;
+        error_log stderr warn;
+        events {}
+        http {
+          access_log off;
+          client_body_temp_path /tmp/client;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          # Resolve projected server keys on each new handshake after renewal.
+          map $ssl_server_name $tls_dir { default /tls; }
+          server {
+            listen 8443 ssl;
+            server_name grafana-eagle.eyrie;
+            ssl_certificate $tls_dir/tls.crt;
+            ssl_certificate_key $tls_dir/tls.key;
+            ssl_client_certificate /desk/client-ca.pem;
+            ssl_verify_client on;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            if ($host != grafana-eagle.eyrie) { return 421; }
+            location / {
+              limit_except GET { deny all; }
+              proxy_pass http://127.0.0.1:3000;
+            }
+            location = /api/ds/query {
+              if ($http_origin != https://grafana-eagle.eyrie) { return 403; }
+              proxy_pass http://127.0.0.1:3000;
+            }
+            proxy_set_header Host grafana-eagle.eyrie;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-WEBAUTH-USER eagle-desk;
+            proxy_set_header Authorization "";
+            proxy_set_header Cookie "";
+            proxy_hide_header Set-Cookie;
+          }
+        }
+  deployment:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: grafana-eagle, namespace: monitoring}
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: grafana-eagle}
+      template:
+        metadata:
+          labels: {app: grafana-eagle}
+          annotations:
+            desk/provisioning: '1'
+            desk/config: "%{nest::service::grafana_eagle::version}"
+        spec:
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 472
+            runAsGroup: 472
+            fsGroup: 472
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: ingress
+              image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+              command: [nginx, -c, /desk/nginx.conf, -g, 'daemon off;']
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+              readinessProbe:
+                tcpSocket: {port: 8443}
+              volumeMounts:
+                - {name: config, mountPath: /desk, readOnly: true}
+                - {name: tls, mountPath: /tls, readOnly: true}
+            - name: queries
+              image: registry.eyrie/nest/stage1/server
+              command: [python3, -I, /desk/queries.py]
+              securityContext: *restricted
+              volumeMounts:
+                - {name: config, mountPath: /desk, readOnly: true}
+                - {name: dashboards, mountPath: /dashboards, readOnly: true}
+            - name: grafana
+              image: docker.io/grafana/grafana:13.1.1
+              securityContext: *restricted
+              env:
+                - {name: GF_SERVER_HTTP_ADDR, value: '127.0.0.1'}
+                - {name: GF_SERVER_ROOT_URL, value: 'https://grafana-eagle.eyrie/'}
+                - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: 'true'}
+                - {name: GF_AUTH_PROXY_ENABLED, value: 'true'}
+                - {name: GF_AUTH_PROXY_WHITELIST, value: '127.0.0.1'}
+                - {name: GF_AUTH_BASIC_ENABLED, value: 'false'}
+                - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: 'true'}
+                - {name: GF_USERS_AUTO_ASSIGN_ORG_ROLE, value: Viewer}
+                - {name: GF_ANALYTICS_REPORTING_ENABLED, value: 'false'}
+                - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: 'false'}
+                - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: 'true'}
+                - {name: GF_UNIFIED_ALERTING_ENABLED, value: 'false'}
+                - {name: GF_LIVE_MAX_CONNECTIONS, value: '0'}
+              readinessProbe:
+                exec:
+                  command: [wget, -qO-, 'http://127.0.0.1:3000/api/health']
+                timeoutSeconds: 5
+              volumeMounts:
+                - {name: provisioning, mountPath: /etc/grafana/provisioning, readOnly: true}
+                - {name: dashboards, mountPath: /dashboards, readOnly: true}
+                - {name: state, mountPath: /var/lib/grafana}
+          volumes:
+            - name: state
+              emptyDir: {}
+            - name: tls
+              secret: {secretName: grafana-eagle-tls}
+            - name: config
+              configMap: {name: grafana-eagle}
+            - name: provisioning
+              configMap:
+                name: grafana-eagle
+                items:
+                  - {key: datasource.yaml, path: datasources/prometheus.yaml}
+                  - {key: dashboards.yaml, path: dashboards/desk.yaml}
+            - name: dashboards
+              projected:
+                sources:
+                  - configMap:
+                      name: nest-overview
+                      items: [{key: nest-overview.json, path: nest-overview.json}]
+                  - configMap:
+                      name: nest-backup-dashboard
+                      items: [{key: nest-backup.json, path: nest-backup.json}]

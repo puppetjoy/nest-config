@@ -116,6 +116,7 @@ nest::cnames:
   gitlab.eyrie: 'ingress-workstations.eyrie'
   joyride.eyrie: 'ingress.eyrie'
   grafana.eyrie: 'ingress.eyrie'
+  grafana-eagle.eyrie: 'ingress.eyrie'
   puppet.eyrie: 'ingress-workstations.eyrie'
   puppetdb.eyrie: 'ingress-workstations.eyrie'
   registry.eyrie: 'ingress-workstations.eyrie'

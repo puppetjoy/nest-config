@@ -1,0 +1,12 @@
+---
+description: 'Deploy the private Eagle display reader'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: grafana-eagle
+      namespace: monitoring
+      render_to: $render_to
