@@ -1,0 +1,37 @@
+#!/bin/bash
+# Unlock only the Eyrie encryption root. Consumers must mount and verify
+# their own children; never mount the entire pool or force an import.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+trap 'echo "Eyrie storage check failed at line $LINENO" >&2' ERR
+[[ $EUID == 0 && $(hostname -s) == kestrel ]]
+exec 9>/run/eyrie-storage.lock
+flock -w 10 9
+
+key=/srv/eyrie/keys/roost.hex
+[[ $(findmnt -T "$key" -no SOURCE) == kestrel/crypt/srv ]]
+[[ $(zfs get -Ho value encryptionroot kestrel/crypt/srv) == kestrel/crypt ]]
+for dir in /srv/eyrie /srv/eyrie/keys; do
+  [[ -d $dir && ! -L $dir && $(stat -c %u:%g:%a "$dir") == 0:0:700 ]]
+done
+[[ -f $key && ! -L $key && $(stat -c %u:%g:%a:%s "$key") == 0:0:600:64 ]]
+
+guid=15134428992196793194
+if ! zpool list -Ho name roost >/dev/null 2>&1; then
+  zpool import -N -d /dev/disk/by-id -o cachefile=none "$guid"
+fi
+[[ $(zpool get -Hp -o value guid,health,cachefile roost) == "$guid"$'\nONLINE\nnone' ]]
+[[ $(zpool status -x roost) == "pool 'roost' is healthy" ]]
+[[ $(< /sys/module/zfs/parameters/zfs_nocacheflush) == 0 ]]
+root=roost/eyrie
+[[ $(zfs get -Hp -o value encryption,keyformat,keylocation,quota "$root") == $'aes-256-gcm\nhex\nfile://'"$key"$'\n4398046511104' ]]
+for ds in "$root" "$root"/{test,production}{,/files,/objects,/block}; do
+  [[ $(zfs list -H -o encryptionroot,canmount,mountpoint,mounted,sync,sharenfs,sharesmb,devices,setuid,exec "$ds") == "$root"$'\toff\tnone\tno\tstandard\toff\toff\toff\toff\toff' ]]
+done
+if [[ $(zfs get -Ho value keystatus "$root") == available ]]; then
+  zfs load-key -n "$root"
+else
+  zfs load-key "$root"
+fi
+[[ $(zfs get -Ho value keystatus "$root") == available ]]

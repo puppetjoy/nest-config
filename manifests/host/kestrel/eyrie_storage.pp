@@ -1,0 +1,33 @@
+# Independent local storage prerequisite; no dependency from routing or DNS.
+class nest::host::kestrel::eyrie_storage {
+  tag('eyrie_storage')
+
+  file { '/usr/local/sbin/eyrie-storage':
+    ensure => file,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0755',
+    source => 'puppet:///modules/nest/scripts/eyrie-storage',
+  }
+
+  systemd::manage_unit { 'eyrie-storage.service':
+    unit_entry    => {
+      'Description'       => 'Import roost and unlock Eyrie storage without mounting or sharing datasets',
+      'After'             => 'zfs-mount.service',
+      'RequiresMountsFor' => '/srv/eyrie/keys',
+    },
+    service_entry => {
+      'Type'            => 'oneshot',
+      'RemainAfterExit' => true,
+      'ExecStart'       => '/usr/local/sbin/eyrie-storage',
+      'TimeoutStartSec' => '90s',
+    },
+    install_entry => { 'WantedBy' => 'multi-user.target' },
+  }
+
+  service { 'eyrie-storage':
+    ensure  => running,
+    enable  => true,
+    require => [File['/usr/local/sbin/eyrie-storage'], Systemd::Manage_unit['eyrie-storage.service']],
+  }
+}

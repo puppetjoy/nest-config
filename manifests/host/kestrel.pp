@@ -1,4 +1,5 @@
 class nest::host::kestrel {
+  contain nest::host::kestrel::eyrie_storage
   contain nest::host::kestrel::tailscale
   contain nest::host::kestrel::voice_speech
 
