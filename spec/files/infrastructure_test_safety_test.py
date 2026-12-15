@@ -11,6 +11,25 @@ SPEC.loader.exec_module(m)
 
 
 class InfrastructureTestSafety(unittest.TestCase):
+    def test_inspection_cannot_resume_apps_or_cross_a_failed_gate(self):
+        state = {'phase': 'asleep'}
+        storage = [{'name': 'rook-ceph-' + x} for x in ('mon-a', 'tools', 'osd-2', 'mgr-a', 'mds-a')]
+        with patch.object(m, 'inspection_guard', return_value=storage), patch.object(m, 'production_clean') as gate, patch.object(m, 'save'), patch.object(m, 'scale') as scale, patch.object(m, 'ready'), patch.object(m, 'wait_clean'), patch.object(m, 'kubectl', side_effect=AssertionError):
+            gate.side_effect = AssertionError('production')
+            with self.assertRaisesRegex(AssertionError, 'production'):
+                m.inspect_storage(state)
+            scale.assert_not_called()
+            self.assertEqual(state['phase'], 'inspecting')
+            with self.assertRaises(AssertionError):
+                m.start(state)
+            gate.side_effect = None
+            m.inspect_storage(state)
+            self.assertEqual(state['phase'], 'inspecting-ready')
+            self.assertEqual([x for args, _ in scale.call_args_list for x in args[0]], storage)
+            with patch.object(m, 'park_storage') as park:
+                m.stop(state)
+                park.assert_called_once_with(state, storage)
+
     def test_only_explicit_mirrors_selected(self):
         names = ['joyride-test', 'joyride-test-access', 'jump', 'ingress-test-contour',
                  'cert-manager-test', 'gitlab-webservice-default', 'puppet-puppetserver',

@@ -339,7 +339,77 @@ def assert_data(state):
             assert x['spec'].get('suspend', False) == state['cronjobs'][name], 'CronJob intent changed'
 
 
+def inspection_guard(state):
+    assert state and state['phase'] in ('asleep', 'inspecting', 'inspecting-ready'), 'Park mirrors before storage inspection'
+    assert_data(state)
+    inventory()
+    production_clean()
+    csi_quiet_inventory()
+    for kind, name in CEPH_RESOURCES:
+        obj = get(kind, name)
+        assert obj['metadata']['labels'][SKIP] == 'true', 'TEST reconciliation is not parked'
+        if kind == 'cephcluster':
+            assert obj['status']['ceph']['fsid'] == 'a0a508d3-cffb-4d5f-aeaf-a10f02f4d79c'
+    for name in CLUSTERS:
+        db = get('cluster', name)
+        assert db['metadata']['annotations']['cnpg.io/hibernation'] == 'on'
+        assert any(c['type'] == 'cnpg.io/hibernation' and c['status'] == 'True' for c in db['status']['conditions'])
+    for name in state['scheduledbackups']:
+        assert get('scheduledbackup', name)['spec']['suspend']
+    current = {(x['kind'].lower(), x['metadata']['name']): x for x in workloads()}
+    assert set(current) == {(x['kind'], x['name']) for x in state['workloads']}
+    storage = []
+    for x in state['workloads']:
+        item = current[x['kind'], x['name']]
+        count = item['spec']['replicas']
+        if x['name'].startswith(('rook-ceph-mon-', 'rook-ceph-osd-', 'rook-ceph-mgr-', 'rook-ceph-mds-')) or x['name'] == 'rook-ceph-tools':
+            assert x['kind'] == 'deployment' and x['replicas'] == 1
+            assert count == 0 or (state['phase'] != 'asleep' and count == 1)
+            if x['name'] != 'rook-ceph-tools':
+                assert item['metadata']['labels'][SKIP] == 'true'
+            storage.append(x)
+        else:
+            assert count == 0 and not item['status'].get('replicas'), 'Mirror writers must stay parked'
+    expected = {'rook-ceph-mon-': 3, 'rook-ceph-osd-': 6, 'rook-ceph-mgr-': 2, 'rook-ceph-mds-': 2, 'rook-ceph-tools': 1}
+    assert all(sum(x['name'].startswith(prefix) for x in storage) == count for prefix, count in expected.items()), 'Review TEST storage layout'
+    assert len({x['name'] for x in storage}) == len(storage)
+    return storage
+
+
+def inspect_storage(state):
+    # Keep noout and the Rook reconciliation fence. Never start RGW or apps.
+    storage = inspection_guard(state)
+    state['phase'] = 'inspecting'
+    save(state)
+    for prefixes in (('rook-ceph-mon-', 'rook-ceph-tools'), ('rook-ceph-osd-',), ('rook-ceph-mgr-',), ('rook-ceph-mds-',)):
+        group = [x for x in storage if x['name'].startswith(prefixes)]
+        production_clean()
+        scale(group)
+        ready(group)
+    wait_clean()
+    inspection_guard(state)
+    state['phase'] = 'inspecting-ready'
+    save(state)
+    print('TEST storage ready for inspection; gateway and mirror applications remain parked')
+
+
+def wait_clean():
+    end = time.monotonic() + 600
+    while True:
+        try:
+            clean()
+            break
+        except (AssertionError, RuntimeError):
+            if time.monotonic() > end:
+                raise
+            time.sleep(5)
+
+
 def stop(state):
+    if state and state['phase'] == 'inspecting-ready':
+        storage = inspection_guard(state)
+        park_storage(state, storage)
+        return
     if state is None:
         state = capture()
         save(state)
@@ -365,6 +435,10 @@ def stop(state):
     wait_stopped(databases)
     inventory()
     clean()
+    park_storage(state, [x for x in state['workloads'] if x['name'].startswith('rook-ceph-')])
+
+
+def park_storage(state, storage):
     # Standby replay lacks the manager's authenticated identity. Query active rank 0.
     sessions = json.loads(ceph('tell', 'mds.ceph-test-filesystem:0', 'client', 'ls', '-f', 'json'))
     managers = {p['metadata']['name'] for p in get('pod')['items'] if p['metadata'].get('labels', {}).get('app') == 'rook-ceph-mgr'}
@@ -377,20 +451,23 @@ def stop(state):
     # Release those clients while monitors are still reachable, not after the
     # reconnect loop has already started. Keep production drivers/mappings intact.
     drain_csi_clients()
-    if not state['noout']:
-        ceph('osd', 'set', 'noout')
-    # Rook checks daemon deployment labels in its independent health loops.
-    # Label both CRs and every daemon; never scale the shared production operator.
-    for kind, name in CEPH_RESOURCES:
-        kubectl('label', kind, name, SKIP + '=true', '--overwrite')
-    storage = [x for x in state['workloads'] if x['name'].startswith('rook-ceph-')]
-    for x in storage:
-        kubectl('label', x['kind'], x['name'], SKIP + '=true', '--overwrite')
-    for name in state['prometheus']:
-        patch('prometheus', name, {'spec': {'paused': True}})
-    monitoring = [x for x in state['workloads'] if x['name'].startswith(('prometheus-', 'ceph-monitoring-test-', 'kube-prometheus-stack-test-'))]
-    scale(monitoring, 0)
-    wait_stopped(monitoring)
+    if state['phase'] == 'inspecting-ready':
+        inspection_guard(state)
+        clean()
+    else:
+        if not state['noout']:
+            ceph('osd', 'set', 'noout')
+        # Rook checks daemon deployment labels in its independent health loops.
+        # Label both CRs and every daemon; never scale the shared production operator.
+        for kind, name in CEPH_RESOURCES:
+            kubectl('label', kind, name, SKIP + '=true', '--overwrite')
+        for x in storage:
+            kubectl('label', x['kind'], x['name'], SKIP + '=true', '--overwrite')
+        for name in state['prometheus']:
+            patch('prometheus', name, {'spec': {'paused': True}})
+        monitoring = [x for x in state['workloads'] if x['name'].startswith(('prometheus-', 'ceph-monitoring-test-', 'kube-prometheus-stack-test-'))]
+        scale(monitoring, 0)
+        wait_stopped(monitoring)
     for prefixes in (('rook-ceph-rgw-',), ('rook-ceph-mgr-',), ('rook-ceph-mds-',), ('rook-ceph-osd-',), ('rook-ceph-mon-',), ('rook-ceph-tools', 'rook-ceph-exporter-', 'rook-ceph-crashcollector-')):
         group = [x for x in storage if x['name'].startswith(prefixes)]
         scale(group, 0)
@@ -428,15 +505,7 @@ def start(state):
         group = [x for x in storage if x['name'].startswith(prefixes)]
         scale(group)
         ready(group)
-    end = time.monotonic() + 600
-    while True:
-        try:
-            clean()
-            break
-        except (AssertionError, RuntimeError):
-            if time.monotonic() > end:
-                raise
-            time.sleep(5)
+    wait_clean()
     if not state['noout']:
         ceph('osd', 'unset', 'noout')
     for x in storage:
@@ -471,11 +540,13 @@ def main():
     if not __debug__:
         raise RuntimeError('Safety checks require Python without optimization')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('start', 'stop', 'status'))
+    parser.add_argument('action', choices=('start', 'stop', 'status', 'inspect-storage'))
     args = parser.parse_args()
     state = load()
     if args.action == 'start':
         start(state)
+    elif args.action == 'inspect-storage':
+        inspect_storage(state)
     elif args.action == 'stop':
         stop(state)
     else:
