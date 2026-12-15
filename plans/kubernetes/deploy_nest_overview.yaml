@@ -1,0 +1,12 @@
+---
+description: 'Provision the Nest desk dashboard without upgrading monitoring'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: nest-overview
+      namespace: monitoring
+      render_to: $render_to

@@ -1,0 +1,760 @@
+{
+  "uid": "nest-overview",
+  "title": "Nest Overview",
+  "schemaVersion": 41,
+  "editable": false,
+  "style": "dark",
+  "timezone": "browser",
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "BACKUPS   /   Exceptions  ↗",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_join((max by(producer,reason) (\n (nest_backup:status{reason!~\"healthy|maintenance\"} == 1 or on(producer) (nest_backup_state{job=\"monitoring/backup-health\",reason!~\"healthy|maintenance\"} == 1 unless on(producer) nest_backup:status))\n or label_replace((nest_backup_retention_overdue{job=\"monitoring/backup-health\"} == 1 unless on() nest_backup_expected{job=\"monitoring/backup-health\"}) or ALERTS{alertname=\"NestBackupRetention\",alertstate=\"firing\"}, \"reason\", \"retention overdue\", \"producer\", \".*\")\n or label_replace(ALERTS{alertname=\"NestBackupGrowth\",alertstate=\"firing\"}, \"reason\", \"high growth\", \"producer\", \".*\")\n or label_replace((nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}), \"reason\", \"not reporting\", \"producer\", \".*\")\n or label_replace(vector(1) unless (((((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status)) and count(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and count(nest_backup_measured_seconds{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and (time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) <= 21600 and (time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) >= 0) and min(nest_backup_available_bytes{job=\"monitoring/backup-health\"}) >= 107374182400), \"reason\", \"Check storage or observer\", \"\", \"\")\n) or on() label_replace(vector(0), \"reason\", \"No exceptions\", \"\", \"\")), \"summary\", \"   \", \"producer\", \"reason\")",
+          "legendFormat": "{{summary}}",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "name",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "Backup health",
+          "url": "/d/nest-backup/backup-health"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Observer",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(vector(0) and (((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status))) or (vector(1) and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) > 1200) or (vector(2) and max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) or vector(3)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Current",
+                  "color": "blue"
+                },
+                "1": {
+                  "text": "STALE",
+                  "color": "red"
+                },
+                "2": {
+                  "text": "INCOMPLETE",
+                  "color": "orange"
+                },
+                "3": {
+                  "text": "NO DATA",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Last scan   /   local",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 6,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"}) * 1000",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "time:HH:mm:ss",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Healthy",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 4,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count((nest_backup:status{reason=\"healthy\"} or on(producer) (nest_backup_state{job=\"monitoring/backup-health\",reason=\"healthy\"} unless on(producer) nest_backup:status)) == 1) or vector(0)) and (((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Expected",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 4,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Maintenance",
+      "type": "stat",
+      "gridPos": {
+        "x": 20,
+        "y": 6,
+        "w": 4,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count((nest_backup:status{reason=\"maintenance\"} or on(producer) (nest_backup_state{job=\"monitoring/backup-health\",reason=\"maintenance\"} unless on(producer) nest_backup:status)) == 1) or vector(0)) and (((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "yellow"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Free   /   backup volume",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 8,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min(nest_backup_available_bytes{job=\"monitoring/backup-health\"}) and (((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds",
+            "fixedColor": "red"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "red"
+              },
+              {
+                "value": 107374182400,
+                "color": "blue"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Allocated   /   file backups",
+      "type": "stat",
+      "gridPos": {
+        "x": 8,
+        "y": 11,
+        "w": 8,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"}) and ((((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status)) and count(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and count(nest_backup_measured_seconds{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and (time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) <= 21600 and (time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) >= 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "purple"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "title": "Oldest storage reading",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 11,
+        "w": 8,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) and (((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status)) and count(nest_backup_measured_seconds{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"})))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "value",
+        "colorMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "wideLayout": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              },
+              {
+                "value": 21600,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "Net allocation change   /   rolling hour   ·   24 h",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"}) - sum(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"} offset 1h)) and ((((time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) >= 0 and (time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) <= 1200 and min(up{job=\"monitoring/backup-health\"}) == 1 and count(nest_backup_state{job=\"monitoring/backup-health\"} == 1) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"}))) and count(group by(producer) (nest_backup_state{job=\"monitoring/backup-health\"} == 1)) == (count(group by(producer) (nest_backup_expected{namespace=\"monitoring\"})) or (vector(11) and count(nest_backup_state{job=\"monitoring/backup-health\"})))) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup_state{job=\"monitoring/backup-health\"}) unless on() (nest_backup_expected{job=\"monitoring/backup-health\"} unless on(producer) nest_backup:status)) and count(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and count(nest_backup_measured_seconds{job=\"monitoring/backup-health\"}) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and (time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) <= 21600 and (time() - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"})) >= 0) and count(nest_backup_allocated_bytes{job=\"monitoring/backup-health\"} offset 1h) == (count(nest_backup_allocation_expected{job=\"monitoring/backup-health\"} == 1) or (vector(9) unless count(nest_backup_expected{job=\"monitoring/backup-health\"}))) and (time() - 3600 - min(nest_backup_measured_seconds{job=\"monitoring/backup-health\"} offset 1h)) <= 21600",
+          "legendFormat": "",
+          "instant": false,
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "purple"
+              }
+            ]
+          },
+          "custom": {
+            "axisSoftMin": -10737418240,
+            "axisSoftMax": 10737418240,
+            "lineWidth": 3,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Scan age   /   20 min limit   ·   24 h",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - max(nest_backup_scan_seconds{job=\"monitoring/backup-health\"})) / 60",
+          "legendFormat": "",
+          "instant": false,
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "custom": {
+            "axisSoftMin": 0,
+            "axisSoftMax": 20,
+            "lineWidth": 3,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "links": [
+    {
+      "type": "link",
+      "title": "Backup health",
+      "url": "/d/nest-backup/backup-health"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+---
+include:
+  - 'nest::service::nest_overview'
+
+resources:
+  backup: {}
+  restore: {}
+  nest_registry_auths: {}
+  dashboard:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      namespace: monitoring
+      name: nest-overview
+      labels:
+        grafana_dashboard: '1'
+    binaryData:
+      nest-overview.json: "%{nest::service::nest_overview::encoded}"
