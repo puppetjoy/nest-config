@@ -4,7 +4,7 @@ service_name: "%{nest::kubernetes::service}"
 
 cert_issuer: eyrie-ca
 cert_issuer_kind: ClusterIssuer
-honcho_image: registry.eyrie/nest/forks/honcho@sha256:b06d582a1e0bc15d52e797981714f42bae373e4284d8acaafdf1822d49b2a692
+honcho_image: registry.eyrie/nest/forks/honcho@sha256:9c8f7ac11f9b3e3a879f43806d8283377898e07debe6dbc7cf5ca073fd839944
 honcho_database: honcho
 honcho_user: honcho
 ingress_class: contour-compute
@@ -17,26 +17,9 @@ redis_storage_size: 1Gi
 honcho_llm_limiter_service: llm-honcho
 honcho_llm_base_url: "http://%{lookup('honcho_llm_limiter_service')}/v1"
 honcho_llm_upstream: llm
-honcho_llm_max_concurrent: '2'
-# Absorb short Honcho bursts without increasing GPU concurrency. 60s stays well
-# below the OpenAI-compatible client/upstream timeouts while reducing queue expiry
-# and upstream-restart 503 churn during dream/tool-loop bursts.
+# Reserve the other Gufo session for interactive clients. Let the SDK own retries.
+honcho_llm_max_concurrent: '1'
 honcho_llm_queue_timeout_seconds: '60'
-# Do not raise Honcho's limiter concurrency first.  When the shared llm
-# service briefly returns 503 because its slots are busy or the pod is restarting,
-# retry inside the Honcho limiter with bounded jittered backoff so Honcho clients
-# do not immediately fan retry traffic back into the same recovering backend.
-honcho_llm_upstream_503_retry_attempts: '5'
-honcho_llm_upstream_503_retry_base_delay_seconds: '1.0'
-honcho_llm_upstream_503_retry_max_delay_seconds: '8.0'
-representation_batch_max_tokens: '1024'
-# Keep the 1024-token quality gate for processable representation batches, but
-# do not let low-context work units sit near a week and drag down freshness/noise
-# evals. The expiry CronJob marks stale subthreshold rows processed with an audit
-# reason instead of flushing them through the deriver or deleting them directly.
-representation_subthreshold_ttl: '3 days'
-representation_subthreshold_expiry_schedule: '17 */6 * * *'
-representation_subthreshold_expiry_job_ttl: 21600
 # Honcho backup dumps normally finish in about a minute.  Keep the Nest-owned
 # config image and registry-auth path, but bound ImagePullBackOff/registry
 # transients so concurrencyPolicy=Forbid cannot suppress several backup windows.
@@ -91,106 +74,53 @@ backup_job_active_deadline_seconds: 1800
     value: 'never'
   - name: EMBEDDING_VECTOR_DIMENSIONS
     value: '1024'
+  # cl100k estimates undercount BGE tokens: 8192 estimates reached 10187 live.
   - name: EMBEDDING_MAX_INPUT_TOKENS
-    value: '8192'
+    value: '6144'
   - name: EMBEDDING_MAX_TOKENS_PER_REQUEST
-    value: '8192'
+    value: '6144'
 
   # Honcho's OpenAI transport requires an API key value even for local
   # OpenAI-compatible services; llama.cpp ignores the placeholder.
   - name: HONCHO_LOCAL_OPENAI_API_KEY
     value: 'not-a-real-key'
 
-  # Keep Honcho's local Qwen calls bounded so slow generations do not hold the
-  # two allowed llm slots for long 1000+ token responses.  The model,
-  # endpoint, and 2-of-4 slot topology stay unchanged; these caps only apply
-  # downward pressure to generated output length, input context, dialectic
-  # prefetch/history volume, and common-path tool loops.  Recurrent limiter 503s
-  # have come from bounded shedding while two Honcho generative calls were active,
-  # not from Kubernetes/upstream outage, so prefer salience/input/tool-pressure
-  # reductions before raising concurrency.  The staged thinking experiment below
-  # re-enables Qwen thinking only for offline dream synthesis; hot derivation,
-  # summary, and minimal/low/medium/high/max dialectic paths stay no-thinking
-  # until eval evidence justifies broadening the intervention.
-  - name: HONCHO_THINKING_INTERVENTION_ID
-    value: 'qwen-thinking-dream-synthesis-v1'
-  - name: HONCHO_THINKING_INTERVENTION_PATHS
-    value: 'dream_deduction,dream_induction'
-  - name: HONCHO_THINKING_INTERVENTION_EVAL_NOTE
-    value: 'Compare dream_success, budget_efficiency, recall/relevance, useful-observation yield, length/incomplete counts, tool-loop warnings, token shape, queue latency, and limiter 503/timeouts. Low limiter pressure plus reasoning-heavy finish_reason=length can justify dream max_tokens or prompt-budget tuning; high limiter pressure should prefer prompt/downsampling/fail-fast changes. Do not treat thinking-token cost as automatically bad or missing evidence as healthy.'
-  - name: LLM_DEFAULT_MAX_TOKENS
-    value: '1024'
-  - name: LLM_MAX_TOOL_OUTPUT_CHARS
-    value: '1200'
-  - name: LLM_MAX_MESSAGE_CONTENT_CHARS
-    value: '400'
-  - name: GET_CONTEXT_MAX_TOKENS
-    value: '16000'
-  - name: DERIVER_MAX_INPUT_TOKENS
-    value: '12000'
-  - name: DERIVER_WORKING_REPRESENTATION_MAX_OBSERVATIONS
-    value: '32'
-  - name: DERIVER_REPRESENTATION_OUTPUT_MAX_OBSERVATIONS
-    value: '6'
-  - name: DERIVER_MODEL_CONFIG__MAX_OUTPUT_TOKENS
-    value: '512'
-  - name: SUMMARY_MAX_TOKENS_SHORT
-    value: '768'
-  - name: SUMMARY_MAX_TOKENS_LONG
-    value: '1536'
-  - name: DIALECTIC_MAX_INPUT_TOKENS
-    value: '8000'
-  - name: DIALECTIC_HISTORY_TOKEN_LIMIT
-    value: '1536'
-  - name: DIALECTIC_SESSION_HISTORY_MAX_TOKENS
-    value: '1024'
-  - name: DIALECTIC_PREFETCH_OBSERVATIONS_MINIMAL
-    value: '4'
-  - name: DIALECTIC_PREFETCH_OBSERVATIONS_DEFAULT
-    value: '8'
-  - name: DIALECTIC_MAX_OUTPUT_TOKENS
-    value: '1024'
-  - name: DIALECTIC_LEVELS__minimal__MAX_OUTPUT_TOKENS
-    value: '250'
-  - name: DIALECTIC_LEVELS__low__MAX_OUTPUT_TOKENS
-    value: '512'
-  - name: DIALECTIC_LEVELS__medium__MAX_OUTPUT_TOKENS
-    value: '768'
-  - name: DIALECTIC_LEVELS__high__MAX_OUTPUT_TOKENS
-    value: '1024'
-  - name: DIALECTIC_LEVELS__max__MAX_OUTPUT_TOKENS
-    value: '1536'
-  - name: DIALECTIC_LEVELS__low__MAX_TOOL_ITERATIONS
+  # Use upstream context, output and recall tools. Never accept a partial memory.
+  - name: LLM_REJECT_PARTIAL_MEMORY
+    value: 'true'
+  - name: ORGANIZER_MODEL_ENABLED
+    value: 'false'
+  - name: DERIVER_WORKERS
     value: '1'
-  - name: DIALECTIC_LEVELS__minimal__TOOL_CHOICE
-    value: 'none'
-  - name: DIALECTIC_LEVELS__low__TOOL_CHOICE
-    value: 'none'
-  - name: DIALECTIC_LEVELS__high__MAX_TOOL_ITERATIONS
+  - name: DERIVER_FLUSH_ENABLED
+    value: 'false'
+  # Process sparse units naturally after an hour instead of expiring rows via SQL.
+  - name: DERIVER_REPRESENTATION_BATCH_MAX_AGE_SECONDS
+    value: '3600'
+  - name: DERIVER_REPRESENTATION_BATCH_WORK_UNIT_TARGET_TOKENS
+    value: '1024'
+
+  # Passive idle scheduling only. Keep the eight-hour cooldown and bound both
+  # specialists as well as card refresh; reserve the last turn for writing.
+  - name: DREAM_IDLE_TIMEOUT_MINUTES
+    value: '60'
+  - name: DREAM_MIN_HOURS_BETWEEN_DREAMS
+    value: '8'
+  - name: DREAM_MAX_TOOL_ITERATIONS
     value: '2'
-  - name: DIALECTIC_LEVELS__max__MAX_TOOL_ITERATIONS
-    value: '3'
+  - name: DREAM_DEDUCTION_MAX_TOOL_ITERATIONS
+    value: '2'
+  - name: DREAM_INDUCTION_MAX_TOOL_ITERATIONS
+    value: '2'
+  - name: DREAM_BUDGET_ENABLED
+    value: 'true'
+  - name: DREAM_WRITE_WINDOW_ITERATIONS
+    value: '1'
   - name: DREAM_DEDUCTION_MODEL_CONFIG__MAX_OUTPUT_TOKENS
     value: '2048'
   - name: DREAM_INDUCTION_MODEL_CONFIG__MAX_OUTPUT_TOKENS
     value: '2048'
-
-  # Dream cycles previously needed small final generations because thinking was
-  # disabled on local Qwen.  With thinking intentionally reenabled for offline
-  # dream synthesis, reasoning tokens can consume the 1024-token cap before any
-  # final content is emitted.  Give only the thinking-enabled dream specialists
-  # a larger explicit budget; keep hot paths, limiter concurrency, and
-  # length-finished partial-output rejection unchanged.
-  - name: DREAM_MAX_INPUT_TOKENS
-    value: '6000'
-  - name: DREAM_MAX_TOOL_ITERATIONS
-    value: '2'
-  - name: DREAM_HISTORY_TOKEN_LIMIT
-    value: '768'
-  - name: DREAM_SURPRISAL__SAMPLE_SIZE
-    value: '12'
-  - name: DREAM_SURPRISAL__TOP_PERCENT_SURPRISAL
-    value: '0.01'
+  # Disable reasoning on hot paths only. The specialists use Gufo's default.
   - name: DERIVER_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DERIVER_MODEL_CONFIG__MODEL
@@ -199,10 +129,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DERIVER_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DERIVER_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
-  - name: DERIVER_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__LENGTH_RETRY_MAX_TOKENS
-    value: '256'
+  - name: DERIVER_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: SUMMARY_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: SUMMARY_MODEL_CONFIG__MODEL
@@ -211,10 +139,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: SUMMARY_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: SUMMARY_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
-  - name: SUMMARY_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__LENGTH_RETRY_MAX_TOKENS
-    value: '384'
+  - name: SUMMARY_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__MODEL
@@ -223,8 +149,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
+  - name: DIALECTIC_LEVELS__minimal__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__MODEL
@@ -233,8 +159,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
+  - name: DIALECTIC_LEVELS__low__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__MODEL
@@ -243,8 +169,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
+  - name: DIALECTIC_LEVELS__medium__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__MODEL
@@ -253,8 +179,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
+  - name: DIALECTIC_LEVELS__high__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__MODEL
@@ -263,8 +189,8 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'false'
+  - name: DIALECTIC_LEVELS__max__MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS
+    value: '{"extra_body":{"chat_template_kwargs":{"enable_thinking":false}}}'
   - name: DREAM_DEDUCTION_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DREAM_DEDUCTION_MODEL_CONFIG__MODEL
@@ -273,10 +199,6 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'true'
-  - name: DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__LENGTH_RETRY_MAX_TOKENS
-    value: '256'
   - name: DREAM_INDUCTION_MODEL_CONFIG__TRANSPORT
     value: 'openai'
   - name: DREAM_INDUCTION_MODEL_CONFIG__MODEL
@@ -285,10 +207,6 @@ backup_job_active_deadline_seconds: 1800
     value: "%{lookup('honcho_llm_base_url')}"
   - name: DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__API_KEY_ENV
     value: 'HONCHO_LOCAL_OPENAI_API_KEY'
-  - name: DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__CHAT_TEMPLATE_KWARGS__ENABLE_THINKING
-    value: 'true'
-  - name: DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__PROVIDER_PARAMS__LENGTH_RETRY_MAX_TOKENS
-    value: '256'
 
 resources:
   registry_auths: {}
@@ -360,241 +278,6 @@ resources:
                 path: '/root/.ssh/id_ed25519_eyrie'
                 type: File
 
-  representation-subthreshold-expiry:
-    apiVersion: batch/v1
-    kind: CronJob
-    metadata:
-      name: "%{nest::kubernetes::service}-representation-subthreshold-expiry"
-      namespace: "%{nest::kubernetes::namespace}"
-      labels:
-        app: "%{nest::kubernetes::service}"
-        component: representation-subthreshold-expiry
-    spec:
-      concurrencyPolicy: Forbid
-      schedule: "%{lookup('representation_subthreshold_expiry_schedule')}"
-      timeZone: 'America/New_York'
-      successfulJobsHistoryLimit: 3
-      failedJobsHistoryLimit: 3
-      jobTemplate:
-        spec:
-          ttlSecondsAfterFinished: "%{alias('representation_subthreshold_expiry_job_ttl')}"
-          template:
-            metadata:
-              labels:
-                app: "%{nest::kubernetes::service}"
-                component: representation-subthreshold-expiry
-            spec:
-              restartPolicy: Never
-              affinity: *affinity
-              tolerations: *tolerations
-              containers:
-                - name: expire
-                  image: "%{lookup('postgres_image')}"
-                  imagePullPolicy: IfNotPresent
-                  command:
-                    - /bin/sh
-                    - -ceu
-                    - |-
-                      echo "honcho representation subthreshold expiry"
-                      echo "threshold=${REPRESENTATION_BATCH_MAX_TOKENS} ttl=${SUBTHRESHOLD_REPRESENTATION_TTL} mode=mark-processed reason=expired_subthreshold_representation"
-                      psql --no-psqlrc --set=ON_ERROR_STOP=1 \
-                        --set=threshold="${REPRESENTATION_BATCH_MAX_TOKENS}" \
-                        --set=ttl="${SUBTHRESHOLD_REPRESENTATION_TTL}" <<'SQL'
-                      \pset pager off
-                      \pset border 2
-                      \echo candidate summary
-                      WITH grouped AS (
-                        SELECT
-                          q.work_unit_key,
-                          count(*) AS row_count,
-                          coalesce(sum(m.token_count), 0) AS total_tokens,
-                          min(q.created_at) AS oldest_pending_at,
-                          max(q.created_at) AS newest_pending_at
-                        FROM queue q
-                        LEFT JOIN messages m ON m.id = q.message_id
-                        WHERE q.processed = false
-                          AND q.task_type = 'representation'
-                          AND q.work_unit_key IS NOT NULL
-                          AND NOT EXISTS (
-                            SELECT 1
-                            FROM active_queue_sessions a
-                            WHERE a.work_unit_key = q.work_unit_key
-                          )
-                        GROUP BY q.work_unit_key
-                      ), candidates AS (
-                        SELECT *
-                        FROM grouped
-                        WHERE total_tokens < :threshold
-                          AND oldest_pending_at < now() - (:'ttl')::interval
-                      )
-                      SELECT
-                        count(*) AS candidate_work_units,
-                        coalesce(sum(row_count), 0) AS candidate_queue_rows,
-                        coalesce(min(oldest_pending_at), now()) AS oldest_candidate_at,
-                        coalesce(max(newest_pending_at), now()) AS newest_candidate_at,
-                        coalesce(max(now() - oldest_pending_at), interval '0 seconds') AS oldest_candidate_age,
-                        coalesce(round(avg(total_tokens)::numeric, 1), 0) AS avg_tokens
-                      FROM candidates;
-                      \echo oldest candidate samples before expiry: work_unit_key is md5-hashed; no message content is selected
-                      WITH grouped AS (
-                        SELECT
-                          q.work_unit_key,
-                          count(*) AS row_count,
-                          coalesce(sum(m.token_count), 0) AS total_tokens,
-                          min(q.created_at) AS oldest_pending_at,
-                          max(q.created_at) AS newest_pending_at
-                        FROM queue q
-                        LEFT JOIN messages m ON m.id = q.message_id
-                        WHERE q.processed = false
-                          AND q.task_type = 'representation'
-                          AND q.work_unit_key IS NOT NULL
-                          AND NOT EXISTS (
-                            SELECT 1
-                            FROM active_queue_sessions a
-                            WHERE a.work_unit_key = q.work_unit_key
-                          )
-                        GROUP BY q.work_unit_key
-                      ), candidates AS (
-                        SELECT *
-                        FROM grouped
-                        WHERE total_tokens < :threshold
-                          AND oldest_pending_at < now() - (:'ttl')::interval
-                      )
-                      SELECT
-                        md5(work_unit_key) AS work_unit_hash,
-                        row_count,
-                        total_tokens,
-                        oldest_pending_at,
-                        newest_pending_at,
-                        now() - oldest_pending_at AS oldest_age
-                      FROM candidates
-                      ORDER BY oldest_pending_at ASC
-                      LIMIT 20;
-                      \echo marking expired subthreshold representation rows processed=true; no message content is selected
-                      WITH grouped AS (
-                        SELECT
-                          q.work_unit_key,
-                          count(*) AS row_count,
-                          coalesce(sum(m.token_count), 0) AS total_tokens,
-                          min(q.created_at) AS oldest_pending_at
-                        FROM queue q
-                        LEFT JOIN messages m ON m.id = q.message_id
-                        WHERE q.processed = false
-                          AND q.task_type = 'representation'
-                          AND q.work_unit_key IS NOT NULL
-                          AND NOT EXISTS (
-                            SELECT 1
-                            FROM active_queue_sessions a
-                            WHERE a.work_unit_key = q.work_unit_key
-                          )
-                        GROUP BY q.work_unit_key
-                      ), candidates AS (
-                        SELECT *
-                        FROM grouped
-                        WHERE total_tokens < :threshold
-                          AND oldest_pending_at < now() - (:'ttl')::interval
-                      ), expired AS (
-                        UPDATE queue q
-                        SET
-                          processed = true,
-                          error = 'expired_subthreshold_representation'
-                        FROM candidates c
-                        WHERE q.work_unit_key = c.work_unit_key
-                          AND q.processed = false
-                          AND q.task_type = 'representation'
-                          AND q.work_unit_key IS NOT NULL
-                          AND NOT EXISTS (
-                            SELECT 1
-                            FROM active_queue_sessions a
-                            WHERE a.work_unit_key = q.work_unit_key
-                          )
-                        RETURNING q.work_unit_key, q.id, q.created_at
-                      )
-                      SELECT
-                        count(DISTINCT work_unit_key) AS expired_work_units,
-                        count(*) AS expired_queue_rows,
-                        coalesce(min(created_at), now()) AS oldest_expired_at,
-                        coalesce(max(created_at), now()) AS newest_expired_at,
-                        'expired_subthreshold_representation' AS reason
-                      FROM expired;
-                      \echo remaining candidate summary after expiry
-                      WITH grouped AS (
-                        SELECT
-                          q.work_unit_key,
-                          count(*) AS row_count,
-                          coalesce(sum(m.token_count), 0) AS total_tokens,
-                          min(q.created_at) AS oldest_pending_at,
-                          max(q.created_at) AS newest_pending_at
-                        FROM queue q
-                        LEFT JOIN messages m ON m.id = q.message_id
-                        WHERE q.processed = false
-                          AND q.task_type = 'representation'
-                          AND q.work_unit_key IS NOT NULL
-                          AND NOT EXISTS (
-                            SELECT 1
-                            FROM active_queue_sessions a
-                            WHERE a.work_unit_key = q.work_unit_key
-                          )
-                        GROUP BY q.work_unit_key
-                      ), candidates AS (
-                        SELECT *
-                        FROM grouped
-                        WHERE total_tokens < :threshold
-                          AND oldest_pending_at < now() - (:'ttl')::interval
-                      )
-                      SELECT
-                        count(*) AS remaining_candidate_work_units,
-                        coalesce(sum(row_count), 0) AS remaining_candidate_queue_rows,
-                        coalesce(min(oldest_pending_at), now()) AS oldest_remaining_candidate_at
-                      FROM candidates;
-                      \echo inactive representation tail summary after expiry; aggregate-only age/token buckets for eval freshness triage
-                      WITH grouped AS (
-                        SELECT
-                          q.work_unit_key,
-                          count(*) AS row_count,
-                          coalesce(sum(m.token_count), 0) AS total_tokens,
-                          min(q.created_at) AS oldest_pending_at
-                        FROM queue q
-                        LEFT JOIN messages m ON m.id = q.message_id
-                        WHERE q.processed = false
-                          AND q.task_type = 'representation'
-                          AND q.work_unit_key IS NOT NULL
-                          AND NOT EXISTS (
-                            SELECT 1
-                            FROM active_queue_sessions a
-                            WHERE a.work_unit_key = q.work_unit_key
-                          )
-                        GROUP BY q.work_unit_key
-                      )
-                      SELECT
-                        count(*) AS pending_work_units,
-                        coalesce(sum(row_count), 0) AS pending_queue_rows,
-                        coalesce(sum(row_count) FILTER (WHERE oldest_pending_at >= now() - interval '1 day'), 0) AS rows_younger_than_1d,
-                        coalesce(sum(row_count) FILTER (WHERE oldest_pending_at < now() - interval '1 day' AND oldest_pending_at >= now() - interval '3 days'), 0) AS rows_1d_to_3d,
-                        coalesce(sum(row_count) FILTER (WHERE oldest_pending_at < now() - interval '3 days'), 0) AS rows_older_than_3d,
-                        coalesce(sum(row_count) FILTER (WHERE total_tokens < :threshold), 0) AS subthreshold_rows,
-                        coalesce(max(now() - oldest_pending_at), interval '0 seconds') AS oldest_pending_age
-                      FROM grouped;
-                      SQL
-                  env:
-                    - name: PGHOST
-                      value: "%{nest::kubernetes::service}-cnpg-rw"
-                    - name: PGPORT
-                      value: '5432'
-                    - name: PGDATABASE
-                      value: "%{lookup('honcho_database')}"
-                    - name: PGUSER
-                      value: "%{lookup('honcho_user')}"
-                    - name: PGPASSWORD
-                      valueFrom:
-                        secretKeyRef:
-                          name: "%{nest::kubernetes::service}-cnpg-app"
-                          key: password
-                    - name: REPRESENTATION_BATCH_MAX_TOKENS
-                      value: "%{alias('representation_batch_max_tokens')}"
-                    - name: SUBTHRESHOLD_REPRESENTATION_TTL
-                      value: "%{lookup('representation_subthreshold_ttl')}"
-
   qwen-limiter-script:
     apiVersion: v1
     kind: ConfigMap
@@ -609,20 +292,15 @@ resources:
         import http.client
         import json
         import os
-        import random
         import sys
         import threading
-        import time
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-        MAX_CONCURRENT = int(os.environ.get('MAX_CONCURRENT', '2'))
+        MAX_CONCURRENT = int(os.environ.get('MAX_CONCURRENT', '1'))
         QUEUE_TIMEOUT_SECONDS = float(os.environ.get('QUEUE_TIMEOUT_SECONDS', '30'))
         UPSTREAM_HOST = os.environ.get('UPSTREAM_HOST', 'llm')
         UPSTREAM_PORT = int(os.environ.get('UPSTREAM_PORT', '80'))
         UPSTREAM_TIMEOUT_SECONDS = float(os.environ.get('UPSTREAM_TIMEOUT_SECONDS', '600'))
-        UPSTREAM_503_RETRY_ATTEMPTS = int(os.environ.get('UPSTREAM_503_RETRY_ATTEMPTS', '0'))
-        UPSTREAM_503_RETRY_BASE_DELAY_SECONDS = float(os.environ.get('UPSTREAM_503_RETRY_BASE_DELAY_SECONDS', '1.0'))
-        UPSTREAM_503_RETRY_MAX_DELAY_SECONDS = float(os.environ.get('UPSTREAM_503_RETRY_MAX_DELAY_SECONDS', '8.0'))
 
         semaphore = threading.BoundedSemaphore(MAX_CONCURRENT)
         active_lock = threading.Lock()
@@ -813,30 +491,12 @@ resources:
                     }
                     headers['Host'] = UPSTREAM_HOST
 
-                    attempts = 0
-                    max_attempts = 1 + max(0, UPSTREAM_503_RETRY_ATTEMPTS)
-                    response = None
-                    response_body = b''
-                    while attempts < max_attempts:
-                        attempts += 1
-                        if conn is not None:
-                            conn.close()
-                        conn = http.client.HTTPConnection(UPSTREAM_HOST, UPSTREAM_PORT, timeout=UPSTREAM_TIMEOUT_SECONDS)
-                        conn.request(self.command, self.path, body=request_body, headers=headers)
-                        response = conn.getresponse()
-                        response_body = response.read()
-                        if response.status != 503 or attempts >= max_attempts:
-                            break
-                        delay = min(
-                            UPSTREAM_503_RETRY_MAX_DELAY_SECONDS,
-                            UPSTREAM_503_RETRY_BASE_DELAY_SECONDS * (2 ** (attempts - 1)),
-                        )
-                        jitter = random.uniform(0, max(delay * 0.25, 0.0))
-                        sleep_seconds = delay + jitter
-                        log(f'upstream_503_retry method={self.command} path={self.path} attempt={attempts}/{max_attempts} sleep_seconds={sleep_seconds:.3f}')
-                        time.sleep(sleep_seconds)
+                    conn = http.client.HTTPConnection(UPSTREAM_HOST, UPSTREAM_PORT, timeout=UPSTREAM_TIMEOUT_SECONDS)
+                    conn.request(self.command, self.path, body=request_body, headers=headers)
+                    response = conn.getresponse()
+                    response_body = response.read()
                     if self.command == 'POST' and self.path.startswith('/v1/chat/completions'):
-                        log(f'response_summary path={self.path} status={response.status} upstream_attempts={attempts} {summarize_chat_response(response_body)}')
+                        log(f'response_summary path={self.path} status={response.status} {summarize_chat_response(response_body)}')
 
                     self.send_response(response.status, response.reason)
                     sent_response = True
@@ -908,12 +568,6 @@ resources:
                   value: "%{lookup('honcho_llm_upstream')}"
                 - name: UPSTREAM_PORT
                   value: '80'
-                - name: UPSTREAM_503_RETRY_ATTEMPTS
-                  value: "%{alias('honcho_llm_upstream_503_retry_attempts')}"
-                - name: UPSTREAM_503_RETRY_BASE_DELAY_SECONDS
-                  value: "%{alias('honcho_llm_upstream_503_retry_base_delay_seconds')}"
-                - name: UPSTREAM_503_RETRY_MAX_DELAY_SECONDS
-                  value: "%{alias('honcho_llm_upstream_503_retry_max_delay_seconds')}"
               ports:
                 - name: http
                   containerPort: 8000
