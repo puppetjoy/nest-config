@@ -153,6 +153,7 @@ nest::cnames:
   sonarr.eyrie: 'ingress-workstations.eyrie'
   plex.eyrie: 'ingress-workstations.eyrie'
   llama-util.nest: 'kestrel.nest'
+  voice-speech.nest: 'kestrel.nest'
 
   # Local services
   gitlab.joyfullee.me: 'falcon.nest'
