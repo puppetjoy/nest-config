@@ -8,23 +8,32 @@ new capture, pruning invocation or archive deletion is added by this interface.
 
 ## Rolling week on Owl
 
-Keep the three-hourly capture schedule. The scheduled writer keeps the newest
-snapshot on each of the last seven successful local dates before the latest
-snapshot date, plus the two most recent successful snapshots overall. That is
-at most nine routine ZIPs, not 56. Budget another full ZIP for publication,
-plus holds, manual checkpoints, exceptions and growth. Do not assume Falcon
-deduplicates repeated content. If a day fails it consumes no slot. Nothing
-expires against wall time, and capture failure does not initiate pruning.
+Keep the three-hourly schedule. At each successful qualifying publication or
+explicit prune, reconcile scheduled and manual history under `.generation.lock`.
+Keep the latest two qualifying scheduled snapshots regardless of age. If there
+are fewer, fill the recovery floor with published manual checkpoints. Keep
+release holds independently. Neither a failed capture nor an incomplete receipt
+advances the floor. Do not rely on an ordinary manual checkpoint for a release:
+create an explicit hold before it expires.
 
-The scheduled set uses the reserved `cron-YYYYMMDDTHH` UTC namespace and the
-snapshot epoch in the verified publication receipt. Dates use America/New_York.
-Receipt checks under `.generation.lock` do not rehash old archives; continue
-independent digest checks and isolated recovery drills. Unrecognized or
-incomplete pairs, including pre-snapshot scheduled receipts, stay on disk
-outside the count. Scheduled captures do not
-prune manual checkpoints. Manual capture retains `retain` published manual
-checkpoints (minimum two); explicit `prune_only` reconciles both policies.
-Release holds always win. Pruning leaves legacy archives alone.
+Use the preceding 168 hours including the boundary, not seven successful dates.
+Within that window keep the newest scheduled snapshot per America/New_York
+calendar date and up to `max(2, retain)` manual checkpoints. Scheduled time is
+the verified snapshot epoch; ordinary manual time is UTC publication time.
+Allow room for a full new ZIP, holds, exceptions and growth without assuming
+deduplication. A missed day does not extend the window.
+
+Never infer eligibility from a filename or mtime. Older scheduled formats without
+verified snapshot coverage require separate inventory and retirement under lock;
+never count them towards the floor. Continue independent digest and recovery
+checks: pruning validates receipts, not all archived bytes.
+
+Keep rehearsals and build caches in disposable local scratch outside the Hermes
+home. Use the managed full-home publisher for rollout recovery rather than
+nesting copies in profile reports. If a separate working copy is necessary,
+remove it at producer teardown only after checking for active consumers and
+independent recovery coverage. Retain unique evidence and unresolved recovery
+material. Never exclude whole profile subtrees from backup.
 
 ## Source floor and authority
 

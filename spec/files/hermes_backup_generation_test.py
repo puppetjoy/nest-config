@@ -602,7 +602,7 @@ class HermesBackupGenerationTest(unittest.TestCase):
                 generation.retain_generation(args)
             self.assertTrue((self.backup_dir / '.generation-hold-fixture-hold.json').exists())
 
-    def test_week_counts_successful_snapshot_dates_and_keeps_latest_pair(self) -> None:
+    def test_elapsed_week_keeps_latest_pair_across_outage(self) -> None:
         manual = self.backup('manual')
         checkpoints = {}
         for day, hour in [(day, 17) for day in range(1, 10)] + [(22, 5), (22, 8), (22, 11)]:
@@ -628,11 +628,25 @@ class HermesBackupGenerationTest(unittest.TestCase):
         self.assertEqual(generation._prune(self.backup_dir, 1, protect=checkpoints[22, 11]), [])
         damaged.write_bytes(original)
         latest = checkpoints[22, 11]
-        removed = generation._prune(self.backup_dir, 1, protect=latest)
-        self.assertEqual(set(removed), {str(checkpoints[key]) for key in [(1, 17), (2, 17), (22, 5)]})
+        boundary = datetime(2025, 1, 29, 5, tzinfo=timezone.utc).timestamp()
+        with mock.patch.object(generation.time, 'time', return_value=boundary + 1):
+            removed = generation._prune(self.backup_dir, 1, protect=latest)
+        self.assertEqual(set(removed), {str(path) for key, path in checkpoints.items()
+                                        if key not in {(22, 8), (22, 11)}})
         self.assertTrue(orphan.exists())
         self.assertTrue((self.backup_dir / str(manual['archive'])).exists())
         self.assertEqual(generation._prune(self.backup_dir, 1), [])
+
+        checkpoint = self.backup_dir / str(manual['archive'])
+        receipt = checkpoint.with_suffix('.json')
+        data = json.loads(receipt.read_text())
+        data['created_at'] = '2025-01-22T05:00:00Z'
+        receipt.write_text(json.dumps(data))
+        checkpoint.touch()
+        with mock.patch.object(generation.time, 'time', return_value=boundary):
+            self.assertEqual(generation._prune(self.backup_dir, 1), [])
+        with mock.patch.object(generation.time, 'time', return_value=boundary + 1):
+            self.assertEqual(generation._prune(self.backup_dir, 1, protect=latest), [str(checkpoint)])
 
     def test_retention_is_manual_generation_count(self) -> None:
         self.backup("checkpoint-1", retain=2)
