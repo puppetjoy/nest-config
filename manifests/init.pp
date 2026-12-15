@@ -54,6 +54,7 @@ class nest (
   String                            $kernel_defconfig    = 'defconfig',
   Boolean                           $kernel_llvm         = false,
   String                            $kernel_revision     = $kernel_tag,
+  Boolean                           $kernel_stage_only   = false,
   Boolean                           $kexec               = false,
   Optional[String]                  $opensbi_tag         = undef,
   Array[String]                     $raspberrypi_config  = [],
@@ -119,6 +120,11 @@ class nest (
     fail('CONFIG_LOCALVERSION must be empty or a dash-prefixed release suffix')
   }
   $kernel_version = "${kernel_source_version}${kernel_suffix}"
+  # Stage an ABI rebuild alongside the existing unsuffixed boot release.
+  $boot_kernel_version = $kernel_stage_only ? {
+    true    => $kernel_source_version,
+    default => $kernel_version,
+  }
   if $kernel_version.length > 64 {
     fail('Kernel release exceeds the Linux UTS_RELEASE limit')
   }

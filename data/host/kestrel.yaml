@@ -14,8 +14,14 @@ nest::primary_monitor: 'HDMI-A-1'
 nest::public_ssh: true
 nest::router: true
 
+nest::kernel_stage_only: true
 nest::kernel_config:
-  # Export ZFS volumes through the Linux iSCSI target.
+  CONFIG_LOCALVERSION: '-storage1'
+  # Compare LIO and nvmet over the same protected transport.
+  CONFIG_NVME_TARGET: m
+  CONFIG_NVME_TARGET_TCP: m
+  CONFIG_NVME_TARGET_AUTH: y
+  CONFIG_WIREGUARD: m
   CONFIG_TARGET_CORE: m
   CONFIG_TCM_IBLOCK: m
   CONFIG_ISCSI_TARGET: m

@@ -7,7 +7,7 @@ class nest::base::bootloader::spec {
     include 'nest::base::bootloader'
 
     $loader_conf = @("LOADER_CONF")
-      default ${facts['machine_id']}-${nest::kernel_version}.conf
+      default ${facts['machine_id']}-${nest::boot_kernel_version}.conf
       timeout ${nest::boot_menu_delay}
       | LOADER_CONF
 

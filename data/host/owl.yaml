@@ -54,8 +54,13 @@ nest::app::hermes::gitlab_mr_note_poller_profile: 'talon'
 # Host browser tooling is Firefox-only; no downloaded Chrome rollback bundle.
 nest::app::hermes::browser_camofox_url: 'https://camofox.eyrie'
 
+nest::kernel_stage_only: true
 nest::kernel_config:
+  CONFIG_LOCALVERSION: '-storage1'
   CONFIG_ISCSI_TCP: m
+  CONFIG_NVME_TCP: m
+  CONFIG_NVME_HOST_AUTH: y
+  CONFIG_WIREGUARD: m
 
 nest::kernel_cmdline:
   # Max VRAM allocation (112 GiB)
