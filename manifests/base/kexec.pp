@@ -8,8 +8,8 @@ class nest::base::kexec {
     }
 
     $kexec_load_env = @("ENV")
-      IMAGE=/boot/${facts['machine_id']}/${nest::kernel_version}/linux
-      INITRD=/boot/${facts['machine_id']}/${nest::kernel_version}/initrd
+      IMAGE=/boot/${facts['machine_id']}/${nest::boot_kernel_version}/linux
+      INITRD=/boot/${facts['machine_id']}/${nest::boot_kernel_version}/initrd
       KERNEL_CMDLINE="${nest::base::bootloader::kernel_cmdline}"
       | ENV
 

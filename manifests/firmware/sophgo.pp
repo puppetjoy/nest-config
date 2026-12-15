@@ -119,9 +119,9 @@ class nest::firmware::sophgo {
       bootargs=${linuxboot_args} earlycon=sbi root=/dev/ram0 ro
       | BUNDLE
     $runtime_bundle = @("BUNDLE")
-      kernel=/${facts['machine_id']}/${nest::kernel_version}/linux
+      kernel=/${facts['machine_id']}/${nest::boot_kernel_version}/linux
       dtb=/riscv64/${nest::dtb_file.basename}
-      ramfs=/${facts['machine_id']}/${nest::kernel_version}/initrd
+      ramfs=/${facts['machine_id']}/${nest::boot_kernel_version}/initrd
       bootargs=${nest::base::bootloader::kernel_cmdline}
       | BUNDLE
 
