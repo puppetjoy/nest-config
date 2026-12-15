@@ -10,6 +10,7 @@
 # @param tags Only apply resources with these tags
 # @param expected_revision Exact configuration revision for a guarded run
 # @param catalog_sha256 Digest of a trusted catalog staged on the target
+# @param force_kernel_build Rebuild from the existing configuration even without a refresh event
 plan nest::puppet::run (
   TargetSpec                            $targets,
   Optional[Enum['kernel']]              $build                = undef,
@@ -21,7 +22,11 @@ plan nest::puppet::run (
   Array[String]                         $tags                 = [],
   Optional[Pattern[/\A[0-9a-f]{40}\z/]] $expected_revision    = undef,
   Optional[Pattern[/\A[0-9a-f]{64}\z/]] $catalog_sha256       = undef,
+  Boolean                               $force_kernel_build   = false,
 ) {
+  if $force_kernel_build and $build != 'kernel' {
+    fail_plan('Forcing a kernel build requires build=kernel')
+  }
   if ($expected_revision == undef) != ($catalog_sha256 == undef) {
     fail_plan('Expected revision and catalog digest must be provided together')
   }
@@ -34,7 +39,9 @@ plan nest::puppet::run (
     undef   => {},
     default => { 'PUPPET_EXPECTED_REVISION' => $expected_revision, 'PUPPET_CATALOG_SHA256' => $catalog_sha256 },
   }
-  if $build {
+  if $force_kernel_build {
+    $build_env = { 'FACTER_build' => $build, 'FACTER_force_kernel_build' => 1 }
+  } elsif $build {
     $build_env = { 'FACTER_build' => $build }
   } else {
     $build_env = {}
