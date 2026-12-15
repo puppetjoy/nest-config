@@ -33,8 +33,8 @@ class nest::host::kestrel::eyrie_s3_test {
       'Description'       => 'Eyrie TEST object storage',
       'Requires'          => 'eyrie-storage.service',
       'Wants'             => 'network-online.target',
-      'After'             => 'eyrie-storage.service network-online.target',
-      'RequiresMountsFor' => '/srv/eyrie /var/lib/containers',
+      'After'             => ['eyrie-storage.service', 'network-online.target'],
+      'RequiresMountsFor' => ['/srv/eyrie', '/var/lib/containers'],
     },
     service_entry => {
       'Type'           => 'exec',
