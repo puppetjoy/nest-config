@@ -1,7 +1,8 @@
 # Roost CSI qualification
 
 This is a synthetic qualification harness, not a production storage driver.
-There is no deploy hook, embedded credential or formatting command.
+There is no deploy hook or embedded credential. Only the exporter can initialize
+a new synthetic raw file on an empty, verified test dataset.
 The optional reconciler uses the operator’s kubectl and Bolt access. Do not install the test clients on workers. Remove the
 canary harness once the replacement driver passes live qualification.
 
@@ -16,6 +17,7 @@ git clone --depth 1 -b v2.18.1 https://github.com/kubernetes-csi/node-driver-reg
 bash scripts/roost-canary/build.sh
 python3 -B scripts/roost-canary/check_controller.py
 python3 -B scripts/roost-canary/check_relay.py
+python3 -B scripts/roost-canary/check_exporter.py
 for test in serial transfer registration lifecycle; do
   unshare -Urmi --propagation private python3 -B "scripts/roost-canary/check_$test.py" || exit 1
 done
@@ -81,5 +83,36 @@ controller updates status. The offline check uses a fixture instead of Bolt.
 Preserve receipts. After an interruption reconcile the PV and ZFS identities
 before retrying. Never re-create a missing dataset for a previously bound
 claim. A partially bound PV, deleted claim or lost receipt requires inspection,
-not automatic reclamation. The canary neither deletes nor formats storage;
+not automatic reclamation. The allocator neither deletes nor formats storage;
 allocation does not prove pod access, transport durability or failover.
+
+## Synthetic session only
+
+Use fresh, verified root-owned copies in `/var/tmp/roost-<32 lowercase hex>`
+(mode 0700) via inventory Bolt. Never carry a session directory forward.
+Check the live namespace, PV, PVC, Pod and node UIDs, source hashes, both
+workers’ device and registration state, pool and service health and remaining
+budget before starting. Only use independently verified permits. Run one
+volume at a time. No automatic lease transfer, replay or fallback on error.
+
+* Kestrel: `bash export.sh MODE KIND CLAIM_UID GUID PERMIT_JSON...`.
+  `init` requires an empty dataset. Only `block` creates and formats a new
+  32 MiB regular file with exclusive create. `resume` requires the original
+  image or directory. Every epoch adds a new marker; old markers remain.
+  Never use init to recover a failed launch. Inspect the retained data first.
+* Each permitted worker: stage the ARM64 binaries as `node` and `registrar`,
+  supply only its own `permit.json`, open the host network namespace on FD 8
+  and run `timeout -k 5 1250 python3 -Bu worker.py` in a clean environment.
+  Run only after the server relay is listening. Registration exposure is not
+  acceptance: verify CSINode and the actual pod. Use UID 65534 and write only
+  beneath `data/`. Soft NFS mounts bound errors for synthetic I/O only.
+* After the pod is removed and kubelet unpublishes, create `stop` in the
+  matching worker directory. Verify clean exit, mount, device and CSINode
+  cleanup on every participant before creating `stop` on Kestrel. Verify
+  the exporter has exited, the lock is free and the dataset is unmounted.
+  Unexpected exit, timeout or incomplete cleanup invalidates the session;
+  inspect all participants before any new grant. Retain the synthetic data.
+
+The unprivileged exporter test needs QEMU and e2fsprogs. It uses a temporary
+local image and Unix socket. It does not run the privileged NFS or NBD
+worker, exercise ZFS or qualify live failure cleanup.

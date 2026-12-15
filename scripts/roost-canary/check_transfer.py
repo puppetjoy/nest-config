@@ -37,7 +37,7 @@ for worker in ('eagle','kite'):
                 a.close();os.unshare(os.CLONE_NEWNS)
                 call(libc.mount,None,b'/',None,ctypes.c_ulong(16384|262144),None)
                 call(libc.mount,b'tmpfs',b'/run/lab',b'tmpfs',ctypes.c_ulong(14),b'size=64k')
-                Path('/run/lab/.roost-export').write_bytes(p.handle.encode()+b':'+nonce.hex().encode())
+                Path('/run/lab/.roost-export-' + nonce.hex()).write_bytes(p.handle.encode()+b':'+nonce.hex().encode())
                 denied(lambda:t.send_mount(b,p,os.urandom(32)))
                 t.send_mount(b,p,nonce);os._exit(0)
             b.close();assert os.waitpid(pid,0)[1]==0
