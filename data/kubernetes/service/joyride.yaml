@@ -441,6 +441,33 @@ resources:
               medium: Memory
               sizeLimit: 64Mi
       progressDeadlineSeconds: 1800
+  backup_client:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: joyride-backup-client
+      namespace: joyride
+    data:
+      # Explicit context: kubectl with --request-timeout can otherwise
+      # bypass in-cluster discovery. Keep using the rotating projected token.
+      kubeconfig: |
+        apiVersion: v1
+        kind: Config
+        clusters:
+        - name: local
+          cluster:
+            server: https://kubernetes.default.svc
+            certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        users:
+        - name: backup
+          user:
+            tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+        contexts:
+        - name: backup
+          context:
+            cluster: local
+            user: backup
+        current-context: backup
   backup:
     apiVersion: batch/v1
     kind: CronJob
@@ -517,6 +544,8 @@ resources:
                 env:
                 - name: TMPDIR
                   value: /scratch
+                - name: KUBECONFIG
+                  value: /var/run/secrets/kubernetes.io/serviceaccount/kubeconfig
                 - name: POD_UID
                   valueFrom:
                     fieldRef:
@@ -572,6 +601,11 @@ resources:
                   - serviceAccountToken:
                       path: token
                       expirationSeconds: 3600
+                  - configMap:
+                      name: joyride-backup-client
+                      items:
+                      - key: kubeconfig
+                        path: kubeconfig
                   - configMap:
                       name: kube-root-ca.crt
                       items:
