@@ -123,6 +123,7 @@ def transport(p, nonce, deadline, channel):
     require(socket.if_nameindex() == [(1, 'lo')] and output('findmnt', '-no', 'PROPAGATION', '-M', '/') == 'private')
     run('ip', 'link', 'set', 'lo', 'up')
     run('mount', '-t', 'tmpfs', '-o', 'size=8M,mode=700', 'tmpfs', '/run')
+    life.check_scratch()
     with open('/run/relay.log', 'xb') as log, life.child([sys.executable, '-Bu', 'relay.py', str(deadline), 'permit.json'],
                                                          pass_fds=(8,), stdout=log) as relay:
         for _ in range(100):

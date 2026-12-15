@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 import time
 
-from lifecycle import child, now, wait_socket
+from lifecycle import check_scratch, child, now, wait_socket
 from publish_guard import Permit
 from relay import Epoch, IPS, loopback_only
 
@@ -125,7 +125,7 @@ def main(mode, expiry, *paths):
     require(os.getpid() == 1 and os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
     require(loopback_only('kestrel') and not os.path.samefile('/proc/self/ns/net', '/proc/self/fd/8'))
     require(output('findmnt', '-no', 'PROPAGATION', '-M', '/') == 'private')
-    require(output('findmnt', '-no', 'FSTYPE', '-M', '/run') == 'tmpfs')
+    check_scratch()
     nonce = bytes.fromhex(Path('epoch').read_text().strip())
     permits = [Permit(**json.loads(Path(p).read_text())) for p in paths]
     epoch = Epoch(permits, nonce)

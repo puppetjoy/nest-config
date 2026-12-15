@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import selectors
 import socket
+import stat
 import subprocess
 import time
 
@@ -110,3 +111,14 @@ def session(control, permit, nonce, namespace, state, deadline, node, registrar)
             control.sendall(b'detached')
         except BrokenPipeError:
             pass
+
+
+def check_scratch():
+    # findmnt -M reports both the host mount and the private overmount.
+    directory = os.lstat('/run')
+    fs = os.statvfs('/run')
+    if not (directory.st_mode == stat.S_IFDIR | 0o700 and directory.st_uid == 0
+            and os.path.ismount('/run') and fs.f_blocks * fs.f_frsize == 8 << 20
+            and subprocess.check_output(['stat', '-fc', '%T', '/run'], timeout=5) == b'tmpfs\n'
+            and not os.listdir('/run')):
+        raise PermissionError('expected empty private scratch mount')
