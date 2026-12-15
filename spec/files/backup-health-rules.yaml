@@ -1,0 +1,42 @@
+# Run alongside the rendered PrometheusRule spec saved as rules.yaml.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'nest_backup_state{namespace="monitoring",producer="fixture",reason="healthy"}'
+        values: '1x30'
+      - series: 'nest_backup_success_seconds{namespace="monitoring",producer="fixture"}'
+        values: '10x19 1200x10'
+      - series: 'nest_backup_failure_seconds{namespace="monitoring",producer="fixture",pod="old"}'
+        values: '60x3 stale'
+      - series: 'nest_backup_failure_seconds{namespace="monitoring",producer="fixture",pod="new"}'
+        values: '_ _ _ _ 60 300x14 0x10'
+      - series: 'nest_backup_failure_seconds{namespace="test",producer="fixture"}'
+        values: '1000x30'
+      - series: 'alertmanager_notifications_failed_total{job="monitoring/backup-notifier",integration="email"}'
+        values: '0x2 1x27'
+    promql_expr_test:
+      - expr: nest_backup:status
+        eval_time: 4m
+        exp_samples:
+          - labels: 'nest_backup:status{producer="fixture",reason="healthy"}'
+            value: 1
+      - expr: nest_backup:status
+        eval_time: 16m
+        exp_samples:
+          - labels: 'nest_backup:status{producer="fixture",reason="repeated_failure"}'
+            value: 1
+      - expr: nest_backup:status
+        eval_time: 21m
+        exp_samples:
+          - labels: 'nest_backup:status{producer="fixture",reason="healthy"}'
+            value: 1
+      - expr: 'count(ALERTS{alertname="NestBackupDeliveryFailed",alertstate="firing"})'
+        eval_time: 7m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'ALERTS{alertname="NestBackupDeliveryFailed"}'
+        eval_time: 25m
+        exp_samples: []

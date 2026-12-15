@@ -60,6 +60,30 @@ class BackupHealth(unittest.TestCase):
         self.schedule['status']['lastSuccessfulTime'] = ago(60)
         self.assertEqual(self.check(), 'healthy')
 
+    def test_schedule_drift(self):
+        for expression, hours in [('12 */3 * * *', 3), ('0 2-20/6 * * *', 6), ('31 5 * * *', 24)]:
+            self.assertEqual(health['cadence'](expression), hours)
+        for expression in ['0 2-12/6 * * *', '0 */7 * * *', '0 1 * * 1']:
+            with self.assertRaises(ValueError):
+                health['cadence'](expression)
+
+    def test_inventory_and_observation_loss(self):
+        from unittest.mock import patch
+        collect = health['collect']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'gitlab').mkdir()
+            unknown = {'metadata': {'namespace': 'ai', 'name': 'new-backup'}}
+            with patch.dict(collect.__globals__, ROOT=root, api=lambda path: [unknown] if path.endswith('cronjobs') else []):
+                data = collect({}, {}).decode()
+                self.assertIn('nest_backup_unmanaged_schedules 1', data)
+                self.assertEqual(data.count('reason="missing_schedule"'), len(health['POLICY']))
+            def offline(path):
+                raise TimeoutError
+            with patch.dict(collect.__globals__, ROOT=root, api=offline), patch('builtins.print'):
+                data = collect({}, {}).decode()
+                self.assertEqual(data.count('reason="observation_failed"'), len(health['POLICY']))
+
     def test_receipt_requires_matching_regular_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

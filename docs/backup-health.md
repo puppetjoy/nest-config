@@ -46,3 +46,87 @@ Run `python3 -B spec/files/test_backup_health.py` for scheduler and destination
 controls. For a routing drill use one short-lived, clearly labeled NestBackup
 canary with `route=nest-backup`, verify delivery and resolution, and check
 relay acceptance. Do not simulate failure by moving backups or stopping jobs.
+
+## Reading the [backup dashboard](https://grafana.eyrie/d/nest-backup/backup-health)
+
+1. Check observer age, notifier health and sample age first. The exporter
+   polls every five minutes, independent of the allocation walk. A stale
+   scan invalidates a green status. An unavailable measurement is not zero.
+   Falcon hosts the destinations, reader and notification workload. This
+   is a single cluster, not HA: loss of Falcon, Prometheus or SMTP can also
+   prevent the alert about that loss from arriving. Look directly at
+   Prometheus targets, rule health and delivery counters during an incident.
+2. Compare scheduler success with destination age and the freshness budget.
+   A recent success with no valid publication is **missing**, not healthy.
+   For **missing_schedule**, compare the managed schedule with the API.
+   **observation_failed** means unknown: check list permissions, API access,
+   cron format and filesystem errors. **maintenance** requires both controls
+   and a future review date. **blocked** includes orphaned active references.
+   Check running Jobs, deadlines and locks; never start a second writer.
+3. Failure counts saturate at two. The reader tracks distinct failed run
+   starts under each schedule UID. Prometheus retains observations across
+   reader replacements by producer, comparing the prior distinct failure
+   with the latest successful completion. History is bounded by seven days
+   and actual TSDB retention; runs pruned between polls may be invisible.
+   Recheck history if recreating a schedule under the same name. A later
+   success clears the failure signal, not the destination requirement.
+4. Counts are archive, manifest or marker candidates, not verified restores.
+   Fixed-name destinations have no historical series. A Barman window is
+   not a restore receipt either. No uniform current drill evidence is
+   available here. Consult the producer's independently verified drill.
+5. Compare Prometheus discovered endpoints (exactly one), errors and drops
+   with notifier readiness, reload success, email attempts and failures.
+   Inspect relay acceptance separately. After repair check the original
+   alert resolves, including grouped resolution delivery. Do not restart
+   the ephemeral sender to clear an alert.
+
+## Reusing the pattern
+
+* Define expected producers and evidence contracts in `POLICY`. Add the
+  narrow read-only mount and update the table together. The observer flags
+  unlisted `*-backup` CronJobs and CNPG ScheduledBackups without exposing
+  arbitrary labels. It compares supported daily or evenly spaced hourly
+  schedules and Job deadlines with policy. Missing expected objects still
+  have a row; allocation coverage uses per-producer expectations, not totals.
+* Export bounded names, units and observation times, never paths, secrets,
+  arbitrary exception text or run IDs. Use a PodMonitor with named ports for
+  directly selected pods, or a ServiceMonitor for an existing labeled Service.
+  Keep selectors local, match the release label and permit only the intended
+  scraper. Scraping the notifier does not require widening its network policy.
+* Aggregate away pod identity in PrometheusRule before alerting. Use warning
+  for sustained producer or capacity issues, critical for broken notification
+  transport. Explain the first check and link a runbook and dashboard.
+  Keep the default receiver silent. Only production `NestBackup.*` with
+  `route=nest-backup` goes to email, grouped by route with a one-minute wait,
+  ten-minute group interval, daily repeat and resolutions. Production still
+  observes the managed TEST backups. Never give trial rules this route or
+  production discovery labels. Use a distinct trial dashboard selector and UID:
+  existing Grafana sidecars can search across namespaces.
+* Provision `files/backup-health.json` through the labeled ConfigMap and
+  existing Prometheus datasource. Render the pinned release via the deploy
+  plan's `render_to` path, compare installed resources, run `promtool check
+  rules` on the rendered rule spec, and save that spec as `rules.yaml` next
+  to a copy of `spec/files/backup-health-rules.yaml` for `promtool test rules`.
+  After rollout check actual targets, all panel queries, rendering and alert
+  continuity. Roll back the scoped source through the same managed release.
+
+## Pending shared Operator and persistent notifier transition
+
+The active general and Ceph Operators restrict Prometheus instances, not
+Alertmanager ownership. Do not enable the chart Alertmanager under competing
+reconcilers. Leave Ceph retirement to its owner. Also preserve the active
+Joyride TEST rule currently discovered by production until explicitly moved.
+Before any TEST rollout, remove its independent CRD upgrade hook and duplicate
+Operator ownership in source, preserve CRDs and PVCs, and render both releases.
+Use one general Operator watching both namespaces with explicit instance
+selectors. Separate namespace and release selectors for rules, monitors,
+probes and scrape configs; scope dashboard sidecars too. Verify no target or
+rule leakage and keep parked replicas parked. Do not run both senders.
+
+After exclusive ownership is proven, stage a single chart-managed replica
+with retained storage, restricted ingress and a silent receiver. Verify PVC
+reuse across replacement, config reload, routing exclusions and recovery in
+isolation. Preserve notification log and silence state and reconcile active
+alerts before switching the single production endpoint. Require proof of
+one sender, deduplication, relay acceptance and resolution before removing
+the workaround. If handover cannot preserve delivery, retain the old endpoint.
