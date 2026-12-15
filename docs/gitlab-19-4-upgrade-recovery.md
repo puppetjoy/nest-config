@@ -16,6 +16,13 @@ For physical recovery, create a *new* CNPG Cluster rather than rolling back the 
 
 Check `sudo podman inspect gitlab` and Rails/DB versions, require zero batched migrations, run and verify a matching full GitLab backup and preserve `/srv/gitlab/config/gitlab-secrets.json` and `/srv/gitlab/gitlab.rb` with it outside the container's writable layer. Hawk's `/srv/gitlab` is a ZFS dataset; a pre-upgrade snapshot is an additional local recovery point, not a substitute for an independently stored archive. Verify `/nest/backup` NFS is mounted and copy the archive and secret/config to a restricted Hawk-specific directory there before applying the Puppet-managed image. Do not log secret contents. A post-migration binary/image rollback without restoring matching database and repositories is unsafe. On failure, freeze writes and use the version-matched backup with Omnibus `gitlab-backup restore` and its saved secrets/config (or an intact pre-upgrade ZFS snapshot if validated), then reapply source-managed Puppet and verify GitLab health. This is independent of Eyrie's CNPG and Ceph backup chain.
 
+Close each Hawk upgrade with a [rollback review](backup-health.md#temporary-rollback-copies).
+Keep the archive, secrets and configuration together by version. Before the next
+upgrade, reconcile earlier sets: retain the two newest verified independent
+recovery sets where available and any holds. Retire older superseded copies at
+settlement or the seven-day review. A newer on-host tar or Eyrie backup alone
+cannot replace the off-host set.
+
 ## Version progression
 
 The [19.4 version sequence](https://gitlab.joyfullee.me/nest/config/-/blob/ed7cea9b9132da89b2bdb29db911fcfc00d56138/docs/gitlab-19-4-upgrade-recovery.md#version-progression) is historical, not an upgrade plan to replay. Both Eyrie releases were observed at chart 10.5.1 / GitLab 19.5.1 when this note was updated. Read back each instance’s actual version and recheck the upstream required stops and chart mappings before a future upgrade. Hawk remains a separate operation, not a deployment target inferred from Eyrie. Single-replica Eyrie workloads are not a zero-downtime GitLab deployment.

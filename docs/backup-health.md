@@ -1,5 +1,43 @@
 # Backup publication and capacity
 
+## What belongs on Falcon
+
+- Keep a rolling seven days of routine history for irreplaceable state. Count
+  from capture, not copy time. Protect the latest verified restore point and
+  its verified predecessor where available, even during a prolonged outage.
+  A failed, partial or untested replacement cannot displace that floor.
+  Preserve the full dependency chain, including shared objects and keys.
+- Keep a minimal offline bootstrap kit: recovery instructions, configuration,
+  protected credentials and the exact tools or images needed to start recovery
+  without the services being restored. Exercise it before retiring its predecessor.
+  Rebuild caches, intermediate builds and reproducible artifacts instead of
+  backing them up routinely. Stage locally; publish only complete sets here.
+- Keep personal and historical archives separate. Age never authorizes removal
+  of retired sites, project history, personal exports or media.
+
+### Temporary rollback copies
+
+The operation that creates a copy owns its retirement. Before a Stage 3 reset,
+control-plane maintenance or schema upgrade, check for an existing usable
+recovery point. If another is necessary, record its exact path, host, owner,
+version, capture time, dependencies, holds and review date in the change record.
+Keep receipts and unique identities separate from disposable payloads.
+
+Review at successful settlement or seven days after capture, whichever comes
+first. Check boot selection and working boot files for host changes, independently
+restorable snapshots for etcd, and version-compatible backups and service health
+for applications. A live migration, restore, hold, missing key, unknown owner or
+sole recovery copy overrides the deadline. Record the exception and next check
+with its owner. Revisit outstanding exceptions before creating the next copy.
+
+Under the producer's lock or a confirmed quiet window, recheck references,
+readers, writers, file identity and ownership. Remove only the exact superseded
+files, never whole backup trees by age. Verify survivors and record removed
+paths and allocated blocks separately from net ZFS usage. Recurring producers
+must enforce this at publication, not through a shared directory sweeper.
+
+## Monitoring
+
 `nest::kubernetes::deploy_monitoring` installs the Falcon reader, PodMonitor,
 PrometheusRule and standalone backup-only Alertmanager. Bump the versioned
 route ConfigMap name and its Pod reference together when changing routing.
