@@ -134,6 +134,7 @@ plan nest::build::tool (
     # Isolate Go builds from the router's latency-sensitive storage.
     $mount_args = $tool ? {
       'eyrie-control' => "--tmpfs=/scratch:rw,exec,size=12g ${extra_volume_args}",
+      'eyrie-s3'      => "--tmpfs=/scratch:rw,exec,size=24g ${extra_volume_args}",
       default         => $extra_volume_args,
     }
     $podman_create_cmd = @("CREATE"/L)
