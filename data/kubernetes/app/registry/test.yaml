@@ -5,3 +5,74 @@ cert_issuer: "eyrie-ca-%{nest::kubernetes::namespace}"
 cert_issuer_kind: Issuer
 ingress_class: "contour-%{nest::kubernetes::namespace}"
 token_issuer: 'Eyrie test auth server'
+node_role: compute
+
+resources:
+  registry-s3-trust:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: registry-s3-trust
+      namespace: test
+    data:
+      roost.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBmzCCAUKgAwIBAgIUYo9ATvj5m98GI+dvVkfk8HsPN9IwCgYIKoZIzj0EAwIw
+        GDEWMBQGA1UEAwwNcm9vc3QtczMtdGVzdDAeFw0yNjEyMTUxODA2NDBaFw0yNzEy
+        MTUxODA2NDBaMBgxFjAUBgNVBAMMDXJvb3N0LXMzLXRlc3QwWTATBgcqhkjOPQIB
+        BggqhkjOPQMBBwNCAAQNaao/aOLXZ84gxEiJZjh74xxjZroHkfbiRmQDhOotm7YF
+        q9sF4xB1lPFI5v/xoAOafzBFtjBdU0uknFAO1dP8o2owaDAdBgNVHQ4EFgQUveWM
+        kL2aXlRzoR2AQgYse8NncfMwHwYDVR0jBBgwFoAUveWMkL2aXlRzoR2AQgYse8Nn
+        cfMwDwYDVR0TAQH/BAUwAwEB/zAVBgNVHREEDjAMhwSsFgQDhwR/AAABMAoGCCqG
+        SM49BAMCA0cAMEQCIBVChpb6vKs9fmCdSI7M+jtKk+NxVhtPq71kBXmujQ8sAiB2
+        S/KAoJui9yIobTaH6gWCAPLIY7/PJbsE+i8q52u0Aw==
+        -----END CERTIFICATE-----
+
+values:
+  config:
+    storage:
+      maintenance:
+        uploadpurging:
+          enabled: false
+      redirect:
+        disable: true
+      s3:
+        secure: true
+        region: us-east-1
+        forcepathstyle: true
+        v4auth: true
+
+patches:
+  40-registry-s3:
+    patch:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: registry
+      spec:
+        template:
+          spec: &s3_client
+            nodeSelector:
+              kubernetes.io/hostname: owl
+            volumes:
+              - name: s3-trust
+                configMap:
+                  name: registry-s3-trust
+            containers:
+              - name: registry
+                volumeMounts:
+                  - name: s3-trust
+                    mountPath: /etc/ssl/certs/roost.crt
+                    subPath: roost.crt
+                    readOnly: true
+  40-gc-s3:
+    patch:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: registry-garbage-collect
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec: *s3_client
