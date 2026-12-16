@@ -1,0 +1,168 @@
+"""Single-writer LIO primitive for a trusted, serial attachment controller.
+
+Use one fresh, exclusively held block object per volume in a private network
+namespace. The caller checks the dataset identity and holds the volume lock
+until teardown. Never adopt an existing target after a crash: fence it first.
+The controller retains the returned capability locally, not in a PV. It must
+reconcile the desired attachment before granting and rotate both secrets on
+any new grant. This module has no remote command or credential interface.
+"""
+import fcntl
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+from pathlib import Path
+from contextlib import contextmanager
+
+import rtslib_fb as lio
+
+
+class Conflict(RuntimeError):
+    """A stale operation or another active grant."""
+
+
+def require(condition):
+    if not condition:
+        raise RuntimeError('unexpected LIO state; quarantine attachment')
+
+
+@contextmanager
+def backstore(environment, claim, guid, size):
+    """Pin the original allocation, not the possibly rebound claim UID."""
+    require(re.fullmatch('[1-9][0-9]{0,19}', guid))
+    require(environment in ('test', 'production'))
+    require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', claim))
+    name = f'roost/eyrie/{environment}/block/pvc-{claim}'
+
+    def verify():
+        receipt = json.loads(subprocess.check_output([
+            '/usr/local/sbin/eyrie-allocate', 'verify', environment, 'zvol', claim, str(size), guid
+        ], timeout=30))
+        require((receipt['dataset'], receipt['guid'], receipt['quota']) == (name, guid, size))
+        device = Path('/dev/zvol', name).resolve(strict=True)
+        require(re.fullmatch('/dev/zd[0-9]+', str(device)))
+        info = device.stat()
+        require(stat.S_ISBLK(info.st_mode))
+        sysfs = Path('/sys/class/block', device.name)
+        require(not any((sysfs / 'holders').iterdir()))
+        require(int((sysfs / 'size').read_text()) * 512 == size)
+        return str(device), info.st_rdev
+
+    with open('/run/eyrie-zvol-' + guid + '.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        device, number = verify()
+        serial = f'{int(guid):016x}'
+        require(len(serial) == 16)
+        storage = lio.BlockStorageObject('eyrie-' + serial, device, wwn=serial, exclusive=True)
+        try:
+            require(os.stat(storage.udev_path).st_rdev == number and storage.wwn == serial)
+            require(verify() == (device, number))
+            yield storage
+        finally:
+            storage.delete()
+
+
+class Writer:
+    def __init__(self, group, lun):
+        self.group = group
+        self.lun = lun
+        self.generation = secrets.token_hex(32)
+        self.owner = None
+        self.failed = False
+
+    def _check(self, generation):
+        require(not self.failed)
+        if generation != self.generation:
+            raise Conflict('stale generation')
+
+    def _policy(self):
+        group = self.group
+        require(int(group.get_attribute('generate_node_acls')) == 0)
+        require(int(group.get_attribute('authentication')) == 1)
+        require(group.get_parameter('AuthMethod') == 'CHAP')
+        require([item.path for item in group.luns] == [self.lun.path])
+        require([portal.ip_address for portal in group.network_portals] == ['127.0.0.1'])
+
+    def _empty(self):
+        self._policy()
+        require(not self.group.enable and not list(self.group.node_acls))
+        # RTSRoot sessions are discovered through ACLs. Check each session
+        # before deleting its ACL too; absence afterwards alone isn't proof.
+        for session in lio.RTSRoot().sessions:
+            require(session['parent_nodeacl'].parent_tpg.path != self.group.path)
+
+    def grant(self, generation, iqn, user, password, mutual_user, mutual_password):
+        self._check(generation)
+        if self.owner is not None:
+            raise Conflict('already attached')
+        require(user and mutual_user and user != mutual_user)
+        require(password != mutual_password and len(password) == len(mutual_password) == 16)
+        self.failed = True
+        self._empty()
+        acl = lio.NodeACL(self.group, iqn, mode='create')
+        acl.chap_userid = user
+        acl.chap_password = password
+        acl.chap_mutual_userid = mutual_user
+        acl.chap_mutual_password = mutual_password
+        require((acl.chap_userid, acl.chap_password, acl.chap_mutual_userid, acl.chap_mutual_password)
+                == (user, password, mutual_user, mutual_password))
+        mapping = lio.MappedLUN(acl, 0, self.lun, False)
+        require(not mapping.write_protect and mapping.tpg_lun.path == self.lun.path)
+        require([item.node_wwn for item in self.group.node_acls] == [iqn])
+        self._policy()
+        self.owner = acl
+        self.generation = secrets.token_hex(32)
+        self.group.enable = True
+        require(self.group.enable)
+        self.failed = False
+        return self.generation
+
+    def revoke(self, generation, iqn):
+        self._check(generation)
+        if self.owner is None or self.owner.node_wwn != iqn:
+            raise Conflict('wrong owner')
+        return self.fence(iqn)
+
+    def fence(self, expected_iqn):
+        """Supervisor only, after stopping the controller and blocking ingress.
+
+        Do not trust process state on restart. Disable the portal before
+        inspecting the kernel grant. Leave ambiguous states quarantined.
+        """
+        self.failed = True
+        self.group.enable = False
+        require(not self.group.enable)
+        self._policy()
+        grants = list(self.group.node_acls)
+        require(len(grants) == 1 and grants[0].node_wwn == expected_iqn)
+        acl = grants[0]
+        # rtslib's session property silently treats read errors as absence.
+        with open(acl.path + '/info', encoding='ascii') as info:
+            require(info.read().strip() == 'No active iSCSI Session for Initiator Endpoint: ' + expected_iqn)
+        acl.delete()
+        self._empty()
+        self.owner = None
+        self.generation = secrets.token_hex(32)
+        self.failed = False
+        return self.generation
+
+
+@contextmanager
+def target(iqn, storage, port):
+    """The caller must abort the context on any non-conflict error."""
+    instance = lio.Target(lio.FabricModule('iscsi'), iqn, mode='create')
+    try:
+        group = lio.TPG(instance, 1, mode='create')
+        group.enable = False
+        group.set_attribute('generate_node_acls', '0')
+        group.set_attribute('authentication', '1')
+        group.set_attribute('demo_mode_write_protect', '1')
+        group.set_parameter('AuthMethod', 'CHAP')
+        lun = lio.LUN(group, 0, storage)
+        lio.NetworkPortal(group, '127.0.0.1', port, mode='create')
+        yield Writer(group, lun)
+    finally:
+        instance.delete()
