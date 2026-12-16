@@ -14,7 +14,6 @@ nest::primary_monitor: 'HDMI-A-1'
 nest::public_ssh: true
 nest::router: true
 
-nest::kernel_stage_only: true
 nest::kernel_config:
   CONFIG_LOCALVERSION: '-storage1'
   # Compare LIO and nvmet over the same protected transport.
