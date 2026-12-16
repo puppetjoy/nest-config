@@ -40,7 +40,6 @@ nest::kernel_cmdline:
   - 'intel_idle.max_cstate=2'
   - 'nvidia_drm.modeset=1'
 
-nest::kernel_stage_only: true
 nest::kernel_config:
   CONFIG_LOCALVERSION: '-storage1'
   CONFIG_ISCSI_TCP: m
