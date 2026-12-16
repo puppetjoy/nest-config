@@ -18,6 +18,25 @@ class nest::host::kestrel::eyrie_storage {
     source => 'puppet:///modules/nest/scripts/eyrie-allocate',
   }
 
+  # Private controller modules only. Installing them grants no API access
+  # and does not start a provisioner or expose a target.
+  file { '/usr/local/lib/eyrie-storage':
+    ensure => directory,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0700',
+  }
+
+  ['api', 'attachment', 'controller', 'lio', 'provision'].each |String $component| {
+    file { "/usr/local/lib/eyrie-storage/eyrie_${component}.py":
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0600',
+      source => "puppet:///modules/nest/scripts/eyrie_${component}.py",
+    }
+  }
+
   systemd::manage_unit { 'eyrie-storage.service':
     unit_entry    => {
       'Description'       => 'Import roost and unlock Eyrie storage without mounting or sharing datasets',
