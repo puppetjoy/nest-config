@@ -6,7 +6,6 @@ nest::bird_role: worker
 nest::external_interfaces: ['end0']
 nest::wifi: false
 
-nest::kernel_stage_only: true
 nest::kernel_config:
   CONFIG_LOCALVERSION: '-storage1'
   CONFIG_ISCSI_TCP: m

@@ -4,7 +4,6 @@ nest::journal: volatile
 nest::text_scaling_factor: 1.1
 nest::wifi: false
 
-nest::kernel_stage_only: true
 nest::kernel_config:
   CONFIG_LOCALVERSION: '-storage1'
   CONFIG_ISCSI_TCP: m
