@@ -242,6 +242,17 @@ patches:
       version: v1
       kind: Deployment
       labelSelector: app
+  # The chart shares one image setting, but the API and workers run distinct builds.
+  20-api-image:
+    patch:
+      - op: replace
+        path: '/spec/template/spec/containers/0/image'
+        value: 'ghcr.io/firecrawl/firecrawl:latest@sha256:2f3bb95d865dfb6900d135e26c0e241c6f6363106bdd5cff1548d0250f9fccf4'
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: "%{nest::kubernetes::service}-api"
 
 values:
   fullnameOverride: "%{nest::kubernetes::service}"
@@ -252,13 +263,13 @@ values:
     # Eyrie compute is x86_64; official GHCR images avoid the current
     # winkkgmbh helper-image tag gaps while keeping this validation source-led.
     repository: ghcr.io/firecrawl/firecrawl
-    tag: 'latest'
-    pullPolicy: Always
+    tag: 'latest@sha256:07ceaa063dc616fa91e72b448a2ff95e9d9ff1764795ebb986a6e40f2213fff9'
+    pullPolicy: IfNotPresent
     dockerSecretEnabled: false
   playwright:
     repository: ghcr.io/firecrawl/playwright-service
-    tag: 'latest'
-    pullPolicy: Always
+    tag: 'latest@sha256:1bc396438d3e2b4b20c3bff1a19d008e1c2649b54232d496ed54b804e8ab5772'
+    pullPolicy: IfNotPresent
     replicaCount: 1
   api:
     replicaCount: 1
