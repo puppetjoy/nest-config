@@ -4,7 +4,7 @@ service_name: flight-deck
 flight_deck_board: agent-requests
 flight_deck_environment: Production
 flight_deck_ref_name: main
-flight_deck_source_revision: 4550d726a94b8cfa0a38f1325a45bf1ed74ee773
+flight_deck_source_revision: 87d8f6d67f7943d93c04747c879c926a67e6bb41
 flight_deck_board_snapshots: '1'
 flight_deck_node_selector:
   kubernetes.io/hostname: owl
