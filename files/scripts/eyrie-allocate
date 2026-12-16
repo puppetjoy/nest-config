@@ -10,6 +10,7 @@ Use zvol for raw LIO storage. The block kind still denotes a filesystem
 holding an image. Never reinterpret one as the other. For zvol, quota is
 logical size; committed includes the actual thick reservation.
 """
+import errno
 import fcntl
 import json
 import os
@@ -123,7 +124,26 @@ def main(args):
                 delta = max(delta, expected - (int(old['refreservation']) if old else 0))
             require(committed + delta <= LIMIT - HEADROOM and int(rows[ROOT]['available']) >= delta + HEADROOM, 'insufficient capacity')
             if old:
-                run('zfs', 'set', field + '=' + size, name)
+                if volume:
+                    # Never resize a published or orphaned writer's device.
+                    # Attachment takes this lock first, so never wait here.
+                    with open('/run/eyrie-zvol-' + old['guid'] + '.lock', 'a') as lease:
+                        try:
+                            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            raise SystemExit('volume leased') from None
+                        try:
+                            fd = os.open('/dev/zvol/' + name, os.O_RDONLY | os.O_EXCL)
+                        except OSError as error:
+                            if error.errno != errno.EBUSY:
+                                raise
+                            raise SystemExit('volume busy') from None
+                        try:
+                            run('zfs', 'set', field + '=' + size, name)
+                        finally:
+                            os.close(fd)
+                else:
+                    run('zfs', 'set', field + '=' + size, name)
             elif volume:
                 run('zfs', 'create', '-o', 'org.eyrie:claim=' + leaf, *volume_args(name, size))
             else:
