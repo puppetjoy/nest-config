@@ -22,6 +22,24 @@ class nest::base::fs {
   }
 
   if $iscsi_client {
+    # Private helpers only. No target discovery, login or service activation.
+    file { '/usr/local/lib/eyrie-worker':
+      ensure => directory,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0700',
+      tag    => 'eyrie_worker',
+    }
+
+    file { '/usr/local/lib/eyrie-worker/eyrie_device.py':
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0600',
+      source => 'puppet:///modules/nest/scripts/eyrie_device.py',
+      tag    => 'eyrie_worker',
+    }
+
     nest::lib::package { 'sys-block/open-iscsi':
       ensure => installed,
       use    => 'tcp',

@@ -26,6 +26,22 @@ admission enforcement restricts the allowed publications. Expansion also needs
 attachment listing, named PV get and patch, and named PVC status patch. No
 Secret reads, node writes or delete rights are required.
 
+## Worker device access
+
+On iSCSI clients, `eyrie_worker` installs a private Python module only.
+The caller must already own a current single-writer grant and an authenticated
+session. Pass the trusted target IQN, decimal ZFS GUID string and byte size to
+`eyrie_device.pinned_device`. Use only the returned descriptor within its
+context, never a cached `/dev/sdX` path. Access defaults to read-only. With
+`writable=True`, a successful context exit includes a flush and identity
+recheck. An exception does not imply that no writes reached storage. Fence
+the old session and reconcile data before retrying an uncertain operation.
+
+The exclusive open detects conflicting block claims, not every raw file
+descriptor. It does not replace target fencing, authorize a filesystem mount
+or prove a kernel session is encrypted. Do not pass this descriptor to an
+untrusted process or retain duplicates beyond the grant.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
