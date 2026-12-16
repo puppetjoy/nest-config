@@ -312,8 +312,9 @@ values:
     replicaCount: 1
     image:
       repository: ghcr.io/firecrawl/nuq-postgres
-      tag: 'latest'
-      pullPolicy: Always
+      # Keep restarts on the image that owns the existing PostgreSQL data.
+      tag: 'latest@sha256:5a0be88215431b8dd57ae5d701ee191521cd1ac8e882a65558ae95c4587c57cb'
+      pullPolicy: IfNotPresent
     auth:
       username: firecrawl
       password: firecrawl
