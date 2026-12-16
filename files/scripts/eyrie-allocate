@@ -6,7 +6,9 @@ grow|verify <environment> <kind> <claim UID> <quota bytes> <dataset GUID>
 
 The caller must persist the returned GUID with the volume handle. Only use
 create for a new allocation or retry before publication, never for recovery.
-Quota includes filesystem overhead, snapshots and any block image padding.
+Use zvol for raw LIO storage. The block kind still denotes a filesystem
+holding an image. Never reinterpret one as the other. For zvol, quota is
+logical size; committed includes the actual thick reservation.
 """
 import fcntl
 import json
@@ -23,7 +25,7 @@ PARENTS = {f'{ROOT}/{env}/{kind}' for env in ('test', 'production') for kind in 
 CONTAINERS = PARENTS | {ROOT, ROOT + '/test', ROOT + '/production'}
 UID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 FIELDS = 'name,type,guid,quota,used,available,org.eyrie:claim,canmount,mountpoint,mounted,origin,reservation,refreservation,refquota'
-POLICY = 'encryptionroot,encryption,keystatus,sync,sharenfs,sharesmb,devices,setuid,exec'
+POLICY = 'encryptionroot,encryption,keystatus,sync,sharenfs,sharesmb,devices,setuid,exec,volmode,volblocksize,volsize,readonly,logbias'
 
 
 def require(ok, message):
@@ -33,6 +35,26 @@ def require(ok, message):
 
 def run(*args):
     return subprocess.check_output(args, text=True, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}).rstrip('\n')
+
+
+def volume_args(name, size):
+    return ['-V', size, '-b', '16K', '-o', 'volmode=dev', name]
+
+
+def reservation(name, size):
+    # Ask the installed ZFS about metadata overhead for this pool topology.
+    estimate = name.rsplit('/', 1)[0] + '/reservation-estimate'
+    lines = run('zfs', 'create', '-nP', *volume_args(estimate, size)).splitlines()
+    amounts = [int(line.split('\t')[2]) for line in lines if line.startswith('property\trefreservation\t')]
+    require(len(amounts) == 1 and amounts[0] >= int(size), 'unknown reservation')
+    return amounts[0]
+
+
+def check_volume(row):
+    require(row['type'] == 'volume' and row['volmode'] == 'dev' and row['volblocksize'] == '16384', 'volume drift')
+    require(row['origin'] == '-' and row['reservation'] == '0', 'unexpected volume layout')
+    size = int(row['volsize'])
+    require(size >= 16 << 20 and not size % (1 << 20) and int(row['refreservation']) >= size, 'unsafe volume size or reservation')
 
 
 def inventory():
@@ -45,19 +67,27 @@ def inventory():
     committed = 0
     for line in run('zfs', 'list', '-Hpr', '-t', 'filesystem,volume', '-o', FIELDS + ',' + POLICY, ROOT).splitlines():
         values = line.split('\t')
-        require(values[14:] == [ROOT, 'aes-256-gcm', 'available', 'standard'] + ['off'] * 5, 'unsafe dataset properties')
-        row = dict(zip(FIELDS.split(','), values[:14], strict=True))
+        row = dict(zip((FIELDS + ',' + POLICY).split(','), values, strict=True))
         name = row['name']
-        require(row['type'] == 'filesystem' and values[10:14] == ['-', '0', '0', '0'], 'unexpected layout')
-        quota = int(row['quota'])
+        require(values[14:18] == [ROOT, 'aes-256-gcm', 'available', 'standard'] and values[-2:] == ['off', 'latency'], 'unsafe dataset properties')
+        volume = row['type'] == 'volume'
+        if volume:
+            check_volume(row)
+        else:
+            require(row['type'] == 'filesystem' and values[10:14] == ['-', '0', '0', '0'] and values[18:23] == ['off'] * 5, 'unexpected layout')
         if name in CONTAINERS:
-            require(values[6:10] == ['-', 'off', 'none', 'no'] and quota == (LIMIT if name == ROOT else 0), 'container drift')
+            require(not volume and values[6:10] == ['-', 'off', 'none', 'no'] and int(row['quota']) == (LIMIT if name == ROOT else 0), 'container drift')
         else:
             parent, leaf = name.rsplit('/', 1)
             require(parent in PARENTS and re.fullmatch('pvc-' + UID, leaf) and leaf not in claims, 'invalid or duplicate claim')
-            require(values[6:9] == [leaf, 'noauto', 'legacy'] and quota > 0, 'claim drift')
+            require(row['org.eyrie:claim'] == leaf, 'claim drift')
+            if volume:
+                require(parent.endswith('/block'), 'misplaced volume')
+                committed += int(row['refreservation'])
+            else:
+                require(values[7:9] == ['noauto', 'legacy'] and int(row['quota']) > 0, 'filesystem drift')
+                committed += int(row['quota'])
             claims.add(leaf)
-            committed += quota
         rows[name] = row
     require(CONTAINERS <= rows.keys() and rows[ROOT]['guid'] == '4257408400822016031', 'wrong storage root')
     return rows, committed
@@ -68,30 +98,41 @@ def main(args):
     require(len(args) in (5, 6), 'expected operation environment kind UID quota [GUID]')
     op, env, kind, uid, size, *guid = args
     require((op == 'create' and not guid) or (op in ('grow', 'verify') and len(guid) == 1), 'invalid operation or GUID')
-    require(env in ('test', 'production') and kind in ('files', 'block', 'objects') and re.fullmatch(UID, uid), 'invalid claim')
+    require(env in ('test', 'production') and kind in ('files', 'block', 'objects', 'zvol') and re.fullmatch(UID, uid), 'invalid claim')
     require(re.fullmatch('[1-9][0-9]{0,12}', size) and (16 << 20) <= int(size) <= LIMIT and not int(size) % (1 << 20), 'invalid quota')
     leaf = 'pvc-' + uid
-    name = f'{ROOT}/{env}/{kind}/{leaf}'
+    volume = kind == 'zvol'
+    parent = 'block' if volume else kind
+    field = 'volsize' if volume else 'quota'
+    name = f'{ROOT}/{env}/{parent}/{leaf}'
     with open('/run/eyrie-storage.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         rows, committed = inventory()
         old = rows.get(name)
         if old:
+            require((old['type'] == 'volume') == volume, 'storage type conflict')
             require(not guid or guid == [old['guid']], 'dataset identity changed')
-            require(op == 'grow' or old['quota'] == size, 'quota conflict')
+            require(op == 'grow' or old[field] == size, 'quota conflict')
         else:
             require(op == 'create' and not any(r['org.eyrie:claim'] == leaf for r in rows.values()), 'unknown or misplaced claim')
-        delta = int(size) - (int(old['quota']) if old else 0)
+        delta = int(size) - (int(old[field]) if old else 0)
         require(delta >= 0, 'cannot shrink')
         if delta:
+            if volume:
+                expected = reservation(name, size)
+                delta = max(delta, expected - (int(old['refreservation']) if old else 0))
             require(committed + delta <= LIMIT - HEADROOM and int(rows[ROOT]['available']) >= delta + HEADROOM, 'insufficient capacity')
             if old:
-                run('zfs', 'set', 'quota=' + size, name)
+                run('zfs', 'set', field + '=' + size, name)
+            elif volume:
+                run('zfs', 'create', '-o', 'org.eyrie:claim=' + leaf, *volume_args(name, size))
             else:
                 run('zfs', 'create', '-o', 'mountpoint=legacy', '-o', 'canmount=noauto', '-o', 'quota=' + size, '-o', 'org.eyrie:claim=' + leaf, name)
             rows, committed = inventory()
         result = rows[name]
-        require(result['quota'] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
+        if volume:
+            require(result['type'] == 'volume' and int(result['refreservation']) == reservation(name, size), 'reservation mismatch')
+        require(committed <= LIMIT - HEADROOM and result[field] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
         print(json.dumps({'dataset': name, 'guid': result['guid'], 'quota': int(size), 'committed': committed}))
 
 
