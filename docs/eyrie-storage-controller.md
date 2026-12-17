@@ -28,7 +28,7 @@ Secret reads, node writes or delete rights are required.
 
 ## Worker device access
 
-On iSCSI clients, `eyrie_worker` installs a private Python module only.
+On iSCSI clients, `eyrie_worker` installs private Python modules only.
 The caller must already own a current single-writer grant and an authenticated
 session. Pass the trusted target IQN, decimal ZFS GUID string and byte size to
 `eyrie_device.pinned_device`. Use only the returned descriptor within its
@@ -41,6 +41,16 @@ The exclusive open detects conflicting block claims, not every raw file
 descriptor. It does not replace target fencing, authorize a filesystem mount
 or prove a kernel session is encrypted. Do not pass this descriptor to an
 untrusted process or retain duplicates beyond the grant.
+
+For trusted consumers that require a pathname, `eyrie_mapping.mapped_device`
+accepts the same identity and size pins and always grants raw write access.
+Run it in a dedicated process with a private mount namespace, no shared
+mounts and an empty root-owned working directory (0700). Do not change that
+directory or its ancestors while mapped. It binds the pinned descriptor at
+`device` and returns the absolute path. Close all consumers before leaving
+the context. A busy unmount is a failure, not a reason to detach lazily.
+After interruption discard the namespace and fence the grant before reuse.
+This private mapping does not publish into kubelet's mount namespace.
 
 ## Recovery
 
