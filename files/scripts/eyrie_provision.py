@@ -31,6 +31,14 @@ def check_transport(server, wired_integrity):
     require(type(wired_integrity) is bool and (not wired_integrity or server is not None))
 
 
+def provisioner(driver, server):
+    # The shared upstream NFS controller must never race our ZFS allocator.
+    if driver == 'nfs.csi.k8s.io':
+        require(server is not None)
+        return 'files.roost.eyrie'
+    return driver
+
+
 def publication(driver, volume, guid, server, *, wired_integrity=False, ext4=False):
     require(type(ext4) is bool and (not ext4 or server is None))
     check_transport(server, wired_integrity)
@@ -65,7 +73,7 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
 
     def inspect():
         sc = api('/apis/storage.k8s.io/v1/storageclasses/' + storage_class)
-        require(sc['provisioner'] == driver and sc['reclaimPolicy'] == 'Retain')
+        require(sc['provisioner'] == provisioner(driver, server) and sc['reclaimPolicy'] == 'Retain')
         require(sc['volumeBindingMode'] == 'Immediate' and not sc.get('parameters') and not sc.get('mountOptions'))
         if ext4:
             require(not sc.get('allowVolumeExpansion'))
@@ -76,7 +84,7 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
         require(all(spec[key] == val for key, val in access.items()))
         require(spec['resources']['requests'] == capacity)
         require(not any(spec.get(key) for key in ('selector', 'dataSource', 'dataSourceRef', 'volumeAttributesClassName')))
-        require(meta.get('annotations', {}).get('volume.kubernetes.io/storage-provisioner') == driver)
+        require(meta.get('annotations', {}).get('volume.kubernetes.io/storage-provisioner') == provisioner(driver, server))
         result = api(volumes)
         require(not result['metadata'].get('continue'))
         matches = [pv for pv in result['items'] if pv['metadata']['name'] == name
@@ -141,10 +149,10 @@ def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid
 
     def state():
         sc = api('/apis/storage.k8s.io/v1/storageclasses/' + storage_class)
-        require(sc['provisioner'] == driver and sc['reclaimPolicy'] == 'Retain' and sc['allowVolumeExpansion'] is True)
+        require(sc['provisioner'] == provisioner(driver, server) and sc['reclaimPolicy'] == 'Retain' and sc['allowVolumeExpansion'] is True)
         require(sc['volumeBindingMode'] == 'Immediate' and not sc.get('parameters') and not sc.get('mountOptions'))
         pv, pvc = api(pp), api(cp)
-        require(pvc['metadata'].get('annotations', {}).get('volume.kubernetes.io/storage-provisioner') == driver)
+        require(pvc['metadata'].get('annotations', {}).get('volume.kubernetes.io/storage-provisioner') == provisioner(driver, server))
         require(not pv['spec'].get('volumeAttributesClassName') and not pvc['spec'].get('volumeAttributesClassName'))
         for obj, identity in ((pv, pv_uid), (pvc, uid)):
             require(obj['metadata']['uid'] == identity and not obj['metadata'].get('deletionTimestamp'))

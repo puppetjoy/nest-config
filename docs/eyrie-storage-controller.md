@@ -43,6 +43,12 @@ private filesystem path separate from the raw device publisher.
 
 ## Shared files on the trusted wired LAN
 
+Use `files.roost.eyrie` as the StorageClass provisioner and `nfs.csi.k8s.io`
+as the admission and PV driver. This leaves allocation to Kestrel and mounts
+to the existing node plugin. Using the node driver name on the class would
+also send these claims to the cluster’s generic NFS controller. Do not
+change existing classes or reinterpret prior bindings.
+
 For new shared claims on the verified wired path to Kestrel set
 `wired_integrity: true` in the local JSON admission. This publishes NFSv4.2
 with `sec=krb5i` (authenticated and integrity protected, not encrypted).
