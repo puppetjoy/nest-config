@@ -110,6 +110,17 @@ the context. A busy unmount is a failure, not a reason to detach lazily.
 After interruption discard the namespace and fence the grant before reuse.
 This private mapping does not publish into kubelet's mount namespace.
 
+`eyrie_mapping.serve_mapping` connects one such grant to a trusted CSI
+frontend over dedicated binary pipes. The frontend must validate the volume,
+node, target path and capability and serialize calls. After closing unused
+pipe ends, send `publish` or `unpublish`, each terminated by a newline, and
+wait for `ok` on its own line. No device paths or credentials cross the pipes.
+Duplicate publish checks the bound inode; duplicate unpublish requires an
+empty directory. Close all consumers before unpublish. EOF unwinds the
+mapping, including on frontend death. Treat any missing acknowledgement or
+helper failure as uncertain: stop the frontend, discard the namespace and
+fence at the target. Local cleanup alone never transfers ownership.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
