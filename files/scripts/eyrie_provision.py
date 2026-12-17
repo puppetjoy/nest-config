@@ -19,9 +19,10 @@ def capacity_mib(mib):
             return {'storage': f'{mib >> shift}{suffix}'}
 
 
-def access_policy(storage_class, server):
+def access_policy(storage_class, server, *, ext4=False):
+    require(type(ext4) is bool and (not ext4 or server is None))
     if server is None:
-        return dict(accessModes=['ReadWriteOnce'], volumeMode='Block', storageClassName=storage_class)
+        return dict(accessModes=['ReadWriteOnce'], volumeMode='Filesystem' if ext4 else 'Block', storageClassName=storage_class)
     require(re.fullmatch(r'[a-z0-9][a-z0-9.-]*[a-z0-9]', server))
     return dict(accessModes=['ReadWriteMany'], volumeMode='Filesystem', storageClassName=storage_class)
 
@@ -30,7 +31,8 @@ def check_transport(server, wired_integrity):
     require(type(wired_integrity) is bool and (not wired_integrity or server is not None))
 
 
-def publication(driver, volume, guid, server, *, wired_integrity=False):
+def publication(driver, volume, guid, server, *, wired_integrity=False, ext4=False):
+    require(type(ext4) is bool and (not ext4 or server is None))
     check_transport(server, wired_integrity)
     attrs = dict(guid=guid)
     options = {}
@@ -38,14 +40,17 @@ def publication(driver, volume, guid, server, *, wired_integrity=False):
         attrs.update(server=server, share=f'/{volume}-{guid}')
         security = 'sec=krb5i' if wired_integrity else 'sec=krb5p'
         options['mountOptions'] = ['vers=4.2', security, 'hard', 'nosuid', 'nodev']
-    return dict(csi=dict(driver=driver, volumeHandle=volume, volumeAttributes=attrs), **options)
+    csi: dict = dict(driver=driver, volumeHandle=volume, volumeAttributes=attrs)
+    if ext4:
+        csi['fsType'] = 'ext4'
+    return dict(csi=csi, **options)
 
 
 def check_publication(spec, source):
     require(spec['csi'] == source['csi'] and spec.get('mountOptions', []) == source.get('mountOptions', []))
 
 
-def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None):
+def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None, ext4=False):
     """Pass (PV UID, backend GUID) for a bound claim; this disables creation."""
     require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid))
     require(type(mib) is int and mib >= 16)
@@ -53,7 +58,7 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
     name = 'pvc-' + uid
     size = mib << 20
     capacity = capacity_mib(mib)
-    access = access_policy(storage_class, server)
+    access = access_policy(storage_class, server, ext4=ext4)
     path = f'/api/v1/namespaces/{namespace}/persistentvolumeclaims/{claim}'
     volumes = '/api/v1/persistentvolumes'
     ref = dict(apiVersion='v1', kind='PersistentVolumeClaim', namespace=namespace, name=claim, uid=uid)
@@ -62,6 +67,8 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
         sc = api('/apis/storage.k8s.io/v1/storageclasses/' + storage_class)
         require(sc['provisioner'] == driver and sc['reclaimPolicy'] == 'Retain')
         require(sc['volumeBindingMode'] == 'Immediate' and not sc.get('parameters') and not sc.get('mountOptions'))
+        if ext4:
+            require(not sc.get('allowVolumeExpansion'))
         pvc = api(path)
         spec = pvc['spec']
         meta = pvc['metadata']
@@ -96,12 +103,14 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
     expected = old['spec']['csi']['volumeAttributes']['guid'] if old else None
     if old:
         require(isinstance(expected, str) and re.fullmatch('[1-9][0-9]{0,19}', expected))
-        check_publication(old['spec'], publication(driver, name, expected, server, wired_integrity=wired_integrity))
+        check_publication(old['spec'], publication(driver, name, expected, server, wired_integrity=wired_integrity, ext4=ext4))
     receipt = allocate(uid, size, expected)
     guid = receipt['guid']
     require(re.fullmatch('[1-9][0-9]{0,19}', guid) and receipt['quota'] == size)
     require(expected is None or guid == expected)
-    source = publication(driver, name, guid, server, wired_integrity=wired_integrity)
+    if ext4:
+        require(receipt.get('ext4_uuid') == uid)
+    source = publication(driver, name, guid, server, wired_integrity=wired_integrity, ext4=ext4)
     if old is None:
         require(inspect() is None)
         spec = dict(access, capacity=capacity, persistentVolumeReclaimPolicy='Retain', claimRef=ref, **source)

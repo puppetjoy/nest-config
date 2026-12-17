@@ -34,10 +34,17 @@ def binding(db, ticket, environment, storage_class):
         raise RuntimeError('unknown attachment claim')
     require(ticket.volume == 'pvc-' + ticket.claim_uid)
     identity, size, guid, pv, target = row
-    require(json.loads(identity) == [environment, ticket.driver, storage_class, ticket.namespace, ticket.claim, None])
+    fields = [environment, ticket.driver, storage_class, ticket.namespace, ticket.claim, None]
+    require(type(ticket.ext4) is bool)
+    if ticket.ext4:
+        fields.append('ext4')
+    require(json.loads(identity) == fields)
     require(target is None and guid and pv and guid == ticket.guid and pv == ticket.pv_uid)
     require(capacity_mib(size) == {'storage': ticket.capacity})
-    return json.dumps(asdict(replace(ticket, receipt=None)), sort_keys=True)
+    record = asdict(replace(ticket, receipt=None))
+    if not ticket.ext4:
+        del record['ext4']  # Preserve existing raw attachment identities.
+    return json.dumps(record, sort_keys=True)
 
 
 def forget(db, ticket, identity):
@@ -88,24 +95,31 @@ def allocator(environment, kind, operation, uid, size, guid):
     args = ['/usr/local/sbin/eyrie-allocate', operation, environment, kind, uid, str(size)]
     if guid is not None:
         args.append(guid)
-    receipt = json.loads(subprocess.check_output(args, timeout=60))
-    parent = 'block' if kind == 'zvol' else kind
+    # Only initialization scans every byte. Budget 16 MiB/s plus setup.
+    timeout = 60
+    if kind == 'ext4' and operation == 'create':
+        timeout = 120 + (size + (16 << 20) - 1) // (16 << 20)
+    receipt = json.loads(subprocess.check_output(args, timeout=timeout))
+    parent = 'block' if kind in ('zvol', 'ext4') else kind
     require(receipt['dataset'] == f'roost/eyrie/{environment}/{parent}/pvc-{uid}')
     return receipt
 
 
 def reconcile(directory, api, environment, driver, storage_class, namespace, claim, uid, mib,
-              *, wired_integrity=False, server=None, restore=None, backend=allocator):
+              *, wired_integrity=False, server=None, restore=None, backend=allocator, ext4=False):
     """Reconcile a policy-selected claim. restore is an independently pinned
     (PV UID, ZFS GUID) pair for verified import, never inferred from the API.
     All attachment changes must hold the same controller lock.
     """
     require(environment in ('test', 'production'))
-    kind = 'files' if server is not None else 'zvol'
+    require(type(ext4) is bool and (not ext4 or server is None))
+    kind = 'files' if server is not None else ('ext4' if ext4 else 'zvol')
     check_transport(server, wired_integrity)
     fields = [environment, driver, storage_class, namespace, claim, server]
     if wired_integrity:
         fields.append('krb5i')
+    if ext4:
+        fields.append('ext4')
     identity = json.dumps(fields)
     args = (driver, storage_class, namespace, claim, uid)
     with ledger(directory) as db:
@@ -134,6 +148,7 @@ def reconcile(directory, api, environment, driver, storage_class, namespace, cla
             return backend(environment, kind, 'verify', uid, amount, guid)
 
         if target is not None or mib != size:
+            require(not ext4)  # A zvol resize alone does not grow a filesystem.
             require(not db.execute('SELECT 1 FROM attachments WHERE claim=? OR guid=?', (uid, guid)).fetchone())
             require(pv and guid and restore is None and mib > size and target in (None, mib))
 
@@ -147,7 +162,7 @@ def reconcile(directory, api, environment, driver, storage_class, namespace, cla
             return result
 
         binding = (pv, guid) if pv else None
-        result = provision(api, allocate, *args, size, wired_integrity=wired_integrity, server=server, binding=binding)
+        result = provision(api, allocate, *args, size, wired_integrity=wired_integrity, server=server, binding=binding, ext4=ext4)
         if pv is None or row is None:
             save(size, result['spec']['csi']['volumeAttributes']['guid'], result['metadata']['uid'])
         return result

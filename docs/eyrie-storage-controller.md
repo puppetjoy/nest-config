@@ -26,6 +26,21 @@ admission enforcement restricts the allowed publications. Expansion also needs
 attachment listing, named PV get and patch, and named PVC status patch. No
 Secret reads, node writes or delete rights are required.
 
+## Single-writer filesystems
+
+Set `ext4: true` in the local claim admission only for a ReadWriteOnce
+Filesystem claim without `server`. Use the same flag on the attachment and
+the LIO backstore. The default remains raw Block. A PVC cannot request a
+format by changing its volume mode. Do not enable expansion for this class.
+
+The allocator marks a new thick zvol `org.eyrie:format=pending` at creation.
+It checks the kernel device mapping, GUID, size, exclusive access, signatures
+and every byte before running mkfs. The filesystem UUID is the original PVC
+UID. Only a checked filesystem becomes `ext4`. An interrupted initialization
+leaves the volume quarantined: inspect it offline, never clear the marker to
+retry formatting. Existing volumes are verified, not initialized. Keep the
+private filesystem path separate from the raw device publisher.
+
 ## Shared files on the trusted wired LAN
 
 For new shared claims on the verified wired path to Kestrel set

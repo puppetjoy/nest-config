@@ -34,18 +34,21 @@ def require(condition):
 
 
 @contextmanager
-def backstore(environment, claim, guid, size):
+def backstore(environment, claim, guid, size, *, ext4=False):
     """Pin the original allocation, not the possibly rebound claim UID."""
     require(re.fullmatch('[1-9][0-9]{0,19}', guid))
     require(environment in ('test', 'production'))
     require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', claim))
+    require(type(ext4) is bool)
     name = f'roost/eyrie/{environment}/block/pvc-{claim}'
 
     def verify():
         receipt = json.loads(subprocess.check_output([
-            '/usr/local/sbin/eyrie-allocate', 'verify', environment, 'zvol', claim, str(size), guid
+            '/usr/local/sbin/eyrie-allocate', 'verify', environment, 'ext4' if ext4 else 'zvol', claim, str(size), guid
         ], timeout=30))
         require((receipt['dataset'], receipt['guid'], receipt['quota']) == (name, guid, size))
+        if ext4:
+            require(receipt['ext4_uuid'] == claim)
         device = Path('/dev/zvol', name).resolve(strict=True)
         require(re.fullmatch('/dev/zd[0-9]+', str(device)))
         info = device.stat()
