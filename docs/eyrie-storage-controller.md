@@ -191,6 +191,27 @@ worker lock and verify that no host daemon or socket activation can compete.
 Keep the lock through teardown. On an exception, check the host for residual
 mounts, processes, connections and sessions before allowing another login.
 
+### Private CSI node endpoint
+
+`eyrie_frontend.run_worker(binary, grant, secret, network, ready, connected)`
+combines the worker lock, CSI process, authenticated session and mapping.
+Use a dedicated time-limited process group, a fresh root-owned directory
+(mode 0700), private mounts as above and the host's real `/run`. Never unlink
+`/run/eyrie-worker.lock` to clear contention. The ready callback receives the
+child PID after the local socket opens. The connected callback receives the
+attachment UID after login, before the first device mapping. Neither callback
+may grant access or replace controller-side fencing.
+
+The matching Go server and test client are in `scripts/roost-canary/lio.go`.
+Build with the pinned external-provisioner vendor tree and Nest Stage1 Go.
+Verify the binary before passing its path to the worker. Only the private
+client uses a `receipt` file; the server authenticates publish context through
+its supervisor pipes. It accepts one raw block volume at `private/device`.
+Unpublish removes the mapping, not the session. On frontend death the
+supervisor unwinds the mapping and session before releasing the host lock.
+Treat any unexpected exit as a fault even if cleanup succeeds. No registrar,
+production kubelet path or host daemon is installed by this module.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
