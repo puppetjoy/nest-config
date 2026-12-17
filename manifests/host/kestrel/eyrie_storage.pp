@@ -18,6 +18,39 @@ class nest::host::kestrel::eyrie_storage {
     source => 'puppet:///modules/nest/scripts/eyrie-allocate',
   }
 
+  ['eyrie-nfs', 'eyrie-nfs-fence'].each |String $program| {
+    file { "/usr/local/sbin/${program}":
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0700',
+      source => "puppet:///modules/nest/scripts/${program}",
+    }
+  }
+
+  # Static only. No enablement, dependencies from other units or credentials.
+  systemd::manage_unit { 'eyrie-nfs.service':
+    unit_entry    => {
+      'Description'         => 'Serve the admitted Eyrie file volumes on Kestrel',
+      'ConditionPathExists' => '/etc/eyrie-controller/nfs.json',
+      'Requires'            => ['eyrie-storage.service', 'proc-fs-nfsd.mount'],
+      'After'               => ['eyrie-storage.service', 'proc-fs-nfsd.mount', 'network-online.target'],
+      'RequiresMountsFor'   => '/var/lib/eyrie-controller/recovery',
+    },
+    service_entry => {
+      'Type'                 => 'notify',
+      'RuntimeDirectory'     => 'eyrie-nfs',
+      'RuntimeDirectoryMode' => '0700',
+      'UMask'                => '0077',
+      'PrivateTmp'           => true,
+      'KillMode'             => 'mixed',
+      'TimeoutStopSec'       => '60s',
+      'ExecStartPre'         => '/usr/local/sbin/eyrie-nfs-fence arm 172.22.4.3 2049',
+      'ExecStart'            => '/usr/local/sbin/eyrie-nfs',
+      'ExecStopPost'         => '/usr/local/sbin/eyrie-nfs-fence stop 172.22.4.3 2049',
+    },
+  }
+
   # Private controller modules only. Installing them grants no API access
   # and does not start a provisioner or expose a target.
   file { '/usr/local/lib/eyrie-storage':
