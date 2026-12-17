@@ -9,7 +9,7 @@ from eyrie_api import StorageAPI
 from dataclasses import dataclass
 
 from eyrie_controller import allocator, reconcile
-from eyrie_provision import require
+from eyrie_provision import check_transport, require
 
 
 @dataclass(frozen=True)
@@ -22,8 +22,10 @@ class Admission:
     uid: str
     ceiling_mib: int
     server: str | None = None
+    wired_integrity: bool = False
 
     def validate(self):
+        check_transport(self.server, self.wired_integrity)
         require(self.environment in ('test', 'production'))
         for value in (self.driver, self.storage_class, self.namespace, self.claim):
             require(len(value) <= 253 and all(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
@@ -54,7 +56,7 @@ def sweep(directory, api, admissions, *, backend=allocator):
             size = int(match[1]) << (10 * 'MGTPE'.index(match[2][0]))
             require(16 <= size <= a.ceiling_mib)
             volume = reconcile(directory, api, a.environment, a.driver, a.storage_class, a.namespace,
-                               a.claim, a.uid, size, server=a.server, backend=backend)
+                               a.claim, a.uid, size, server=a.server, wired_integrity=a.wired_integrity, backend=backend)
             results[a.uid] = {'pv': volume['metadata']['uid'], 'mib': size}
         except Exception as exc:
             # Avoid logging request headers, credentials or API response bodies.
