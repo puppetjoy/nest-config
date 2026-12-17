@@ -40,9 +40,15 @@ Use a unique target IQN per allocation. Hold the exclusive backstore lock
 across the entire grant. A surviving kernel session outlives a controller
 crash. Stop the old controller and block ingress before fencing the recorded
 initiator. A policy mismatch, unexpected ACL or unreadable session state
-must leave the target disabled. Never adopt the previous grant. Verify a
-flush and reconcile the pinned allocation and current VolumeAttachment
-before enabling another writer. No automatic target restore at boot.
+must leave the target disabled. Never adopt the previous grant.
+
+`Writer.fence` checks that the session is gone, then calls `fsync` on the
+ZVOL descriptor held since target creation. Only a successful flush permits
+ACL removal and generation rotation. On error, withhold the fence receipt
+and keep the VolumeAttachment finalizer. Context teardown removes the target;
+its absence is not a fence receipt. Reconcile the pinned allocation, data
+and current VolumeAttachment before enabling another writer. Never restore
+targets automatically at boot.
 
 ## Worker device access
 
