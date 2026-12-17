@@ -114,11 +114,11 @@ or prove a kernel session is encrypted. Do not pass this descriptor to an
 untrusted process or retain duplicates beyond the grant.
 
 For trusted consumers that require a pathname, `eyrie_mapping.mapped_device`
-accepts the same identity and size pins and always grants raw write access.
+takes those pins and a canonical pod UUID. It grants raw write access.
 Run it in a dedicated process with a private mount namespace, no shared
 mounts and an empty root-owned working directory (0700). Do not change that
 directory or its ancestors while mapped. It binds the pinned descriptor at
-`device` and returns the absolute path. Close all consumers before leaving
+the pod UUID and returns the absolute path. Close all consumers before leaving
 the context. A busy unmount is a failure, not a reason to detach lazily.
 After interruption discard the namespace and fence the grant before reuse.
 This private mapping does not publish into kubelet's mount namespace.
@@ -126,7 +126,7 @@ This private mapping does not publish into kubelet's mount namespace.
 `eyrie_mapping.serve_mapping` connects one such grant to a trusted CSI
 frontend over dedicated binary pipes. The frontend must validate the volume,
 node, target path and capability and serialize calls. After closing unused
-pipe ends, send `publish` or `unpublish`, each terminated by a newline, and
+pipe ends, send `publish <podUID>` or `unpublish <podUID>` followed by a newline and
 wait for `ok` on its own line. No device paths or credentials cross the pipes.
 Duplicate publish checks the bound inode; duplicate unpublish requires an
 empty directory. Close all consumers before unpublish. EOF unwinds the
@@ -206,7 +206,13 @@ The matching Go server and test client are in `scripts/roost-canary/lio.go`.
 Build with the pinned external-provisioner vendor tree and Nest Stage1 Go.
 Verify the binary before passing its path to the worker. Only the private
 client uses a `receipt` file; the server authenticates publish context through
-its supervisor pipes. It accepts one raw block volume at `private/device`.
+its supervisor pipes. For the test client set `pod` to a canonical pod UUID.
+The endpoint mirrors Kubernetes v1.34.3 block paths below the private root:
+`private/plugins/kubernetes.io/csi/volumeDevices/publish/<PV>/<podUID>`.
+The PV name must equal the pinned volume handle. The staging path can be
+empty or the matching `staging/<PV>` under `volumeDevices`; the endpoint
+never accesses it. It refuses a second pod until the first unpublishes.
+An unpublish for a different pod cannot tear down the active mapping.
 Unpublish removes the mapping, not the session. On frontend death the
 supervisor unwinds the mapping and session before releasing the host lock.
 Treat any unexpected exit as a fault even if cleanup succeeds. No registrar,

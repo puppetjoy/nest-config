@@ -2,13 +2,14 @@
 import ctypes
 import os
 import stat
+import uuid
 from contextlib import contextmanager
 
 from eyrie_device import pinned_device, require
 
 
 @contextmanager
-def mapped_device(target, guid, size):
+def mapped_device(target, guid, size, pod):
     """Bind only inside a caller-owned private mount namespace and empty cwd.
 
     Caller must fence the session on any uncertain exit. This is a raw device,
@@ -22,7 +23,8 @@ def mapped_device(target, guid, size):
         for line in mounts:
             require(not any(field.startswith('shared:') for field in line.split(' - ', 1)[0].split()[6:]))
     libc = ctypes.CDLL(None, use_errno=True)
-    name = os.path.abspath(b'device')
+    require(str(uuid.UUID(pod)) == pod)
+    name = os.path.abspath(os.fsencode(pod))
     with pinned_device(target, guid, size, writable=True) as fd:
         stub = os.open(name, os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
         try:
@@ -52,22 +54,28 @@ def serve_mapping(target, guid, size, requests, replies):
     """
     from contextlib import ExitStack
 
-    path = os.path.abspath('device')
+    path = None
     with ExitStack() as stack:
         identity = None
         while True:
-            action = requests.readline(11)
+            action = requests.readline(48)
             if not action:
                 return
-            require(action in (b'publish\n', b'unpublish\n'))
-            if action == b'publish\n':
+            require(action.endswith(b'\n'))
+            op, pod = action[:-1].decode('ascii').split(' ')
+            require(op in ('publish', 'unpublish') and str(uuid.UUID(pod)) == pod)
+            requested = os.path.abspath(pod)
+            require(path is None or path == requested)
+            if op == 'publish':
+                path = requested
                 if identity is None:
-                    device = stack.enter_context(mapped_device(target, guid, size))
+                    device = stack.enter_context(mapped_device(target, guid, size, pod))
                     require(device == path)
                     identity = os.lstat(device)
                 require(stat.S_ISBLK(identity.st_mode) and os.path.samestat(identity, os.lstat(path)))
             else:
                 stack.close()
+                path = None
                 identity = None
                 require(not os.listdir('.'))
             require(replies.write(b'ok\n') == 3)
