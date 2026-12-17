@@ -1,0 +1,19 @@
+[Unit]
+Description=Maintain private NFS service tickets for Eyrie workloads
+ConditionPathExists=/etc/eyrie-worker/nfs.env
+ConditionPathExists=!/etc/krb5.keytab
+Requires=var-lib-nfs-rpc_pipefs.mount
+After=var-lib-nfs-rpc_pipefs.mount network-online.target rpc-gssd.service
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/eyrie-worker/nfs.env
+Environment=KRB5_CONFIG=/etc/eyrie-worker/krb5.conf
+LoadCredential=nfs.keytab:/etc/eyrie-worker/nfs.keytab
+TemporaryFileSystem=/tmp:mode=0755,nosuid,nodev,noexec,size=8M
+UMask=0077
+LimitCORE=0
+ExecCondition=:/bin/bash -c 'pgrep -x rpc[.]gssd >/dev/null; test $? = 1'
+ExecStart=/usr/local/lib/eyrie-worker/eyrie-nfs-client ${WORKER_PRINCIPAL} ${SERVER_PRINCIPAL} $WORKLOAD_UIDS
+Restart=on-failure
+RestartSec=15s
