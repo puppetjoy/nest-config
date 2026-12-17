@@ -296,7 +296,14 @@ Acknowledge unpublish only after normal context exit and host confirmation.
 `serve_publication` runs this exchange on the ready frontend's pipes for one
 private kubelet with loop0 reserved exclusively. The initial `authorized`
 reply allows the frontend to submit the pod UID, not to access the disk.
-The broker verifies the receipt before mapping. A mismatched unpublish,
+The broker verifies the receipt before mapping. An identical publish retry
+rechecks the mapped inode, disk sequence, size and write protection without
+opening another session. On EOF the optional trusted `restart` callback may
+replace a dead frontend once. It must reap the old child, check its socket
+identity, restore the same pod and receipt via private pipes, and return the
+new ready request and reply streams. Never restart the broker from that
+receipt or use it to infer that an abandoned session has been fenced.
+A mismatched unpublish,
 remaining loop lock or lost host acknowledgement prevents the final reply.
 The caller bounds the entire process and fences on any uncertain exit.
 
