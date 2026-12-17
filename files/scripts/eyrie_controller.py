@@ -8,10 +8,80 @@ import fcntl
 import json
 import sqlite3
 import subprocess
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import asdict, replace
 from pathlib import Path
 
-from eyrie_provision import check_transport, expand, provision, require
+from eyrie_provision import capacity_mib, check_transport, expand, provision, require
+
+
+@contextmanager
+def ledger(directory):
+    directory = Path(directory)
+    with (directory / 'controller.lock').open('a') as lock, closing(sqlite3.connect(directory / 'claims.db')) as db:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        db.execute('PRAGMA synchronous=FULL')
+        db.execute('CREATE TABLE IF NOT EXISTS claims (uid TEXT PRIMARY KEY, identity TEXT NOT NULL, '
+                   'size INTEGER NOT NULL, guid TEXT, pv TEXT, target INTEGER)')
+        db.execute('CREATE TABLE IF NOT EXISTS attachments (guid TEXT PRIMARY KEY, claim TEXT UNIQUE NOT NULL, '
+                   'identity TEXT UNIQUE NOT NULL, fenced INTEGER NOT NULL CHECK(fenced IN (0,1)))')
+        yield db
+
+
+def binding(db, ticket, environment, storage_class):
+    row = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (ticket.claim_uid,)).fetchone()
+    if row is None:
+        raise RuntimeError('unknown attachment claim')
+    require(ticket.volume == 'pvc-' + ticket.claim_uid)
+    identity, size, guid, pv, target = row
+    require(json.loads(identity) == [environment, ticket.driver, storage_class, ticket.namespace, ticket.claim, None])
+    require(target is None and guid and pv and guid == ticket.guid and pv == ticket.pv_uid)
+    require(capacity_mib(size) == {'storage': ticket.capacity})
+    return json.dumps(asdict(replace(ticket, receipt=None)), sort_keys=True)
+
+
+def forget(db, ticket, identity):
+    with db:
+        result = db.execute('DELETE FROM attachments WHERE guid=? AND claim=? AND identity=? AND fenced=1',
+                            (ticket.guid, ticket.claim_uid, identity))
+        require(result.rowcount == 1)
+
+
+@contextmanager
+def serve_attachment(directory, api, environment, storage_class, ticket, enable, fence):
+    """Reserve the published allocation before the first possible backend effect.
+
+    Caller pins cluster and node and holds the backend lease. Never hold
+    the global ledger lock over the lifetime of a mounted volume.
+    """
+    with ledger(directory) as db:
+        identity = binding(db, ticket, environment, storage_class)
+        with db:
+            db.execute('INSERT INTO attachments VALUES (?,?,?,0)', (ticket.guid, ticket.claim_uid, identity))
+
+    def confirm(pin):
+        require(pin is ticket and fence(pin) == ticket.uid)
+        with ledger(directory) as db, db:
+            result = db.execute('UPDATE attachments SET fenced=1 WHERE guid=? AND claim=? AND identity=? AND fenced=0',
+                                (ticket.guid, ticket.claim_uid, identity))
+            require(result.rowcount == 1)
+        return ticket.uid
+
+    with ticket.serve(api, enable, confirm):
+        yield
+    with ledger(directory) as db:
+        forget(db, ticket, identity)
+
+
+def resume_release(directory, api, environment, storage_class, ticket):
+    """Finish an interrupted release under the backend lock. Never regrant."""
+    with ledger(directory) as db:
+        identity = binding(db, ticket, environment, storage_class)
+        row = db.execute('SELECT fenced FROM attachments WHERE guid=? AND claim=? AND identity=?',
+                         (ticket.guid, ticket.claim_uid, identity)).fetchone()
+        require(row == (1,))
+        ticket.release(api, ticket.uid)
+        forget(db, ticket, identity)
 
 
 def allocator(environment, kind, operation, uid, size, guid):
@@ -38,12 +108,7 @@ def reconcile(directory, api, environment, driver, storage_class, namespace, cla
         fields.append('krb5i')
     identity = json.dumps(fields)
     args = (driver, storage_class, namespace, claim, uid)
-    directory = Path(directory)
-    with (directory / 'controller.lock').open('a') as lock, closing(sqlite3.connect(directory / 'claims.db')) as db:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        db.execute('PRAGMA synchronous=FULL')
-        db.execute('CREATE TABLE IF NOT EXISTS claims (uid TEXT PRIMARY KEY, identity TEXT NOT NULL, '
-                   'size INTEGER NOT NULL, guid TEXT, pv TEXT, target INTEGER)')
+    with ledger(directory) as db:
         row = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (uid,)).fetchone()
         if row is None:
             size = mib
@@ -69,6 +134,7 @@ def reconcile(directory, api, environment, driver, storage_class, namespace, cla
             return backend(environment, kind, 'verify', uid, amount, guid)
 
         if target is not None or mib != size:
+            require(not db.execute('SELECT 1 FROM attachments WHERE claim=? OR guid=?', (uid, guid)).fetchone())
             require(pv and guid and restore is None and mib > size and target in (None, mib))
 
             def grow(key, amount, expected):
