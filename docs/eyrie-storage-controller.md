@@ -528,6 +528,36 @@ does not follow policy edits live. Coordinate a new generation for changes;
 verify client authentication, data and lock recovery separately. No API
 polling or cluster DNS is needed to sustain an existing generation.
 
+### Dedicated NFS ticket server
+
+`eyrie-kdc.service` is static and independent of Kubernetes. Installation
+provides only the unit and two public configuration profiles, not a database,
+keys, worker configuration or a running listener. Never change system-wide
+Kerberos defaults. Use `KRB5_CONFIG=/usr/local/lib/eyrie-storage/krb5.conf`
+and `KRB5_KDC_PROFILE=/usr/local/lib/eyrie-storage/kdc.conf` for local
+administration on Kestrel. Distribute the public client profile separately
+as each worker's `krb5.conf`. The realm is `NFS.EYRIE`; disable discovery
+and use the exact server name in the PV, keytab, name resolution and GSS
+configuration. Verify the worker name selected by gssd on each host.
+
+Before first initialization verify a fresh dedicated root-only mount at
+`/var/lib/eyrie-controller/kdc`, its expected ZFS GUID, encryption and key
+availability. For recovery, restore the database and stash together instead
+of creating a new realm. Keep an encrypted off-host recovery copy. Use
+`kdb5_util create -s` only on first initialization with a random master key
+supplied privately, an empty `acl` and no remote administration daemon.
+With `kadmin.local` create distinct `nfs/<fqdn>` principals using `-randkey
++requires_preauth -allow_forwardable -allow_proxiable -allow_renewable`.
+Export each with `ktadd -norandkey` to its own root-only keytab. Verify
+that each worker can acquire a service ticket but not act as the server.
+
+The KDC binds only TCP `172.22.4.3:10088`. Its systemd network policy admits
+Eagle and Kite only. Verify actual denial from another address as well as
+successful issuance after restart; systemd may ignore network policy when
+kernel cgroup filtering is missing. Do not activate without working filters.
+The two-hour ticket lifetime bounds the tolerance for a KDC outage; check
+remaining ticket lifetime rather than assuming a full two hours remain.
+
 ### Worker NFS credentials
 
 The worker keytab alone handles root and machine upcalls, not application
