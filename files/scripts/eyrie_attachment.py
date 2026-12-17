@@ -32,6 +32,7 @@ class Attachment:
     finalizer: str
     guid: str
     capacity: str
+    receipt: bytes | None = None
 
     collection = '/apis/storage.k8s.io/v1/volumeattachments'
 
@@ -74,9 +75,20 @@ class Attachment:
         check_state(meta['uid'] == self.uid and meta['name'] == self.name)
         check_state(bool(meta.get('deletionTimestamp')) == deleting)
         check_state(obj.get('status', {}).get('attached', False) is attached)
+        if not deleting:
+            expected = self._context() if attached else {}
+            check_state(obj.get('status', {}).get('attachmentMetadata', {}) == expected)
         return dict(uid=self.uid, resourceVersion=meta['resourceVersion']), meta.get('finalizers', [])
 
+    def _context(self):
+        if self.receipt is None:
+            return {}
+        check_state(type(self.receipt) is bytes and len(self.receipt) == 68)
+        check_state(self.receipt[:36] == self.uid.encode('ascii'))
+        return {'receipt': self.receipt.hex()}
+
     def prepare(self, api):
+        self._context()
         meta, finalizers = self._inspect(api, False, False)
         if self.finalizer not in finalizers:
             api(self.path, dict(metadata=dict(meta, finalizers=finalizers + [self.finalizer])), patch=True)
@@ -91,7 +103,7 @@ class Attachment:
         """Call only after grant readback. Fence on any ambiguous result."""
         check_state(grant_uid == self.uid)
         meta, _ = self._protected(api, False, False)
-        api(self.path + '/status', dict(metadata=meta, status=dict(attached=True)), patch=True)
+        api(self.path + '/status', dict(metadata=meta, status=dict(attached=True, attachmentMetadata=self._context())), patch=True)
         self._protected(api, False, True)
 
     def release(self, api, fenced_uid):
@@ -100,7 +112,7 @@ class Attachment:
         attached = api(self.path).get('status', {}).get('attached', False)
         if attached:
             meta, _ = self._protected(api, True, True)
-            api(self.path + '/status', dict(metadata=meta, status=dict(attached=False)), patch=True)
+            api(self.path + '/status', dict(metadata=meta, status=dict(attached=False, attachmentMetadata=None)), patch=True)
         meta, finalizers = self._protected(api, True, False)
         remaining = [item for item in finalizers if item != self.finalizer]
         api(self.path, dict(metadata=dict(meta, finalizers=remaining)), patch=True)
