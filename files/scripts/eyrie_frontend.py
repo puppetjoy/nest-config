@@ -99,7 +99,8 @@ def _frontend(binary, grant, root, resume=None, *, routed=False, readonly=False,
     env = _worker_env(grant.node, admitted_pod is not None)
     if admitted_pod is not None:
         import uuid
-        require(routed and str(uuid.UUID(admitted_pod)) == admitted_pod)
+        require(routed and (admitted_pod == 'receipt' or str(uuid.UUID(admitted_pod)) == admitted_pod))
+        require(admitted_pod != 'receipt' or not resume)
         env['admittedPod'] = admitted_pod
     endpoint = _backend(root, grant) if routed else root / 'node.sock'
     require(not os.path.lexists(endpoint))

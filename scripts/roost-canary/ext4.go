@@ -226,7 +226,11 @@ func main() {
 	prefix := dir + "/private/pods/"
 	admitted := os.Getenv("admittedPod")
 	if name == "kite" || name == "eagle" {
-		if !validPod.MatchString(admitted) {
+		// In receipt mode the private broker authenticates the exact
+		// kubelet pod UUID and attachment together before login.
+		if admitted == "receipt" && os.Getenv("resumePod") == "" {
+			admitted = ""
+		} else if !validPod.MatchString(admitted) {
 			log.Fatal("missing pod grant")
 		}
 		prefix = "/var/lib/kubelet/pods/"

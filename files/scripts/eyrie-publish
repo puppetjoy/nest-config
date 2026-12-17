@@ -2,7 +2,7 @@
 """One host kubelet endpoint with a private open-iscsi database and daemon."""
 import os
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import signal
 import socket
 import stat
@@ -14,7 +14,7 @@ from pathlib import Path
 
 LIB = Path('/usr/local/lib/eyrie-worker')
 sys.path.insert(0, str(LIB))
-from eyrie_block import DRIVER, Publication, load, private
+from eyrie_block import DRIVER, Publication, load, material, session
 from eyrie_broker import require, serve_ext4
 from eyrie_frontend import exclusive, router, run_publication
 from eyrie_session import inventory
@@ -86,6 +86,18 @@ def window(volume, fd, disk):
         path.unlink()
 
 
+def resolve(conn, pin, key):
+    if pin.pod_uid != 'receipt':
+        return pin.grant(key)
+    from eyrie_broker import _frame, _peer
+    _peer(conn)
+    pod = _frame(conn, 36).decode('ascii')
+    # Leave the packet queued for the normal authenticated login path.
+    receipt = conn.recv(69, socket.MSG_PEEK)
+    require(len(receipt) == 68)
+    return session(replace(pin, pod_uid=pod), key, receipt[:36].decode('ascii'))
+
+
 def broker(network, expected):
     require(not os.path.samefile('/proc/self/ns/mnt', '/proc/1/ns/mnt'))
     require(not os.path.samefile('/proc/self/ns/net', '/proc/1/ns/net'))
@@ -94,21 +106,25 @@ def broker(network, expected):
     for path in ('/etc/iscsi', '/var/lib/iscsi'):
         require(Path(path).resolve(strict=True) == Path(path))
         subprocess.run(['mount', '-t', 'tmpfs', '-o', 'mode=0700,size=2M,nodev,nosuid,noexec', 'tmpfs', path], check=True)
-    pin = load(INPUT)
+    pin = load(INPUT, worker=True)
     require(pin == expected)
-    grant, secret = pin.grant(private(INPUT, 'pair'))
-    (INPUT / 'pair').unlink()
+    derived = pin.pod_uid == 'receipt'
+    key = material(INPUT, derived)
+    if not derived:
+        (INPUT / 'pair').unlink()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
         listener.bind('grant.sock')
         listener.listen(1)
         with listener.accept()[0] as conn:
+            grant, secret = resolve(conn, pin, key)
+            del key
             serve_ext4(conn, grant, secret, network, lambda fd, disk: window(grant.volume, fd, disk),
                        readonly=False, release_timeout=None)
     inventory([])
 
 
 def run():
-    pin = load(INPUT)
+    pin = load(INPUT, worker=True)
     pin.route(controller=False)
     # The router uses only nonsecret identity fields. Only the broker reads the key.
     grant = pin

@@ -124,6 +124,27 @@ Do not use a systemd mount sandbox for the entire worker service.
    cleared. Remove residual inputs only after reconciliation. Stopping a
    service is not a safe substitute for unmounting a live filesystem.
 
+### Deriving credentials at publish time
+
+Instead of copying a fresh `pair` and the pod UID to a worker per session,
+provision a dedicated 32-byte random `peer` key on both ends (same file
+protections as `pair`, never both files). Scope it to one worker and
+volume. Set only the worker's `pod_uid` to `receipt`. Kestrel still requires
+the exact pod UUID and consumes `consumer.json` before reserving the writer.
+The worker needs neither Kubernetes credentials nor a new network service.
+
+The broker takes the pod UUID from the validated kubelet path. Both ends
+derive a session key from the attachment UID and bind it to the pod, node,
+claim, PV, GUID and size. The broker verifies the receipt before login;
+a syntactically valid path is not authorization. Use the matching Stage1
+ext4 endpoint. An older endpoint will reject this mode.
+
+This does not provide forward secrecy or make old receipts expire. Never
+reissue the same attachment. Require an independent fence, clean ledger,
+new attachment UID and fresh admission before reuse. Rotate the peer key
+on both hosts while offline after any uncertain recovery or restore. Remove
+both copies after a bounded trial. Neither unit restarts itself.
+
 ## Attachment lifecycle
 
 For a new grant, use the Kubernetes v1.34.3 `getAttachmentName` convention:

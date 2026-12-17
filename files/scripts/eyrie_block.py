@@ -41,9 +41,12 @@ class Publication:
     guid: str
     mib: int
 
-    def validate(self):
+    def validate(self, *, worker=False):
         require(self.node in PEERS)
-        for value in (self.claim_uid, self.pv_uid, self.pod_uid):
+        values = [self.claim_uid, self.pv_uid]
+        if not worker or self.pod_uid != 'receipt':
+            values.append(self.pod_uid)
+        for value in values:
             require(type(value) is str and str(uuid.UUID(value)) == value)
         require(type(self.mib) is int and 16 <= self.mib < 2**43)
         require(type(self.guid) is str and self.guid.isascii() and self.guid.isdecimal())
@@ -80,7 +83,22 @@ class Publication:
         require((row['dst'], row['dev'], row['prefsrc']) == (dest, device, source) and 'gateway' not in row)
 
 
-def load(root):
+def session(pin, peer, uid):
+    """Derive a new pair for one controller-selected attachment, not a bearer token."""
+    require(type(peer) is bytes and len(peer) == 32)
+    require(type(uid) is str and str(uuid.UUID(uid)) == uid)
+    return pin.grant(hmac.digest(peer, b'roost-attachment-v1\x00' + uid.encode('ascii'), 'sha256'))
+
+
+def material(root, derived):
+    name, other = ('peer', 'pair') if derived else ('pair', 'peer')
+    require(not os.path.lexists(root / other))
+    key = private(root, name)
+    require(len(key) == 32)
+    return key
+
+
+def load(root, *, worker=False):
     pin = Publication(**json.loads(private(root, 'publication.json'), object_pairs_hook=unique))
-    pin.validate()
+    pin.validate(worker=worker)
     return pin

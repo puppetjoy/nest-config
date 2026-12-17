@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
 from eyrie_attachment import Attachment
-from eyrie_block import DRIVER, load, private, unique
+from eyrie_block import DRIVER, load, material, private, session, unique
 from eyrie_controller import binding, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
@@ -121,10 +121,13 @@ def run(config, state, runtime):
     api, (entry,) = load_policy(config, state)
     pin = load(runtime)
     pin.route(controller=True)
-    grant, secret = pin.grant(private(runtime, 'pair'))
+    derived = os.path.lexists(runtime / 'peer')
+    key = material(runtime, derived)
     expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
     registered = partial(consumer, api, pin, entry, **expected)
     uid = pending(api, pin, registered)
+    grant, secret = session(pin, key, uid) if derived else pin.grant(key)
+    del key
     ticket, credentials = ticket_for(pin, grant, secret, entry, uid)
     storage_class = api('/apis/storage.k8s.io/v1/storageclasses/' + entry.storage_class)
     require(not storage_class['metadata'].get('deletionTimestamp'))
@@ -136,7 +139,8 @@ def run(config, state, runtime):
         require(not db.execute('SELECT 1 FROM attachments').fetchone())
     root = lio.RTSRoot()
     require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
-    (runtime / 'pair').unlink()  # Never replay on a service restart.
+    # Require fresh admission before any retry, including after a crash.
+    (runtime / ('consumer.json' if derived else 'pair')).unlink()
 
     def lifecycle(enable, fence):
         require(registered())
