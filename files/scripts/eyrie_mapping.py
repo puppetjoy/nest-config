@@ -46,7 +46,7 @@ def mapped_device(target, guid, size, pod):
                 os.close(stub)
 
 
-def serve_mapping(target, guid, size, requests, replies):
+def serve_mapping(target, guid, size, requests, replies, recover=None):
     """Handle a single trusted grant over private binary pipes in a dedicated process.
 
     The frontend validates CSI identity and serializes requests. Any protocol
@@ -60,7 +60,12 @@ def serve_mapping(target, guid, size, requests, replies):
         while True:
             action = requests.readline(48)
             if not action:
-                return
+                if path is None or recover is None:
+                    return
+                require(identity is not None and os.path.samestat(identity, os.lstat(path)))
+                requests, replies = recover(os.path.basename(path))
+                recover = None
+                continue
             require(action.endswith(b'\n'))
             op, pod = action[:-1].decode('ascii').split(' ')
             require(op in ('publish', 'unpublish') and str(uuid.UUID(pod)) == pod)
@@ -82,7 +87,7 @@ def serve_mapping(target, guid, size, requests, replies):
             replies.flush()
 
 
-def serve_grant(grant, secret, login, requests, replies):
+def serve_grant(grant, secret, login, requests, replies, restart=None):
     """Authenticate one CSI frontend before starting its private session.
 
     The trusted login context must check the session and negotiated digests,
@@ -105,6 +110,12 @@ def serve_grant(grant, secret, login, requests, replies):
         with login(uid, passwords):
             require(replies.write(b'authorized\n') == 11)
             replies.flush()
-            serve_mapping(grant.target, grant.guid, grant.size, requests, replies)
+            def recover(pod):
+                if restart is None:
+                    raise RuntimeError("restart disabled")
+                return restart(pod, frame[10:])
+
+            serve_mapping(grant.target, grant.guid, grant.size, requests, replies,
+                          recover if restart is not None else None)
         return
     raise ValueError('attachment authorization attempts exhausted')

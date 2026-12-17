@@ -136,6 +136,13 @@ func main() {
 		}
 		defer l.Close()
 		n := &node{target: prefix, name: name, input: bufio.NewReader(os.Stdin)}
+		if pod := os.Getenv("resumePod"); pod != "" {
+			line, err := n.input.ReadString('\n')
+			if err != nil || !validPod.MatchString(pod) || !validReceipt.MatchString(strings.TrimSuffix(line, "\n")) {
+				log.Fatal("invalid recovery state")
+			}
+			n.pod, n.receipt = pod, strings.TrimSuffix(line, "\n")
+		}
 		g := grpc.NewServer(grpc.MaxRecvMsgSize(16384))
 		c.RegisterNodeServer(g, n)
 		c.RegisterIdentityServer(g, n)

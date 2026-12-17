@@ -222,8 +222,18 @@ The PV name must equal the pinned volume handle. The staging path can be
 empty or the matching `staging/<PV>` under `volumeDevices`; the endpoint
 never accesses it. It refuses a second pod until the first unpublishes.
 An unpublish for a different pod cannot tear down the active mapping.
-Unpublish removes the mapping, not the session. On frontend death the
-supervisor unwinds the mapping and session before releasing the host lock.
+Unpublish removes the mapping, not the session. By default frontend death
+unwinds the mapping and session before the supervisor releases the host lock.
+
+For a bounded recovery trial pass `restarted` as a final callback taking the
+replacement PID. On clean pipe EOF between commands with an active mapping,
+the supervisor checks the mapped inode and requires signal termination. It
+can replace the frontend once without dropping the host lock, device pin,
+mount or login. It supplies the current pod ID and sends the authenticated
+receipt over stdin before readiness. No disk state authorizes recovery.
+A partial command, failed reply, second crash or supervisor loss is not
+recoverable this way. Fence at the target and reconcile all surviving
+consumer paths and sessions before permitting another writer.
 Treat any unexpected exit as a fault even if cleanup succeeds. No registrar,
 production kubelet path or host daemon is installed by this module.
 
