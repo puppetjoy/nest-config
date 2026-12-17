@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
-"""Allocate retained ZFS capacity. Never mount, publish, format or destroy.
+"""Allocate retained ZFS capacity. Never mount, publish or destroy.
+Only a newly created ext4 volume can be formatted, never a retry.
 
 create <environment> <kind> <claim UID> <quota bytes>
 grow|verify <environment> <kind> <claim UID> <quota bytes> <dataset GUID>
@@ -16,6 +17,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 
@@ -94,15 +96,55 @@ def inventory():
     return rows, committed
 
 
+def ext4(name, uid, guid, size, fresh):
+    path = '/dev/zvol/' + name
+    if fresh:
+        run('udevadm', 'settle', '--timeout=10')
+    dev = os.path.realpath(path, strict=True)
+    require(re.fullmatch('/dev/zd[0-9]+', dev) and stat.S_ISBLK(os.lstat(dev).st_mode), 'unexpected device')
+    number = os.stat(dev).st_rdev
+
+    def verify(state):
+        require(os.path.realpath(path, strict=True) == dev and os.stat(dev).st_rdev == number, 'device changed')
+        require(run('/usr/lib/udev/zvol_id', dev) == name and run('blockdev', '--getsize64', dev) == size, 'wrong zvol')
+        require(run('zfs', 'get', '-Hp', '-o', 'value', 'guid,org.eyrie:format', name) == guid + '\n' + state, 'format state mismatch')
+
+    if fresh:
+        verify('pending')
+        require(not os.path.lexists('/dev/disk/by-uuid/' + uid), 'duplicate filesystem UUID')
+        require(not run('wipefs', '-n', '--noheadings', dev).strip(), 'existing signature')
+        fd = os.open(dev, os.O_RDONLY | os.O_EXCL | os.O_NOFOLLOW)
+        try:
+            require(os.fstat(fd).st_rdev == number, 'device changed')
+            zero = bytes(1 << 20)
+            for _ in range(int(size) >> 20):
+                require(os.read(fd, len(zero)) == zero, 'volume not empty')
+            verify('pending')
+            require(not os.listdir('/sys/class/block/' + os.path.basename(dev) + '/holders'), 'volume in use')
+            require(not run('lsblk', '-no', 'MOUNTPOINTS', dev).strip(), 'volume mounted')
+        finally:
+            os.close(fd)
+        run('mkfs.ext4', '-q', '-U', uid, '-E', 'nodiscard,lazy_itable_init=0,lazy_journal_init=0', dev)
+        run('udevadm', 'settle', '--timeout=10')
+        run('e2fsck', '-fn', dev)
+    require(run('blkid', '-p', '-s', 'TYPE', '-o', 'value', dev) == 'ext4', 'filesystem type mismatch')
+    require(run('blkid', '-p', '-s', 'UUID', '-o', 'value', dev) == uid, 'filesystem identity mismatch')
+    if fresh:
+        verify('pending')
+        run('zfs', 'set', 'org.eyrie:format=ext4', name)
+    verify('ext4')
+
+
 def main(args):
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel', 'requires Kestrel root')
     require(len(args) in (5, 6), 'expected operation environment kind UID quota [GUID]')
     op, env, kind, uid, size, *guid = args
     require((op == 'create' and not guid) or (op in ('grow', 'verify') and len(guid) == 1), 'invalid operation or GUID')
-    require(env in ('test', 'production') and kind in ('files', 'block', 'objects', 'zvol') and re.fullmatch(UID, uid), 'invalid claim')
+    require(env in ('test', 'production') and kind in ('files', 'block', 'objects', 'zvol', 'ext4') and re.fullmatch(UID, uid), 'invalid claim')
     require(re.fullmatch('[1-9][0-9]{0,12}', size) and (16 << 20) <= int(size) <= LIMIT and not int(size) % (1 << 20), 'invalid quota')
     leaf = 'pvc-' + uid
-    volume = kind == 'zvol'
+    volume = kind in ('zvol', 'ext4')
+    require(kind != 'ext4' or op != 'grow', 'ext4 resize unsupported')
     parent = 'block' if volume else kind
     field = 'volsize' if volume else 'quota'
     name = f'{ROOT}/{env}/{parent}/{leaf}'
@@ -116,6 +158,8 @@ def main(args):
             require(op == 'grow' or old[field] == size, 'quota conflict')
         else:
             require(op == 'create' and not any(r['org.eyrie:claim'] == leaf for r in rows.values()), 'unknown or misplaced claim')
+        if old and volume:
+            require(run('zfs', 'get', '-Hp', '-o', 'value', 'org.eyrie:format', name) == ('ext4' if kind == 'ext4' else '-'), 'volume format mismatch')
         delta = int(size) - (int(old[field]) if old else 0)
         require(delta >= 0, 'cannot shrink')
         if delta:
@@ -145,7 +189,8 @@ def main(args):
                 else:
                     run('zfs', 'set', field + '=' + size, name)
             elif volume:
-                run('zfs', 'create', '-o', 'org.eyrie:claim=' + leaf, *volume_args(name, size))
+                options = ['-o', 'org.eyrie:format=pending'] if kind == 'ext4' else []
+                run('zfs', 'create', '-o', 'org.eyrie:claim=' + leaf, *options, *volume_args(name, size))
             else:
                 run('zfs', 'create', '-o', 'mountpoint=legacy', '-o', 'canmount=noauto', '-o', 'quota=' + size, '-o', 'org.eyrie:claim=' + leaf, name)
             rows, committed = inventory()
@@ -153,7 +198,11 @@ def main(args):
         if volume:
             require(result['type'] == 'volume' and int(result['refreservation']) == reservation(name, size), 'reservation mismatch')
         require(committed <= LIMIT - HEADROOM and result[field] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
-        print(json.dumps({'dataset': name, 'guid': result['guid'], 'quota': int(size), 'committed': committed}))
+        receipt = {'dataset': name, 'guid': result['guid'], 'quota': int(size), 'committed': committed}
+        if kind == 'ext4':
+            ext4(name, uid, result['guid'], size, old is None)
+            receipt['ext4_uuid'] = uid
+        print(json.dumps(receipt))
 
 
 if __name__ == '__main__':

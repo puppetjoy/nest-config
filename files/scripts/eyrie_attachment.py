@@ -34,6 +34,7 @@ class Attachment:
     guid: str
     capacity: str
     receipt: bytes | None = None
+    ext4: bool = False
 
     collection = '/apis/storage.k8s.io/v1/volumeattachments'
 
@@ -52,13 +53,16 @@ class Attachment:
         ref = spec['claimRef']
         check_state((ref['namespace'], ref['name'], ref['uid']) == (self.namespace, self.claim, self.claim_uid))
         check_state(pvc['spec']['volumeName'] == self.volume and spec['persistentVolumeReclaimPolicy'] == 'Retain')
-        check_state(spec['csi'] == dict(driver=self.driver, volumeHandle=self.volume,
-                                        volumeAttributes=dict(guid=self.guid)))
+        check_state(type(self.ext4) is bool and not spec.get('mountOptions'))
+        source: dict = dict(driver=self.driver, volumeHandle=self.volume, volumeAttributes=dict(guid=self.guid))
+        if self.ext4:
+            source['fsType'] = 'ext4'
+        check_state(spec['csi'] == source)
         check_state(spec['accessModes'] == pvc['spec']['accessModes'])
         check_state(spec.get('storageClassName', '') == pvc['spec'].get('storageClassName', ''))
         check_state(spec['capacity'] == pvc['spec']['resources']['requests'])
         check_state(not spec.get('volumeAttributesClassName') and not pvc['spec'].get('volumeAttributesClassName'))
-        check_state(spec['volumeMode'] == pvc['spec']['volumeMode'] == 'Block')
+        check_state(spec['volumeMode'] == pvc['spec']['volumeMode'] == ('Filesystem' if self.ext4 else 'Block'))
         check_state(spec['capacity'] == pvc['status']['capacity'] == {'storage': self.capacity})
 
     def _inspect(self, api, deleting, attached):
