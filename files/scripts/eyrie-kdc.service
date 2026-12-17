@@ -1,0 +1,29 @@
+[Unit]
+Description=Issue Eyrie NFS worker tickets
+ConditionPathExists=/var/lib/eyrie-controller/kdc/stash
+ConditionPathIsMountPoint=/var/lib/eyrie-controller/kdc
+Requires=eyrie-storage.service
+After=eyrie-storage.service network-online.target
+RequiresMountsFor=/var/lib/eyrie-controller/kdc
+
+[Service]
+Type=exec
+Environment=KRB5_CONFIG=/usr/local/lib/eyrie-storage/krb5.conf
+Environment=KRB5_KDC_PROFILE=/usr/local/lib/eyrie-storage/kdc.conf
+ExecStart=/usr/sbin/krb5kdc -n -r NFS.EYRIE
+IPAddressDeny=any
+IPAddressAllow=172.22.4.10 172.22.4.11
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:10088
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+ProtectSystem=strict
+ReadWritePaths=/var/lib/eyrie-controller/kdc
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+Restart=on-failure
+RestartSec=15s

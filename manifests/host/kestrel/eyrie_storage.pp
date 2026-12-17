@@ -51,6 +51,21 @@ class nest::host::kestrel::eyrie_storage {
     },
   }
 
+  # The dedicated NFS realm is offline until its encrypted database is mounted.
+  systemd::unit_file { 'eyrie-kdc.service':
+    source => 'puppet:///modules/nest/scripts/eyrie-kdc.service',
+  }
+
+  ['krb5', 'kdc'].each |String $profile| {
+    file { "/usr/local/lib/eyrie-storage/${profile}.conf":
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0600',
+      source => "puppet:///modules/nest/scripts/eyrie-${profile}.conf",
+    }
+  }
+
   # Private controller modules only. Installing them grants no API access
   # and does not start a provisioner or expose a target.
   file { '/usr/local/lib/eyrie-storage':
