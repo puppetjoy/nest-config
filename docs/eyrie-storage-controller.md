@@ -408,6 +408,18 @@ active mounts on failed planning; reconcile removals only after fencing
 clients. Installation of this module starts no server, grants no credentials
 and does not write the host export table.
 
+`install_offline` is for cold startup only. The caller must exclusively own
+mountd and nfsd, keep both stopped, and supply private tmpfs mounts for
+`/run`, `/var/lib/nfs` and the empty `/etc/exports.d`. Bind a root-owned
+`/run/exports` file onto `/etc/exports` before calling it. Keep NFS client
+recovery state separately persistent; the private export table is disposable.
+The installer checks for zero threads and no ports, rebuilds the table under
+the controller lock and compares every nfs-utils etab row, including the
+per-flavor overrides. A changed nfs-utils serialization requires requalification.
+On interruption or mismatch leave the listener down, resolve the cause and
+rebuild from the complete admissions and ledger. Never use this to refresh
+an active server or infer permission to discard client recovery records.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
