@@ -69,10 +69,15 @@ def run_worker(binary, grant, secret, network, ready, connected):
     @contextmanager
     def login(uid, passwords):
         directory.mkdir(mode=0o700)
+        publish = directory / 'plugins/kubernetes.io/csi/volumeDevices/publish' / grant.volume
+        publish.mkdir(parents=True, mode=0o700)
         with private_session(grant, passwords, network):
             connected(uid)
-            with chdir(directory):
+            with chdir(publish):
                 yield
+        while publish != directory:
+            publish.rmdir()
+            publish = publish.parent
         directory.rmdir()
 
     with frontend(binary, grant) as child:
