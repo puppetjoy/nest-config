@@ -297,7 +297,7 @@ before the host drops the disk pin. Never use this path for filesystem volumes
 or to infer that media is safe to format.
 
 Build `scripts/roost-canary/ext4.go` with the canary Stage1 build script.
-It contains only the private CSI server and router, not a registrar or
+It contains only the CSI server and router, not a registrar or
 client. In a fresh root-only working directory, enter `router(binary, grants)`
 with the fixed set of admitted claims before starting their supervisors.
 Pass `routed=True` to each ext4 publication. The router owns `node.sock` and
@@ -305,6 +305,16 @@ routes to `<volume>.<guid>.sock` only for admitted handles. A backend restart
 does not replace the router. Stop all backends before exiting the context.
 A missing backend is an error, not evidence of unpublish. The router does
 not itself authorize concurrent host logins or share device permissions.
+
+Private mode is the default. For a bounded host canary only, select
+`router(..., host=True)` and pass the independently admitted pod UID to
+`run_publication(..., routed=True, filesystem='ext4', admitted_pod=uid)`.
+Use the real worker name in the grant. The frontend must run in the host
+mount namespace; the login daemon still needs its private configuration.
+The broker window must supply a root-only device at `/dev/eyrie-granted/<volume>`
+inside a root-owned 0700 directory. Neither CSI requests nor attachment
+receipts select the kubelet root. Register `block.roost.eyrie` separately
+only after admission, and fence the target independently on any failure.
 
 Expose each ext4 device as `/opt/granted/<volume>` in the private namespace;
 the single raw-device path below is unchanged. For an admitted ext4 claim,
@@ -588,6 +598,11 @@ do not stop a competing service to make room. In `/etc/eyrie-worker`, use
 root-only `nfs.keytab` and `nfs.env` (WORKER_PRINCIPAL, SERVER_PRINCIPAL,
 space-separated WORKLOAD_UIDS). Use a traversable directory for the public
 `krb5.conf`, with the dedicated realm, explicit KDC and DNS discovery off.
+Use mode 0711 for the root-owned directory, 0644 for the public profile
+and 0600 for both private files. Set `default_ccache_name = FILE:/tmp/krb5cc_%{uid}`
+under the worker profile's `[libdefaults]`. Verify a nonroot open and synced
+write: a successful root mount and fresh tickets alone can mask `EKEYEXPIRED`
+when gssd cannot read the profile or locate the workload cache.
 Allow at least two refresh intervals per ticket (default refresh 30 minutes).
 Check actual GSS upcalls before scheduling: active means the supervisor
 started, not that the KDC issued tickets or the mount succeeded.

@@ -104,8 +104,10 @@ def configure(grant, passwords):
     """Populate fresh private tmpfs mounts before starting the private daemon."""
     host = grant.initiator
     require(re.fullmatch(r'iqn\.[a-z0-9.:-]{1,219}', host))
-    require(grant.node in ('lab-eagle', 'lab-kite'))
-    h = grant.node[4:]
+    require(grant.node in ('lab-eagle', 'lab-kite', 'eagle', 'kite'))
+    h = grant.node.removeprefix('lab-')
+    if grant.node == h:
+        require(os.uname().nodename.split('.')[0] == h)
     roots = {}
     mounts = Path('/proc/self/mountinfo').read_text().splitlines()
     for directory in ('/etc/iscsi', '/var/lib/iscsi'):

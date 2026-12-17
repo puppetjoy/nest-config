@@ -1,4 +1,4 @@
-"""Private CSI frontends under one host lock. No kubelet registration."""
+"""Supervised CSI frontends under one host lock. No kubelet registration."""
 import fcntl
 import os
 import re
@@ -28,8 +28,8 @@ def exclusive():
 
 
 @contextmanager
-def router(binary, grants):
-    """Expose only the caller's admitted grants in a private kubelet root.
+def router(binary, grants, *, host=False):
+    """Expose only the caller's admitted grants in the selected kubelet root.
 
     The host broker owns exclusion. Stop backends before leaving this context.
     The routing process receives no attachment credentials or device handles.
@@ -40,7 +40,8 @@ def router(binary, grants):
     grants = tuple(grants)
     require(1 <= len(grants) <= 64)
     node = grants[0].node
-    require(node in ('lab-eagle', 'lab-kite') and all(g.node == node for g in grants))
+    env = _worker_env(node, host)
+    require(all(g.node == node for g in grants))
     require(len({g.volume for g in grants}) == len({g.guid for g in grants}) == len(grants))
     args = [binary, 'route']
     for grant in grants:
@@ -48,7 +49,7 @@ def router(binary, grants):
         args.extend((grant.volume, grant.guid))
     endpoint = root / 'node.sock'
     require(not os.path.lexists(endpoint))
-    with subprocess.Popen(args, env={'h': node[4:]}, cwd=root, stdin=subprocess.DEVNULL,
+    with subprocess.Popen(args, env=env, cwd=root, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE) as child:
         identity = None
         try:
@@ -68,6 +69,16 @@ def router(binary, grants):
                 endpoint.unlink()
 
 
+def _worker_env(node, host):
+    require(type(host) is bool)
+    if host:
+        require(node in ('kite', 'eagle') and os.uname().nodename.split('.')[0] == node)
+        require(os.path.samefile('/proc/self/ns/mnt', '/proc/1/ns/mnt'))
+        return {'h': node, 'kubelet': 'host'}
+    require(node in ('lab-kite', 'lab-eagle'))
+    return {'h': node[4:]}
+
+
 def _backend(root, grant):
     require(re.fullmatch(r'pvc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}', grant.volume))
     require(re.fullmatch('[1-9][0-9]{0,19}', grant.guid) and int(grant.guid) < 1 << 64)
@@ -77,7 +88,7 @@ def _backend(root, grant):
 
 
 @contextmanager
-def _frontend(binary, grant, root, resume=None, *, routed=False, readonly=False):
+def _frontend(binary, grant, root, resume=None, *, routed=False, readonly=False, admitted_pod=None):
     """Caller supplies a verified executable and fresh root-only working directory.
 
     Serve the grant over stdout/stdin inside this context. Bound the whole
@@ -85,10 +96,14 @@ def _frontend(binary, grant, root, resume=None, *, routed=False, readonly=False)
     """
     st = root.stat()
     require(st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o700)
-    require(grant.node in ('lab-eagle', 'lab-kite'))
+    env = _worker_env(grant.node, admitted_pod is not None)
+    if admitted_pod is not None:
+        import uuid
+        require(routed and str(uuid.UUID(admitted_pod)) == admitted_pod)
+        env['admittedPod'] = admitted_pod
     endpoint = _backend(root, grant) if routed else root / 'node.sock'
     require(not os.path.lexists(endpoint))
-    env = {'h': grant.node[4:], 'target': grant.target}
+    env['target'] = grant.target
     if routed:
         env['access'] = 'ro' if readonly else 'rw'
     if resume:
@@ -121,8 +136,8 @@ def frontend(binary, grant):
         yield child
 
 
-def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=None, restarted=None, filesystem=None, routed=False):
-    """Supervise a private kubelet frontend without access to login secrets.
+def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=None, restarted=None, filesystem=None, routed=False, admitted_pod=None):
+    """Supervise a kubelet frontend without access to login secrets.
 
     The host broker owns the host lock, login and device window. The caller
     supplies a private root, a verified binary and an external lifetime bound.
@@ -132,10 +147,10 @@ def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=
 
     require(type(readonly) is bool and os.path.isabs(endpoint))
     require(type(routed) is bool and (not routed or filesystem == 'ext4'))
-    with _supervise(binary, grant, ready, restarted, routed=routed, readonly=readonly) as (child, restart, _):
+    with _supervise(binary, grant, ready, restarted, routed=routed, readonly=readonly, admitted_pod=admitted_pod) as (child, restart, _):
         import time
         directory = serve_publication(child.stdout, child.stdin, endpoint, grant.volume, grant.size,
-                                      readonly=readonly, published=published, restart=restart, filesystem=filesystem)
+                                      readonly=readonly, published=published, restart=restart, filesystem=filesystem, admitted_pod=admitted_pod)
         # Keep gRPC available for unpublish retries until kubelet removes its directory.
         deadline = time.monotonic() + 10
         while True:
@@ -144,15 +159,15 @@ def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=
             except FileNotFoundError:
                 break
             if time.monotonic() >= deadline:
-                raise TimeoutError('private kubelet has not removed the publish directory')
+                raise TimeoutError('kubelet has not removed the publish directory')
             time.sleep(0.1)
 
 
 @contextmanager
-def _supervise(binary, grant, ready, restarted, *, routed=False, readonly=False):
+def _supervise(binary, grant, ready, restarted, *, routed=False, readonly=False, admitted_pod=None):
     root = Path.cwd()
     with ExitStack() as processes:
-        child = processes.enter_context(_frontend(binary, grant, root, routed=routed, readonly=readonly))
+        child = processes.enter_context(_frontend(binary, grant, root, routed=routed, readonly=readonly, admitted_pod=admitted_pod))
         if ready is not None:
             ready(child.pid)
 
@@ -162,7 +177,7 @@ def _supervise(binary, grant, ready, restarted, *, routed=False, readonly=False)
                 raise RuntimeError("restart disabled")
             require(child.wait(timeout=5) < 0)
             processes.close()
-            child = processes.enter_context(_frontend(binary, grant, root, (pod, receipt), routed=routed, readonly=readonly))
+            child = processes.enter_context(_frontend(binary, grant, root, (pod, receipt), routed=routed, readonly=readonly, admitted_pod=admitted_pod))
             restarted(child.pid)
             return child.stdout, child.stdin
 
