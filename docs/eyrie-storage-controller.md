@@ -234,6 +234,13 @@ receipt over stdin before readiness. No disk state authorizes recovery.
 A partial command, failed reply, second crash or supervisor loss is not
 recoverable this way. Fence at the target and reconcile all surviving
 consumer paths and sessions before permitting another writer.
+For a supervised private trial, use `guarded_worker` in a dedicated,
+externally bounded single-threaded process. It becomes a Linux subreaper
+and takes the host lock before forking the supervisor. The parent keeps
+the same open file description through `waitpid` and yields the raw wait
+status under that lock. Reconcile adopted children, open consumers, mounts
+and sessions inside the context. The guard does not automate teardown or
+survive loss of both processes. It is not a substitute for target fencing.
 Treat any unexpected exit as a fault even if cleanup succeeds. No registrar,
 production kubelet path or host daemon is installed by this module.
 
