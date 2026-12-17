@@ -70,7 +70,7 @@ def unique(pairs):
     return dict(pairs)
 
 
-def run(config, state, *, backend=allocator):
+def load_policy(config, state):
     """Only local administrators supply policy, CA, token and ledger directories."""
     for path in (config, state, config / 'policy.json', config / 'ca.crt', config / 'token'):
         info = path.lstat()
@@ -85,6 +85,11 @@ def run(config, state, *, backend=allocator):
     cluster = api('/api/v1/namespaces/kube-system')['metadata']
     require(cluster['uid'] == policy['cluster_uid'] and not cluster.get('deletionTimestamp'))
     entries = [Admission(environment=policy['environment'], **item) for item in policy['claims']]
+    return api, entries
+
+
+def run(config, state, *, backend=allocator):
+    api, entries = load_policy(config, state)
     return sweep(state, api, entries, backend=backend)
 
 

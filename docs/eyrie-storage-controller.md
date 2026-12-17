@@ -464,9 +464,34 @@ Monitor the yielded process continuously. Leave the context immediately on
 exit, including during startup of other services. A normal context exit
 forwards TERM, waits for namespace teardown and verifies listener shutdown.
 An unexpected exit raises after cleanup; do not start a replacement until
-cleanup succeeds. The surrounding service manager still needs its own stop
-hook for loss of the outer process. Installing the module does not start a
-server or change host exports.
+cleanup succeeds.
+
+### Static Kestrel service
+
+Puppet installs `eyrie-nfs.service` without starting or enabling it. Reserve
+nfsd exclusively for this service before activation. Keep the distribution
+server and any other listener managers off. The service arms a private
+runtime marker only on an idle server. After cgroup teardown `ExecStopPost`
+checks the invocation and endpoint before fencing `172.22.4.3:2049`. A
+failed stop needs operator inspection before any new start. The host nfsd
+mount can keep the kernel listener alive after all userspace processes die.
+
+Alongside the controller inputs, supply private root-owned `idmapd.conf`,
+`krb5.conf`, `nfs.keytab` and `nfs.json` (0600). The JSON object contains
+`workers` (explicit wired IPv4 addresses), `principal` (`nfs/<server>@REALM`),
+`recovery_guid` (decimal string for the encrypted roost dataset containing
+`/var/lib/eyrie-controller/recovery`) and `recovery_inode` (integer for that
+0700 directory). Pin the directory after independent verification. The unit
+only reopens existing tracker state. It never initializes a missing database
+or changes dataset ownership. Prepare new share roots offline as 65534:65534,
+0700, and check that the service key, worker mappings and tickets agree.
+
+Each start checks the cluster identity and complete set of admitted file
+claims before replacing `/run` in the private mount namespace. It installs
+one verified export table and notifies systemd after listener startup. It
+does not follow policy edits live. Coordinate a new generation for changes;
+verify client authentication, data and lock recovery separately. No API
+polling or cluster DNS is needed to sustain an existing generation.
 
 ## Recovery
 
