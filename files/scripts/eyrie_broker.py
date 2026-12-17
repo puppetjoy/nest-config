@@ -88,14 +88,28 @@ def serve_ext4(conn, grant, secret, network, window, *, readonly, release_timeou
     A mount needs the kernel's exclusive claim. Keep an open reference across
     both exclusive inspections and never acknowledge a failed reacquisition.
     """
-    import subprocess
-    from contextlib import ExitStack
     from eyrie_daemon import private_session
-    from eyrie_device import locate, pinned_device
-    from eyrie_session import inventory
 
     require(type(readonly) is bool and type(network) is int and network >= 3)
     require(os.path.samefile(f'/proc/self/fd/{network}', '/proc/1/ns/net'))
+    @contextmanager
+    def login(credentials):
+        with private_session(grant, credentials, network):
+            with ext4_anchor(grant, window, lambda: [grant.target], readonly=readonly) as fd:
+                yield fd
+
+    serve(conn, grant, secret, login, release_timeout=release_timeout)
+
+
+@contextmanager
+def ext4_anchor(grant, window, targets, *, readonly):
+    """Hold one authenticated login's disk on the serialized daemon thread."""
+    import subprocess
+    from contextlib import ExitStack
+    from eyrie_device import locate, pinned_device
+    from eyrie_session import inventory
+
+    require(type(readonly) is bool)
     claim = uuid.UUID(grant.volume[4:])
     require(grant.volume == f'pvc-{claim}')
 
@@ -106,25 +120,96 @@ def serve_ext4(conn, grant, secret, network, window, *, readonly, release_timeou
         for key, expected in [('TYPE', 'ext4'), ('UUID', str(claim))]:
             value = subprocess.check_output(['blkid', '-p', '-s', key, '-o', 'value', disk], timeout=10)
             require(value == expected.encode() + b'\n')
-        inventory([grant.target])
+        inventory(targets())
 
-    @contextmanager
-    def login(credentials):
-        args = grant.target, grant.guid, grant.size
-        with private_session(grant, credentials, network), ExitStack() as stack:
-            with pinned_device(*args) as fd:
-                disk = '/dev/' + locate(grant.target).name
-                identity = describe(fd, claim)
-                inspect_disk(fd, disk)
-                anchor = stack.enter_context(open(disk, 'rb', buffering=0)).fileno()
-                require(describe(anchor, claim) == identity)
-            with window(anchor, disk):
-                yield anchor
-            with pinned_device(*args) as final:
-                require(describe(final, claim) == identity == describe(anchor, claim))
-                inspect_disk(final, disk)
+    args = grant.target, grant.guid, grant.size
+    with ExitStack() as stack:
+        with pinned_device(*args) as fd:
+            disk = '/dev/' + locate(grant.target).name
+            identity = describe(fd, claim)
+            inspect_disk(fd, disk)
+            anchor = stack.enter_context(open(disk, 'rb', buffering=0)).fileno()
+            require(describe(anchor, claim) == identity)
+        with window(anchor, disk):
+            yield anchor
+        with pinned_device(*args) as final:
+            require(describe(final, claim) == identity == describe(anchor, claim))
+            inspect_disk(final, disk)
 
-    serve(conn, grant, secret, login, release_timeout=release_timeout)
+
+def serve_ext4_group(listener, admissions, secret, network, window, *, timeout):
+    """Serve a bounded set of one-shot grants under the host's exclusive lock.
+
+    Admissions are trusted (attachment UID, grant, read-only) triples. The
+    caller must fence the entire group on failure; EOF never releases a disk.
+    Login, policy changes and logout stay serialized on the daemon thread.
+    """
+    import selectors
+    import time
+    from contextlib import ExitStack
+    from eyrie_daemon import private_daemon
+    from eyrie_session import inventory
+
+    require(type(timeout) is int and timeout > 0)
+    require(type(network) is int and network >= 3)
+    require(os.path.samefile(f'/proc/self/fd/{network}', '/proc/1/ns/net'))
+    require(listener.family == socket.AF_UNIX and listener.type == socket.SOCK_SEQPACKET)
+    entries = tuple(admissions)
+    require(1 <= len(entries) <= 64)
+    first = entries[0][1]
+    for key in ('volume', 'guid', 'target'):
+        require(len({getattr(g, key) for _, g, _ in entries}) == len(entries))
+    pending = {}
+    for uid, grant, readonly in entries:
+        require(type(readonly) is bool and uid not in pending)
+        require((grant.node, grant.initiator) == (first.node, first.initiator))
+        _, pair = grant._derive(secret, uid)
+        pending[uid] = grant, readonly, pair
+
+    deadline = time.monotonic() + timeout
+    active = {}
+    with selectors.DefaultSelector() as events, ExitStack() as daemon, ExitStack() as group:
+        events.register(listener, selectors.EVENT_READ)
+        login = None
+        while pending or active:
+            ready = events.select(deadline - time.monotonic())
+            if not ready or time.monotonic() >= deadline:
+                raise TimeoutError('private attachment group')
+            for key, _ in ready:
+                if key.fileobj is listener:
+                    stack = group.enter_context(ExitStack())
+                    conn = stack.enter_context(listener.accept()[0])
+                    _peer(conn)
+                    receipt = _frame(conn, 68)
+                    uid = receipt[:36].decode('ascii')
+                    require(uid in pending)
+                    grant, readonly, pair = pending.pop(uid)
+                    require(grant.accept(secret, receipt) == (uid, pair))
+                    ticket = uuid.UUID(uid)
+                    if login is None:
+                        login = daemon.enter_context(private_daemon(grant, pair, network))
+                    stack.enter_context(login(grant, pair))
+                    active[grant.target] = inventory([*active, grant.target])[grant.target]
+                    stack.callback(active.pop, grant.target)
+                    permit = window(grant)
+                    fd = stack.enter_context(ext4_anchor(grant, permit, active.keys, readonly=readonly))
+                    identity = describe(fd, ticket)
+                    require(socket.send_fds(conn, [identity], [fd]) == len(identity))
+                    events.register(conn, selectors.EVENT_READ, (stack, fd, ticket, identity))
+                    if not pending:
+                        events.unregister(listener)
+                else:
+                    conn = key.fileobj
+                    if not isinstance(conn, socket.socket):
+                        raise TypeError('invalid connection')
+                    stack, fd, ticket, identity = key.data
+                    require(_frame(conn, 25) == b'released ' + ticket.bytes)
+                    require(describe(fd, ticket) == identity)
+                    events.unregister(conn)
+                    with conn.dup() as ack:
+                        stack.close()
+                        require(inventory(active) == active)
+                        ack.sendall(b'closed ' + ticket.bytes)
 
 
 @contextmanager
