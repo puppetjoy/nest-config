@@ -1,7 +1,7 @@
 """Single-writer LIO primitive for a trusted, serial attachment controller.
 
-Use one fresh, exclusively held block object per volume in a private network
-namespace. The caller checks the dataset identity and holds the volume lock
+Use one fresh, exclusively held block object per volume on the trusted wired LAN.
+The caller checks the dataset identity and holds the volume lock
 until teardown. Never adopt an existing target after a crash: fence it first.
 The controller retains the returned capability locally, not in a PV. It must
 reconcile the desired attachment before granting and rotate both secrets on
@@ -18,6 +18,10 @@ from pathlib import Path
 from contextlib import contextmanager
 
 import rtslib_fb as lio
+
+
+PORTAL = ('172.22.4.3', 42460)
+DIGESTS = ('HeaderDigest', 'DataDigest')
 
 
 class Conflict(RuntimeError):
@@ -84,7 +88,9 @@ class Writer:
         require(int(group.get_attribute('authentication')) == 1)
         require(group.get_parameter('AuthMethod') == 'CHAP')
         require([item.path for item in group.luns] == [self.lun.path])
-        require([portal.ip_address for portal in group.network_portals] == ['127.0.0.1'])
+        require([(portal.ip_address, int(portal.port)) for portal in group.network_portals] == [PORTAL])
+        for parameter in DIGESTS:
+            require(group.get_parameter(parameter) == 'CRC32C')
 
     def _empty(self):
         self._policy()
@@ -151,7 +157,7 @@ class Writer:
 
 
 @contextmanager
-def target(iqn, storage, port):
+def target(iqn, storage):
     """The caller must abort the context on any non-conflict error."""
     instance = lio.Target(lio.FabricModule('iscsi'), iqn, mode='create')
     try:
@@ -161,8 +167,10 @@ def target(iqn, storage, port):
         group.set_attribute('authentication', '1')
         group.set_attribute('demo_mode_write_protect', '1')
         group.set_parameter('AuthMethod', 'CHAP')
+        for parameter in DIGESTS:
+            group.set_parameter(parameter, 'CRC32C')
         lun = lio.LUN(group, 0, storage)
-        lio.NetworkPortal(group, '127.0.0.1', port, mode='create')
+        lio.NetworkPortal(group, *PORTAL, mode='create')
         yield Writer(group, lun)
     finally:
         instance.delete()
