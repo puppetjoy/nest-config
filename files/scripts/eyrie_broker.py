@@ -231,7 +231,7 @@ def _ext4(conn, receipt, size, volume, pod, *, readonly):
     mounts = Path('/proc/self/mountinfo')
     for line in mounts.read_text().splitlines():
         require(not any(field.startswith('shared:') for field in line.split(' - ', 1)[0].split()[6:]))
-    alias = Path('/opt/granted/disk')
+    alias = Path('/opt/granted') / volume
     mode = 'ro' if readonly else 'rw'
     options = mode + ',nodev,nosuid' + (',noload' if readonly else '')
     with acquire(conn, receipt, size) as pin:

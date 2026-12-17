@@ -33,5 +33,6 @@ podman run --rm --network=none --read-only --cap-drop=all --security-opt=no-new-
     cd /registrar
     build amd64 getinfo /src/getinfo.go
     for arch in amd64 arm64; do
+      (cd /provisioner && build "$arch" "ext4-$arch" -ldflags="-s -w" /src/ext4.go)
       build "$arch" "registrar-$arch" -ldflags="-X main.version=v2.18.1" ./cmd/csi-node-driver-registrar
     done'

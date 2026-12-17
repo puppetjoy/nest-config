@@ -290,7 +290,19 @@ mounts and signatures before opening that window. Revoke access on every exit
 before the host drops the disk pin. Never use this path for filesystem volumes
 or to infer that media is safe to format.
 
-For an admitted ext4 claim, pair host `eyrie_broker.serve_ext4` with
+Build `scripts/roost-canary/ext4.go` with the canary Stage1 build script.
+It contains only the private CSI server and router, not a registrar or
+client. In a fresh root-only working directory, enter `router(binary, grants)`
+with the fixed set of admitted claims before starting their supervisors.
+Pass `routed=True` to each ext4 publication. The router owns `node.sock` and
+routes to `<volume>.<guid>.sock` only for admitted handles. A backend restart
+does not replace the router. Stop all backends before exiting the context.
+A missing backend is an error, not evidence of unpublish. The router does
+not itself authorize concurrent host logins or share device permissions.
+
+Expose each ext4 device as `/opt/granted/<volume>` in the private namespace;
+the single raw-device path below is unchanged. For an admitted ext4 claim,
+pair host `eyrie_broker.serve_ext4` with
 `eyrie_frontend.run_publication(..., filesystem='ext4')` and a matching
 mount-only frontend. Supply the same independently authorized access mode
 at both ends. Never select the format from a client request or disk probe.
