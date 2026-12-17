@@ -170,6 +170,18 @@ settings before yielding in the private mapping directory. Only then does
 On frontend EOF, unmap before logout. Bound the process lifetime externally
 and fence on any uncertain cleanup before granting another writer.
 
+For one private direct connection, use `eyrie_session.session(target, network)`
+inside the authenticated login context. Pass the trusted network namespace
+file descriptor, not a peer-supplied endpoint. Hold the host lock for the entire operation.
+In a private mount namespace, mount fresh root-only tmpfs filesystems at
+`/etc/iscsi` and `/var/lib/iscsi` with `nodev,nosuid,noexec`. After receipt
+verification call `eyrie_session.configure(grant, passwords)` before starting
+the private daemon. It writes the initiator name and mutual CHAP configuration
+only on empty, unshared mounts. The context refuses existing sessions, checks the Kestrel portal
+and both digests, and logs out after the mapping closes or login fails.
+Keep the daemon alive until cleanup finishes. This is a single-volume worker
+qualification path, not a shared open-iscsi database or a kubelet plugin.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
