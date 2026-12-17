@@ -134,6 +134,23 @@ mapping, including on frontend death. Treat any missing acknowledgement or
 helper failure as uncertain: stop the frontend, discard the namespace and
 fence at the target. Local cleanup alone never transfers ownership.
 
+### Private attachment credentials
+
+`eyrie_grant.Grant` takes independent inventory pins on each side: a fresh
+single-use session ID, node, both IQNs, volume handle, GUID and byte size.
+Supply a fresh authenticated 32-byte pairwise secret in memory. Under the
+volume lock, use `issue` with the pinned attachment and pass its passwords
+to `serve_writer` with trusted usernames. Deliver only the receipt inside
+the published context. On the worker, call `accept` before configuring the
+private initiator. Reject any failure before login. Keep credentials out of
+logs, arguments and Kubernetes objects. Use a new session and secret after
+any interruption; never replay a receipt as evidence of a live lease.
+
+The receipt contains the attachment UID and an authentication tag. HKDF
+binds both directional CHAP passwords and the tag to all pins and the UID
+using separate labels. The target must still fence the prior writer. This
+library neither distributes keys nor registers a driver with kubelet.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
