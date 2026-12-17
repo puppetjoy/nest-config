@@ -397,8 +397,13 @@ quota and ZFS GUID under the ledger lock; it never allocates a dataset.
 The export UUID is stable across restart for that dataset and GUID.
 
 The caller owns the export lock and a dedicated `/run/shares` pseudoroot.
-Verify each exact dataset mount and GUID before installing the returned
-exports inside the context. Never share a bare backing directory. Preserve
+Mount a private tmpfs there (root:root 0755) and mount each verified ZFS
+filesystem directly at its planned leaf (65534:65534 0700). Both layers
+require nosuid,nodev,noexec. Inside `export_plan`, use `with verified_mounts(shares):`
+around installation. This pins the directories and checks the complete tree,
+including mount IDs, before and after a successful install. It cannot prevent
+privileged remounts: keep exclusive namespace ownership, fence the listener
+on a failed postcheck and never share a bare backing directory. Preserve
 active mounts on failed planning; reconcile removals only after fencing
 clients. Installation of this module starts no server, grants no credentials
 and does not write the host export table.

@@ -1,7 +1,10 @@
 """Plan NFS exports for independently admitted, bound shared claims."""
 import json
+import os
+import stat
+import subprocess
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
 
@@ -43,6 +46,7 @@ def _share(db, api, entry, backend):
     fsid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'urn:eyrie:{dataset}:{guid}'))
     return Share(dataset, guid, path, fsid, 'krb5i' if entry.wired_integrity else 'krb5p')
 
+
 @contextmanager
 def export_plan(directory, api, admissions, workers, *, backend=allocator):
     """Hold the controller lock through installation. Caller pins cluster,
@@ -71,3 +75,54 @@ def export_plan(directory, api, admissions, workers, *, backend=allocator):
 
         exports = line('', 'ro', '0') + ''.join(line(s.path, 'rw', s.fsid) for s in shares)
         yield shares, exports
+
+
+def _mounts(expected, readonly):
+    root = '/run/shares'
+    with open('/proc/self/mountinfo', encoding='utf-8', errors='surrogateescape') as stream:
+        rows = [line.split() for line in stream]
+    rows = [row for row in rows if row[4] == root or row[4].startswith(root + '/')]
+    require(len(rows) == len(expected) and {row[4] for row in rows} == expected.keys())
+    mounts = {row[4]: row for row in rows}
+    require(set(os.listdir(root)) == {path.rsplit('/', 1)[1] for path in expected if path != root})
+    for path, share in expected.items():
+        row = mounts[path]
+        require(row[3] == '/' and os.path.realpath(path, strict=True) == path)
+        require({'nosuid', 'nodev', 'noexec'} <= set(row[5].split(',')))
+        if share is None:
+            require(row[6:8] == ['-', 'tmpfs'])
+        else:
+            require(row[1] == mounts[root][0] and row[6:9] == ['-', 'zfs', share.dataset])
+            require(('ro' if readonly else 'rw') in row[5].split(','))
+    return mounts
+
+
+@contextmanager
+def verified_mounts(shares, *, readonly=False):
+    """Pin the exact private export tree while installing a locked plan."""
+    root = '/run/shares'
+    expected = {root: None}
+    for share in shares:
+        leaf = share.dataset.rsplit('/', 1)[1]
+        require(share.path == f'/{leaf}-{share.guid}' and root + share.path not in expected)
+        expected[root + share.path] = share
+    require(len(expected) > 1)
+    rows = _mounts(expected, readonly)
+    with ExitStack() as stack:
+        for path, share in expected.items():
+            fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            stack.callback(os.close, fd)
+            with open(f'/proc/self/fdinfo/{fd}') as info:
+                require([line.split()[1] for line in info if line.startswith('mnt_id:')] == [rows[path][0]])
+            st = os.fstat(fd)
+            owner = (0, 0, 0o755) if share is None else (65534, 65534, 0o700)
+            require((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == owner)
+            if share is not None:
+                props = 'guid,org.eyrie:claim,encryption,keystatus,sync,sharenfs,sharesmb,canmount,mountpoint'
+                values = subprocess.check_output(['zfs', 'get', '-Hp', '-o', 'value', props, share.dataset],
+                                                 text=True, timeout=10, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'})
+                require(values.splitlines() == [share.guid, share.dataset.rsplit('/', 1)[1], 'aes-256-gcm',
+                                                'available', 'standard', 'off', 'off', 'noauto', 'legacy'])
+        require(_mounts(expected, readonly) == rows)
+        yield
+        require(_mounts(expected, readonly) == rows)
