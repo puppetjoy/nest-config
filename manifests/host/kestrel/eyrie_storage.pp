@@ -75,7 +75,19 @@ class nest::host::kestrel::eyrie_storage {
     mode   => '0700',
   }
 
-  ['api', 'attachment', 'controller', 'grant', 'lio', 'nfs', 'provision', 'share', 'supervisor', 'tracking'].each |String $component| {
+  file { '/usr/local/sbin/eyrie-attach':
+    ensure => file,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0700',
+    source => 'puppet:///modules/nest/scripts/eyrie-attach',
+  }
+
+  systemd::unit_file { 'eyrie-attach.service':
+    source => 'puppet:///modules/nest/scripts/eyrie-attach.service',
+  }
+
+  ['api', 'attachment', 'block', 'controller', 'grant', 'lio', 'nfs', 'provision', 'share', 'supervisor', 'tracking'].each |String $component| {
     file { "/usr/local/lib/eyrie-storage/eyrie_${component}.py":
       ensure => file,
       owner  => 'root',

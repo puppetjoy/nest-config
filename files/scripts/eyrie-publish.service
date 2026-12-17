@@ -1,0 +1,18 @@
+[Unit]
+Description=Eyrie retained ext4 worker session
+After=kubelet.service network-online.target
+ConditionPathExists=/usr/local/lib/eyrie-worker/node
+ConditionPathExists=/usr/local/lib/eyrie-worker/registrar
+ConditionPathExists=/run/eyrie-publish/publication.json
+ConditionPathExists=/run/eyrie-publish/pair
+
+[Service]
+Type=exec
+UMask=0077
+LimitCORE=0
+KillMode=mixed
+TimeoutStopSec=60s
+RuntimeDirectory=eyrie-csi
+RuntimeDirectoryMode=0700
+WorkingDirectory=/run/eyrie-csi
+ExecStart=/usr/local/lib/eyrie-worker/eyrie-publish
