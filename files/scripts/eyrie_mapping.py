@@ -9,6 +9,47 @@ from eyrie_device import pinned_device, require
 
 
 @contextmanager
+def publish_directory(volume):
+    """Pin an empty kubelet-created directory under a private worker root.
+
+    Caller serializes publish and exits this context before acknowledging
+    unpublish. Kubelet owns removal after acknowledgement.
+    """
+    from contextlib import ExitStack
+    from pathlib import Path
+
+    require(volume == 'pvc-' + str(uuid.UUID(volume[4:])))
+    path = Path.cwd()
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    with ExitStack() as stack:
+        fd = os.open('.', flags)
+        stack.callback(os.close, fd)
+        root = os.fstat(fd)
+        require(root.st_uid == 0 and stat.S_IMODE(root.st_mode) == 0o700)
+        for component in ('private', 'plugins', 'kubernetes.io', 'csi', 'volumeDevices', 'publish', volume):
+            path /= component
+            fd = os.open(component, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            require(info.st_uid == 0 and not info.st_mode & 0o022)
+        require(info.st_gid == 0 and stat.S_IMODE(info.st_mode) in (0o700, 0o750))
+        require(not os.listdir(fd))
+        if stat.S_IMODE(info.st_mode) == 0o750:
+            os.fchmod(fd, 0o700)
+
+        def check():
+            current = path.lstat()
+            require(os.path.samestat(info, current) and current.st_uid == current.st_gid == 0)
+            require(stat.S_IMODE(current.st_mode) == 0o700 and not os.listdir(fd))
+
+        check()
+        try:
+            yield path
+        finally:
+            check()
+
+
+@contextmanager
 def mapped_device(target, guid, size, pod):
     """Bind only inside a caller-owned private mount namespace and empty cwd.
 

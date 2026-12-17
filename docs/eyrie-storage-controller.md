@@ -231,7 +231,16 @@ client uses a `receipt` file; the server authenticates publish context through
 its supervisor pipes. For the test client set `pod` to a canonical pod UUID.
 The endpoint mirrors Kubernetes v1.34.3 block paths below the private root:
 `private/plugins/kubernetes.io/csi/volumeDevices/publish/<PV>/<podUID>`.
-The PV name must equal the pinned volume handle. The staging path can be
+The PV name must equal the pinned volume handle. For an isolated kubelet,
+enter `eyrie_mapping.publish_directory(volume)` from the root-only working
+directory after kubelet creates the hierarchy. It opens each directory
+without following links, tightens the empty root-owned publish leaf from
+0750 to 0700 and checks its identity and emptiness again after unmapping.
+Exit before acknowledging unpublish: kubelet may immediately remove the
+leaf. The caller must serialize mapping changes and fence on failure.
+This helper neither registers a driver nor grants device access.
+
+The staging path can be
 empty or the matching `staging/<PV>` under `volumeDevices`; the endpoint
 never accesses it. It refuses a second pod until the first unpublishes.
 An unpublish for a different pod cannot tear down the active mapping.
