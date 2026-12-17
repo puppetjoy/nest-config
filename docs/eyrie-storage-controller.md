@@ -266,6 +266,22 @@ survive loss of both processes. It is not a substitute for target fencing.
 Treat any unexpected exit as a fault even if cleanup succeeds. No registrar,
 production kubelet path or host daemon is installed by this module.
 
+## Private worker device handoff
+
+Use `eyrie_broker.serve` for one connection on a root-only Unix seqpacket
+socket, with a fresh grant and secret. Bind the socket only into the trusted
+worker, never the application. The host session owns login, exclusive device
+validation, the temporary device policy and logout. Pass `release_timeout`
+in seconds for the expected grant lifetime, not as an automatic lease expiry.
+A timeout, disconnect or exception requires quarantine and target fencing.
+
+Inside `eyrie_broker.acquire`, compare `describe` for the borrowed descriptor
+and the separately opened alias using the attachment UUID. This checks the
+kernel disk sequence as well as the device number. Never close, duplicate or
+use the borrowed pin for payload I/O. Remove all mappings before returning.
+The broker acknowledges only after host cleanup. This exchange neither checks
+for orphaned consumers nor proves a target fence. No listener is installed.
+
 ## Attachment journal
 
 For a dynamically allocated block claim, use
