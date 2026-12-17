@@ -50,6 +50,38 @@ def serve(conn, grant, secret, session, *, release_timeout):
     conn.sendall(b'closed ' + ticket.bytes)
 
 
+def serve_raw(conn, grant, secret, network, window, *, readonly, release_timeout):
+    """Own a single raw login under the caller's exclusive host lock.
+
+    The trusted window must revoke the private worker's device access on
+    exit. The target enforces the independently supplied access mode.
+    """
+    import subprocess
+    from eyrie_daemon import private_session
+    from eyrie_device import locate, pinned_device
+    from eyrie_session import inventory
+
+    require(type(readonly) is bool)
+    require(type(network) is int and network >= 3)
+    require(os.path.samefile(f'/proc/self/fd/{network}', '/proc/1/ns/net'))
+
+    @contextmanager
+    def login(credentials):
+        with private_session(grant, credentials, network):
+            with pinned_device(grant.target, grant.guid, grant.size, writable=not readonly) as fd:
+                disk = '/dev/' + locate(grant.target).name
+                require(os.path.samestat(os.fstat(fd), os.lstat(disk)))
+                require(fcntl.ioctl(fd, 0x125e, bytes(4)) == struct.pack('=i', readonly))
+                for command in (['wipefs', '-n', '--noheadings'], ['lsblk', '-no', 'MOUNTPOINTS']):
+                    require(not subprocess.check_output([*command, disk], timeout=10).strip())
+                inventory([grant.target])
+                with window(fd, disk):
+                    yield fd
+                inventory([grant.target])
+
+    serve(conn, grant, secret, login, release_timeout=release_timeout)
+
+
 @contextmanager
 def acquire(conn, receipt, size):
     """Return a borrowed pin, not the I/O path. Unmap before normal return."""
