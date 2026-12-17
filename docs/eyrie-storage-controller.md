@@ -151,6 +151,15 @@ binds both directional CHAP passwords and the tag to all pins and the UID
 using separate labels. The target must still fence the prior writer. This
 library neither distributes keys nor registers a driver with kubelet.
 
+Pass the raw receipt as `Attachment.receipt` before calling `serve`. The
+attacher rejects existing context on a pending request, publishes the hex
+receipt in `status.attachmentMetadata` together with `attached: true` and
+checks the exact readback. Require that same single entry in the CSI
+`PublishContext` and authenticate it against the worker's independent pins.
+An attachment without a receipt supplies no context and cannot satisfy this
+worker contract. After fencing, detach clears the context when setting
+`attached: false`; never depend on receipt deletion for revocation.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
