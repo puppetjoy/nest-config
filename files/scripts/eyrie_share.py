@@ -126,3 +126,59 @@ def verified_mounts(shares, *, readonly=False):
         require(_mounts(expected, readonly) == rows)
         yield
         require(_mounts(expected, readonly) == rows)
+
+
+def _effective(shares, addresses):
+    # nfs-utils records both global and per-flavor flags. Do not flatten
+    # these to a set: a trailing override can change the actual grant.
+    for path, mode, fsid in [('', 'ro', '0'), *((s.path, 'rw', s.fsid) for s in shares)]:
+        for host in addresses:
+            yield (f'/run/shares{path}\t{host}({mode},sync,wdelay,hide,nocrossmnt,secure,root_squash,'
+                   f'all_squash,no_subtree_check,secure_locks,acl,no_pnfs,fsid={fsid},anonuid=65534,'
+                   f'anongid=65534,sec={shares[0].security},{mode},secure,root_squash,all_squash)')
+
+
+def _offline():
+    with open('/proc/fs/nfsd/threads') as threads, open('/proc/fs/nfsd/portlist') as ports:
+        require(threads.read().strip() == '0' and not ports.read())
+    with open('/proc/self/mountinfo', errors='surrogateescape') as stream:
+        rows = [line.split() for line in stream]
+    for path in ('/run', '/var/lib/nfs', '/etc/exports.d', '/etc/exports'):
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            with open(f'/proc/self/fdinfo/{fd}') as info:
+                mount_id, = [line.split()[1] for line in info if line.startswith('mnt_id:')]
+        finally:
+            os.close(fd)
+        matches = [row for row in rows if row[0] == mount_id and row[4] == path]
+        require(len(matches) == 1 and matches[0][6:8] == ['-', 'tmpfs'])
+        require(matches[0][3] == ('/exports' if path == '/etc/exports' else '/'))
+    require(not os.listdir('/etc/exports.d') and os.path.samefile('/etc/exports', '/run/exports'))
+
+
+def _install(shares, addresses, exports):
+    _offline()
+    with open('/run/exports', 'r+', encoding='ascii', opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW)) as config:
+        info = os.fstat(config.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o022)
+        config.write(exports)
+        config.truncate()
+        config.flush()
+    with open('/etc/exports', encoding='ascii') as active:
+        require(active.read() == exports)
+    subprocess.run(['exportfs', '-ra'], check=True, timeout=30, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'})
+    _offline()
+    with open('/var/lib/nfs/etab', encoding='ascii', newline='') as table:
+        require(sorted(table) == sorted(row + '\n' for row in _effective(shares, addresses)))
+
+
+def install_offline(directory, api, admissions, workers):
+    """Rebuild a dedicated private table before starting mountd or nfsd.
+
+    Caller owns the exclusive server and namespace; never serve on failure.
+    """
+    addresses = tuple(workers)
+    with export_plan(directory, api, admissions, addresses) as (shares, exports):
+        with verified_mounts(shares):
+            _install(shares, addresses, exports)
+    return shares
