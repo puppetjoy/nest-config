@@ -70,7 +70,8 @@ def backstore(environment, claim, guid, size):
 
 
 class Writer:
-    def __init__(self, group, lun):
+    def __init__(self, group, lun, device):
+        self.device = device
         self.group = group
         self.lun = lun
         self.generation = secrets.token_hex(32)
@@ -148,6 +149,10 @@ class Writer:
         # rtslib's session property silently treats read errors as absence.
         with open(acl.path + '/info', encoding='ascii') as info:
             require(info.read().strip() == 'No active iSCSI Session for Initiator Endpoint: ' + expected_iqn)
+        # Closing a session is not a durability barrier. Keep the grant
+        # quarantined until the original block device acknowledges a flush.
+        # Retain the disabled ACL on failure so a supervisor can retry.
+        os.fsync(self.device.fileno())
         acl.delete()
         self._empty()
         self.owner = None
@@ -171,6 +176,11 @@ def target(iqn, storage):
             group.set_parameter(parameter, 'CRC32C')
         lun = lio.LUN(group, 0, storage)
         lio.NetworkPortal(group, *PORTAL, mode='create')
-        yield Writer(group, lun)
+        device = storage.udev_path
+        require(re.fullmatch('/dev/zd[0-9]+', device))
+        with open(device, 'r+b', buffering=0) as disk:
+            info = os.fstat(disk.fileno())
+            require(stat.S_ISBLK(info.st_mode) and info.st_rdev == os.stat(device).st_rdev)
+            yield Writer(group, lun, disk)
     finally:
         instance.delete()
