@@ -27,7 +27,7 @@ class nest::host::kestrel::eyrie_storage {
     mode   => '0700',
   }
 
-  ['api', 'attachment', 'controller', 'lio', 'provision', 'supervisor'].each |String $component| {
+  ['api', 'attachment', 'controller', 'grant', 'lio', 'provision', 'supervisor'].each |String $component| {
     file { "/usr/local/lib/eyrie-storage/eyrie_${component}.py":
       ensure => file,
       owner  => 'root',
