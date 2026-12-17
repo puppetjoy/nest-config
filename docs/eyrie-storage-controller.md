@@ -182,6 +182,15 @@ and both digests, and logs out after the mapping closes or login fails.
 Keep the daemon alive until cleanup finishes. This is a single-volume worker
 qualification path, not a shared open-iscsi database or a kubelet plugin.
 
+Use `eyrie_daemon.private_session(grant, passwords, network)` to wrap both
+steps. It rejects the current network namespace and existing connections,
+starts a foreground `iscsid` in the pinned network namespace, and stops it
+after logout. The private mount namespace isolates the configuration, not
+the kernel sessions or the management socket. Before entering, hold the
+worker lock and verify that no host daemon or socket activation can compete.
+Keep the lock through teardown. On an exception, check the host for residual
+mounts, processes, connections and sessions before allowing another login.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
