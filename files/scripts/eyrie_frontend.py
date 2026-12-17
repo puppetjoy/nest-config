@@ -69,7 +69,7 @@ def frontend(binary, grant):
         yield child
 
 
-def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=None, restarted=None):
+def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=None, restarted=None, filesystem=None):
     """Supervise a private kubelet frontend without access to login secrets.
 
     The host broker owns the host lock, login and device window. The caller
@@ -81,9 +81,8 @@ def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=
     require(type(readonly) is bool and os.path.isabs(endpoint))
     with _supervise(binary, grant, ready, restarted) as (child, restart, _):
         import time
-        directory = Path.cwd() / 'private/plugins/kubernetes.io/csi/volumeDevices/publish' / grant.volume
-        serve_publication(child.stdout, child.stdin, endpoint, grant.volume, grant.size,
-                          readonly=readonly, published=published, restart=restart)
+        directory = serve_publication(child.stdout, child.stdin, endpoint, grant.volume, grant.size,
+                                      readonly=readonly, published=published, restart=restart, filesystem=filesystem)
         # Keep gRPC available for unpublish retries until kubelet removes its directory.
         deadline = time.monotonic() + 10
         while True:
