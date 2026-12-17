@@ -188,6 +188,10 @@ verification call `eyrie_session.configure(grant, passwords)` before starting
 the private daemon. It writes the initiator name and mutual CHAP configuration
 only on empty, unshared mounts. The context refuses existing sessions, checks the Kestrel portal
 and both digests, and logs out after the mapping closes or login fails.
+Wait for udev initialization of the specific disk before opening it. The
+device node may exist while the kernel is still scanning partitions. A
+timeout or changed disk sequence aborts the session rather than retrying
+an exclusive open against a potentially reused device name.
 Keep the daemon alive until cleanup finishes. This is a single-volume worker
 qualification path, not a shared open-iscsi database or a kubelet plugin.
 
