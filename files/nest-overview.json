@@ -19,7 +19,7 @@
         "x": 0,
         "y": 0,
         "w": 12,
-        "h": 27
+        "h": 25
       },
       "datasource": {
         "type": "prometheus",
@@ -502,7 +502,7 @@
         "x": 12,
         "y": 11,
         "w": 12,
-        "h": 16
+        "h": 14
       },
       "datasource": {
         "type": "prometheus",
