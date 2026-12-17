@@ -2,7 +2,7 @@
 Description=Eyrie retained ext4 storage session
 After=network-online.target eyrie-storage.service
 ConditionPathIsMountPoint=/var/lib/eyrie-controller
-ConditionPathExists=/run/eyrie-attach/attachment
+ConditionPathExists=/run/eyrie-attach/consumer.json
 ConditionPathExists=/run/eyrie-attach/publication.json
 ConditionPathExists=/run/eyrie-attach/pair
 

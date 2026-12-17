@@ -107,10 +107,15 @@ Do not use a systemd mount sandbox for the entire worker service.
    protected channel. Use regular files with mode 0600, never arguments or
    Kubernetes objects. Both ends consume the file before serving. Never
    replace inputs during a session or reuse a key after an error.
-3. Start the worker first. Verify CSINode registration and the expected
-   pending VolumeAttachment. On Kestrel write the independently verified
-   StorageClass and VolumeAttachment UIDs to `class` and `attachment`,
-   respectively, without trailing newlines. Start the target service.
+3. On Kestrel write the verified StorageClass UID to `class` without a
+   trailing newline. Supply `consumer.json` with the admitted pod name
+   (`pod`) and trusted `node_uid`, `csinode_uid` and `driver_uid` strings.
+   Grant the attacher get on just that Pod, Node, CSINode and CSIDriver.
+   Start both services. Kestrel waits up to 90 seconds for registration
+   and the deterministic pending request, then pins its UID. It rejects
+   existing finalizers, errors and stale identities, and rechecks the
+   Pending pod and registration before reserving a writer. Only one PVC
+   reference is supported. No pod listing or worker API token is needed.
    Check attached status, the mounted filesystem and actual application I/O.
 4. Keep token rotation working while mounted. Read outages do not release
    a writer. Stop the pod normally and wait for unpublish, logout, deletion
