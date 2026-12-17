@@ -71,6 +71,19 @@ pending, call `release` against the original UID. If protection is missing,
 reconcile under the lock rather than recreating the attachment. Process
 death can bypass cleanup; the startup fencing rule still applies.
 
+For LIO, use `eyrie_lio.serve_writer(writer, generation, attachment, api,
+initiator, credentials)` within `backstore` and `target`. Supply the admitted
+node's IQN and a fresh tuple of initiator username, password, target username
+and mutual password. Never derive these from untrusted attachment fields.
+The adapter checks the generation, empty portal, volume serial and device
+capacity before preparing the API object. It keeps the new grant generation
+local and revokes only that generation and initiator on normal exit.
+
+If grant completion is uncertain, the adapter attempts to disable the portal,
+marks the writer unusable and withholds release. Confirm isolation and inspect
+the recorded ACL under the lock before supervisor fencing. A disabled portal
+alone does not prove a successful flush. Never reuse the old credentials.
+
 ## Worker device access
 
 On iSCSI clients, `eyrie_worker` installs private Python modules only.

@@ -184,3 +184,44 @@ def target(iqn, storage):
             yield Writer(group, lun, disk)
     finally:
         instance.delete()
+
+
+@contextmanager
+def serve_writer(writer, generation, attachment, api, initiator, credentials):
+    """Serve one pinned attachment inside the caller's locked target context.
+
+    Use only trusted inventory inputs and fresh mutual credentials. A stale
+    caller must not fence a newer grant. A failed grant or fence invalidates
+    this attempt; reconcile under the same lock before reuse.
+    """
+    writer._check(generation)
+    if writer.owner is not None:
+        raise Conflict('already attached')
+    writer._empty()
+    require(writer.lun.storage_object.wwn == f'{int(attachment.guid):016x}')
+    from eyrie_provision import capacity_mib
+
+    number = os.fstat(writer.device.fileno()).st_rdev
+    sectors = int(Path(f'/sys/dev/block/{os.major(number)}:{os.minor(number)}/size').read_text())
+    require(sectors % 2048 == 0 and capacity_mib(sectors // 2048) == {'storage': attachment.capacity})
+    active = None
+
+    def enable(pin):
+        nonlocal active
+        require(pin is attachment)
+        active = writer.grant(generation, initiator, *credentials)
+        return pin.uid
+
+    def fence(pin):
+        require(pin is attachment)
+        if active is None:
+            # An incomplete grant may have reached the kernel. Disable it,
+            # but never attest a clean release on this path.
+            writer.failed = True
+            writer.group.enable = False
+            raise RuntimeError('incomplete grant; reconcile under lock')
+        writer.revoke(active, initiator)
+        return pin.uid
+
+    with attachment.serve(api, enable, fence):
+        yield
