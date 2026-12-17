@@ -50,6 +50,27 @@ its absence is not a fence receipt. Reconcile the pinned allocation, data
 and current VolumeAttachment before enabling another writer. Never restore
 targets automatically at boot.
 
+## Attachment lifecycle
+
+Hold the exclusive allocation lock around `Attachment.serve(api, enable,
+fence)`, including error recovery. Pin the binding and permitted node from
+trusted inventory. Use a separate identity with get on the named PV and PVC,
+list on VolumeAttachments, get and patch on the admitted VolumeAttachment
+and patch on its status. Do not grant delete or Secret access.
+
+`enable` and `fence` receive the pinned attachment and return its UID only
+after verifying the corresponding backend operation. The context yields
+after reading back attached status. Return normally only after observing a
+delete request for that UID. The controller fences before clearing status
+and removing its own finalizer. A failed enable, lost publish response or
+exception in the context also triggers fencing, not automatic release.
+
+After a lost response, read back the exact object and backend before retrying.
+Do not re-enable an uncertain grant. With a verified fence and deletion
+pending, call `release` against the original UID. If protection is missing,
+reconcile under the lock rather than recreating the attachment. Process
+death can bypass cleanup; the startup fencing rule still applies.
+
 ## Worker device access
 
 On iSCSI clients, `eyrie_worker` installs private Python modules only.
