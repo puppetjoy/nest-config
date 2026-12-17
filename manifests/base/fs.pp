@@ -31,7 +31,7 @@ class nest::base::fs {
       tag    => 'eyrie_worker',
     }
 
-    ['device', 'grant', 'mapping', 'session', 'daemon'].each |String $component| {
+    ['device', 'grant', 'mapping', 'session', 'daemon', 'frontend'].each |String $component| {
       file { "/usr/local/lib/eyrie-worker/eyrie_${component}.py":
         ensure => file,
         owner  => 'root',
