@@ -295,8 +295,8 @@ def publish(conn, receipt, size, volume, pod, *, readonly):
 
 
 @contextmanager
-def _ext4(conn, receipt, size, volume, pod, *, readonly):
-    """Mount only an already formatted, independently admitted private grant."""
+def _ext4(conn, receipt, size, volume, pod, *, readonly, admitted_pod=None):
+    """Mount only an already formatted, independently admitted grant."""
     import subprocess
     from pathlib import Path
 
@@ -304,19 +304,28 @@ def _ext4(conn, receipt, size, volume, pod, *, readonly):
     require(volume == f'pvc-{claim}' and str(uuid.UUID(pod)) == pod and type(readonly) is bool)
     root = Path.cwd()
     require(root.stat().st_uid == 0 and stat.S_IMODE(root.stat().st_mode) == 0o700)
-    parent = root / 'private/pods' / pod / 'volumes/kubernetes.io~csi' / volume
+    host = admitted_pod is not None
+    if host:
+        require(pod == admitted_pod and os.path.samefile('/proc/self/ns/mnt', '/proc/1/ns/mnt'))
+    tree = Path('/var/lib/kubelet/pods') if host else root / 'private/pods'
+    parent = tree / pod / 'volumes/kubernetes.io~csi' / volume
     require(parent.resolve(strict=True) == parent)
     for directory in (parent, *parent.parents):
-        if directory == root:
+        if not host and directory == root:
             break
         info = directory.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
     path = parent / 'mount'
     require(not os.path.lexists(path))
     mounts = Path('/proc/self/mountinfo')
-    for line in mounts.read_text().splitlines():
-        require(not any(field.startswith('shared:') for field in line.split(' - ', 1)[0].split()[6:]))
-    alias = Path('/opt/granted') / volume
+    if not host:
+        for line in mounts.read_text().splitlines():
+            require(not any(field.startswith('shared:') for field in line.split(' - ', 1)[0].split()[6:]))
+    alias = Path('/dev/eyrie-granted' if host else '/opt/granted') / volume
+    if host:
+        info = alias.parent.lstat()
+        require(alias.parent.resolve(strict=True) == alias.parent and stat.S_ISDIR(info.st_mode))
+        require(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700)
     mode = 'ro' if readonly else 'rw'
     options = mode + ',nodev,nosuid' + (',noload' if readonly else '')
     with acquire(conn, receipt, size) as pin:
@@ -336,7 +345,10 @@ def _ext4(conn, receipt, size, volume, pod, *, readonly):
         def mounted():
             require(path.lstat().st_dev == meta.st_rdev)
             row, = [line.split() for line in mounts.read_text().splitlines() if line.split()[4] == str(path)]
-            require(row[3] == '/' and row[6:8] == ['-', 'ext4'])
+            sep = row.index('-', 6)
+            require(row[3] == '/' and row[sep + 1] == 'ext4')
+            require(row[2] == f'{os.major(meta.st_rdev)}:{os.minor(meta.st_rdev)}')
+            require(sep == 6 or (host and sep == 7 and row[6].startswith('shared:')))
             require({mode, 'nodev', 'nosuid'} <= set(row[5].split(',')))
             return row[0]
 
@@ -392,7 +404,7 @@ def _raw(conn, receipt, size, volume, pod, *, readonly):
             raise ValueError('worker loop still in use')
 
 
-def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None, restart=None, filesystem=None):
+def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None, restart=None, filesystem=None, admitted_pod=None):
     """Handle one externally bounded private frontend after its ready frame.
 
     The broker authenticates the receipt before the device can be mapped.
@@ -410,12 +422,15 @@ def serve_publication(requests, replies, endpoint, volume, size, *, readonly, pu
     require(re.fullmatch(rb'authorize [0-9a-f]{136}\n', frame))
     receipt = bytes.fromhex(frame[10:-1].decode('ascii'))
     require(filesystem in (None, 'ext4'))
-    mapper = _ext4 if filesystem else _raw
+    require(admitted_pod is None or filesystem == 'ext4')
+    from functools import partial
+    mapper = partial(_ext4, admitted_pod=admitted_pod) if filesystem else _raw
     with (nullcontext() if filesystem else publish_directory(volume)):
         reply(b'authorized\n')
         message = requests.readline(48)
         require(re.fullmatch(rb'publish [0-9a-f-]{36}\n', message))
         pod = message[8:-1].decode('ascii')
+        require(admitted_pod is None or admitted_pod == pod)
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
             conn.connect(endpoint)
             with mapper(conn, receipt, size, volume, pod, readonly=readonly) as (path, verify):

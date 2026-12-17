@@ -1,4 +1,4 @@
-// Private lab CSI node endpoint. One supervisor per admitted grant; no registrar.
+// Supervised CSI node endpoint. One supervisor per admitted grant; no registrar.
 package main
 
 import (
@@ -26,6 +26,7 @@ var validReceipt = regexp.MustCompile(`^[0-9a-f]{136}$`)
 type node struct {
 	c.UnimplementedIdentityServer
 	c.UnimplementedNodeServer
+	admitted string
 	pod      string
 	receipt  string
 	mu       sync.Mutex
@@ -35,8 +36,12 @@ type node struct {
 	readonly bool
 }
 
-func (*node) GetPluginInfo(context.Context, *c.GetPluginInfoRequest) (*c.GetPluginInfoResponse, error) {
-	return &c.GetPluginInfoResponse{Name: "lio.lab.invalid", VendorVersion: "0.1.0"}, nil
+func (n *node) GetPluginInfo(context.Context, *c.GetPluginInfoRequest) (*c.GetPluginInfoResponse, error) {
+	driver := "lio.lab.invalid"
+	if n.name == "kite" || n.name == "eagle" {
+		driver = "block.roost.eyrie"
+	}
+	return &c.GetPluginInfoResponse{Name: driver, VendorVersion: "0.1.0"}, nil
 }
 func (*node) Probe(context.Context, *c.ProbeRequest) (*c.ProbeResponse, error) {
 	return &c.ProbeResponse{}, nil
@@ -58,7 +63,7 @@ func (n *node) action(ctx context.Context, op, receipt, path string) error {
 	}
 	pod, ok := strings.CutPrefix(path, n.target)
 	pod, end := strings.CutSuffix(pod, suffix)
-	if !ok || !end || !validPod.MatchString(pod) {
+	if !ok || !end || !validPod.MatchString(pod) || (n.admitted != "" && n.admitted != pod) {
 		return status.Error(codes.InvalidArgument, "outside publish directory")
 	}
 	if op == "publish" {
@@ -152,6 +157,23 @@ func validate(vol, guid string) {
 		log.Fatal("invalid grant identity")
 	}
 }
+
+// Only the supervisor selects the kubelet tree, never a CSI request.
+func worker() string {
+	h := os.Getenv("h")
+	if h != "eagle" && h != "kite" {
+		log.Fatal("node")
+	}
+	switch os.Getenv("kubelet") {
+	case "":
+		return "lab-" + h
+	case "host":
+		return h
+	default:
+		log.Fatal("unknown kubelet")
+		return ""
+	}
+}
 func route(args []string) {
 	if len(args) < 2 || len(args)%2 != 0 || len(args) > 128 {
 		log.Fatal("grant pairs required")
@@ -160,10 +182,7 @@ func route(args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	name := "lab-" + os.Getenv("h")
-	if name != "lab-eagle" && name != "lab-kite" {
-		log.Fatal("node")
-	}
+	name := worker()
 	m := &router{node: &node{name: name}, root: dir, grants: make(map[string]string)}
 	seen := make(map[string]bool)
 	for i := 0; i < len(args); i += 2 {
@@ -203,11 +222,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	name := "lab-" + os.Getenv("h")
-	if name != "lab-eagle" && name != "lab-kite" {
-		log.Fatal("node")
-	}
+	name := worker()
 	prefix := dir + "/private/pods/"
+	admitted := os.Getenv("admittedPod")
+	if name == "kite" || name == "eagle" {
+		if !validPod.MatchString(admitted) {
+			log.Fatal("missing pod grant")
+		}
+		prefix = "/var/lib/kubelet/pods/"
+	} else if admitted != "" {
+		log.Fatal("unexpected host grant")
+	}
 	suffix = "/volumes/kubernetes.io~csi/" + vol + "/mount"
 	if os.Args[1] != "serve" {
 		log.Fatal("invalid operation")
@@ -221,10 +246,10 @@ func main() {
 		log.Fatal(e)
 	}
 	defer l.Close()
-	n := &node{target: prefix, readonly: mode == "ro", name: name, input: bufio.NewReader(os.Stdin)}
+	n := &node{target: prefix, admitted: admitted, readonly: mode == "ro", name: name, input: bufio.NewReader(os.Stdin)}
 	if pod := os.Getenv("resumePod"); pod != "" {
 		line, err := n.input.ReadString('\n')
-		if err != nil || !validPod.MatchString(pod) || !validReceipt.MatchString(strings.TrimSuffix(line, "\n")) {
+		if err != nil || (admitted != "" && admitted != pod) || !validPod.MatchString(pod) || !validReceipt.MatchString(strings.TrimSuffix(line, "\n")) {
 			log.Fatal("invalid recovery state")
 		}
 		n.pod, n.receipt = pod, strings.TrimSuffix(line, "\n")
