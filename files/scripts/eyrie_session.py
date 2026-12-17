@@ -56,6 +56,12 @@ def session(target, network):
             time.sleep(0.1)
         else:
             raise TimeoutError('missing iSCSI disk')
+        # devtmpfs may publish the node before the initial partition scan
+        # completes. An empty udev queue alone doesn't imply readiness.
+        sequence = (disk / 'diskseq').read_text()
+        subprocess.run(['udevadm', 'wait', '--initialized=yes', '--settle',
+                        '--timeout=10', '/dev/' + disk.name], check=True, timeout=12)
+        require(locate(target) == disk and (disk / 'diskseq').read_text() == sequence)
         verify(target)
         yield
     finally:
