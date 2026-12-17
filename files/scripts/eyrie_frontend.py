@@ -75,6 +75,37 @@ def run_worker(binary, grant, secret, network, ready, connected, restarted=None)
     Callbacks signal socket readiness and authenticated login respectively.
     Neither a clean EOF nor the child's exit status authorizes reassignment.
     """
+    with exclusive():
+        return _run_locked(binary, grant, secret, network, ready, connected, restarted)
+
+
+@contextmanager
+def guarded_worker(binary, grant, secret, network, ready, connected, restarted=None):
+    """Run in a dedicated single-threaded Linux subreaper, externally bounded.
+
+    Retain the same lock across supervisor death. The caller must reconcile
+    adopted processes and consumer paths inside the context, before release.
+    The raw wait status never proves that the target has been fenced.
+    """
+    import ctypes
+    import sys
+
+    with exclusive():
+        require(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0)  # PR_SET_CHILD_SUBREAPER
+        sys.stdout.flush()
+        sys.stderr.flush()
+        pid = os.fork()
+        if pid == 0:
+            status = 1
+            try:
+                status = 0 if _run_locked(binary, grant, secret, network, ready, connected, restarted) == 0 else 1
+            finally:
+                os._exit(status)
+        _, result = os.waitpid(pid, 0)
+        yield result
+
+
+def _run_locked(binary, grant, secret, network, ready, connected, restarted):
     directory = Path.cwd() / 'private'
 
     @contextmanager
@@ -92,7 +123,7 @@ def run_worker(binary, grant, secret, network, ready, connected, restarted=None)
         directory.rmdir()
 
     root = Path.cwd()
-    with exclusive(), ExitStack() as processes:
+    with ExitStack() as processes:
         child = processes.enter_context(_frontend(binary, grant, root))
         ready(child.pid)
 
