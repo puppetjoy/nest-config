@@ -132,7 +132,7 @@ def publish(conn, receipt, size, volume, pod, *, readonly):
                     os.close(stub)
 
 
-def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None):
+def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None, restart=None):
     """Handle one externally bounded private frontend after its ready frame.
 
     The broker authenticates the receipt before the device can be mapped.
@@ -158,10 +158,36 @@ def serve_publication(requests, replies, endpoint, volume, size, *, readonly, pu
             conn.connect(endpoint)
             with publish(conn, receipt, size, volume, pod, readonly=readonly) as path:
                 require(path == directory / pod)
+                original = path.lstat()
+                ticket = uuid.UUID(receipt[:36].decode('ascii'))
+                with path.open('rb', buffering=0) as device:
+                    identity = describe(device.fileno(), ticket)
+
+                def verify():
+                    require(os.path.samestat(original, path.lstat()))
+                    with path.open('rb', buffering=0) as device:
+                        fd = device.fileno()
+                        require(os.path.samestat(original, os.fstat(fd)))
+                        require(describe(fd, ticket) == identity)
+                        require(fcntl.ioctl(fd, 0x125e, bytes(4)) == struct.pack('=i', int(readonly)))
+                        require(fcntl.ioctl(fd, 0x80081272, bytes(8)) == struct.pack('=Q', size))
+
                 reply(b'ok\n')
                 if published is not None:
                     published(receipt[:36].decode('ascii'), path)
-                require(requests.readline(48) == b'unpublish ' + message[8:])
+                while True:
+                    action = requests.readline(48)
+                    if not action and restart is not None:
+                        verify()
+                        requests, replies = restart(pod, frame[10:])
+                        restart = None
+                        verify()
+                        continue
+                    if action != message:
+                        require(action == b'unpublish ' + message[8:])
+                        break
+                    verify()
+                    reply(b'ok\n')
                 # The isolated worker reserves loop0; reject even an unrelated lock.
                 loop = Path('/sys/block/loop0')
                 require(loop.is_dir() and (loop / 'size').read_text().strip() == '0')
