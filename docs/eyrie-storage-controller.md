@@ -387,6 +387,22 @@ the deleting attachment and finalizer again without enabling a target. A
 missing object, missing finalizer or changed UID requires manual reconciliation;
 none proves a safe handoff. Do not run older controllers against this ledger.
 
+## Shared file exports
+
+Use `eyrie_share.export_plan` with a cluster-pinned API, the complete
+local NFS admission list and explicit trusted worker IPv4 addresses. All
+claims in one server namespace must share an environment, server and
+security flavor. The planner checks Bound PVC and PV identities, Retain,
+quota and ZFS GUID under the ledger lock; it never allocates a dataset.
+The export UUID is stable across restart for that dataset and GUID.
+
+The caller owns the export lock and a dedicated `/run/shares` pseudoroot.
+Verify each exact dataset mount and GUID before installing the returned
+exports inside the context. Never share a bare backing directory. Preserve
+active mounts on failed planning; reconcile removals only after fencing
+clients. Installation of this module starts no server, grants no credentials
+and does not write the host export table.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
