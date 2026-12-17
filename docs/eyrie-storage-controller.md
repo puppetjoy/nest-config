@@ -26,6 +26,19 @@ admission enforcement restricts the allowed publications. Expansion also needs
 attachment listing, named PV get and patch, and named PVC status patch. No
 Secret reads, node writes or delete rights are required.
 
+## Shared files on the trusted wired LAN
+
+For new shared claims on the verified wired path to Kestrel set
+`wired_integrity: true` in the local JSON admission. This publishes NFSv4.2
+with `sec=krb5i` (authenticated and integrity protected, not encrypted).
+Verify the wired route, peer, Kerberos identity and matching export policy
+before mounting. Never use this setting on other networks. Omission preserves
+`sec=krb5p` and the existing ledger identity. Block admissions cannot opt in.
+
+The ledger pins the selection at allocation. Reconciliation and expansion
+require the exact published options. Do not flip the flag on a bound volume
+or use a fallback mount when Kerberos is unavailable.
+
 ## Wired block transport
 
 `eyrie_lio.target(iqn, storage)` binds only Kestrel's wired address

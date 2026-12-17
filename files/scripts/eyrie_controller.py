@@ -11,7 +11,7 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 
-from eyrie_provision import expand, provision, require
+from eyrie_provision import check_transport, expand, provision, require
 
 
 def allocator(environment, kind, operation, uid, size, guid):
@@ -25,14 +25,18 @@ def allocator(environment, kind, operation, uid, size, guid):
 
 
 def reconcile(directory, api, environment, driver, storage_class, namespace, claim, uid, mib,
-              *, server=None, restore=None, backend=allocator):
+              *, wired_integrity=False, server=None, restore=None, backend=allocator):
     """Reconcile a policy-selected claim. restore is an independently pinned
     (PV UID, ZFS GUID) pair for verified import, never inferred from the API.
     All attachment changes must hold the same controller lock.
     """
     require(environment in ('test', 'production'))
     kind = 'files' if server is not None else 'zvol'
-    identity = json.dumps([environment, driver, storage_class, namespace, claim, server])
+    check_transport(server, wired_integrity)
+    fields = [environment, driver, storage_class, namespace, claim, server]
+    if wired_integrity:
+        fields.append('krb5i')
+    identity = json.dumps(fields)
     args = (driver, storage_class, namespace, claim, uid)
     directory = Path(directory)
     with (directory / 'controller.lock').open('a') as lock, closing(sqlite3.connect(directory / 'claims.db')) as db:
@@ -72,12 +76,12 @@ def reconcile(directory, api, environment, driver, storage_class, namespace, cla
                 save(size, guid, pv, mib)
                 return backend(environment, kind, 'grow', uid, amount, guid)
 
-            result = expand(api, grow, *args, pv, guid, size, mib, server=server)
+            result = expand(api, grow, *args, pv, guid, size, mib, wired_integrity=wired_integrity, server=server)
             save(mib, guid, pv)
             return result
 
         binding = (pv, guid) if pv else None
-        result = provision(api, allocate, *args, size, server=server, binding=binding)
+        result = provision(api, allocate, *args, size, wired_integrity=wired_integrity, server=server, binding=binding)
         if pv is None or row is None:
             save(size, result['spec']['csi']['volumeAttributes']['guid'], result['metadata']['uid'])
         return result

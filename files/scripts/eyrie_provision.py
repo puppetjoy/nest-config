@@ -26,12 +26,18 @@ def access_policy(storage_class, server):
     return dict(accessModes=['ReadWriteMany'], volumeMode='Filesystem', storageClassName=storage_class)
 
 
-def publication(driver, volume, guid, server):
+def check_transport(server, wired_integrity):
+    require(type(wired_integrity) is bool and (not wired_integrity or server is not None))
+
+
+def publication(driver, volume, guid, server, *, wired_integrity=False):
+    check_transport(server, wired_integrity)
     attrs = dict(guid=guid)
     options = {}
     if server is not None:
         attrs.update(server=server, share=f'/{volume}-{guid}')
-        options['mountOptions'] = ['vers=4.2', 'sec=krb5p', 'hard', 'nosuid', 'nodev']
+        security = 'sec=krb5i' if wired_integrity else 'sec=krb5p'
+        options['mountOptions'] = ['vers=4.2', security, 'hard', 'nosuid', 'nodev']
     return dict(csi=dict(driver=driver, volumeHandle=volume, volumeAttributes=attrs), **options)
 
 
@@ -39,10 +45,11 @@ def check_publication(spec, source):
     require(spec['csi'] == source['csi'] and spec.get('mountOptions', []) == source.get('mountOptions', []))
 
 
-def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, server=None, binding=None):
+def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None):
     """Pass (PV UID, backend GUID) for a bound claim; this disables creation."""
     require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid))
     require(type(mib) is int and mib >= 16)
+    check_transport(server, wired_integrity)
     name = 'pvc-' + uid
     size = mib << 20
     capacity = capacity_mib(mib)
@@ -89,12 +96,12 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
     expected = old['spec']['csi']['volumeAttributes']['guid'] if old else None
     if old:
         require(isinstance(expected, str) and re.fullmatch('[1-9][0-9]{0,19}', expected))
-        check_publication(old['spec'], publication(driver, name, expected, server))
+        check_publication(old['spec'], publication(driver, name, expected, server, wired_integrity=wired_integrity))
     receipt = allocate(uid, size, expected)
     guid = receipt['guid']
     require(re.fullmatch('[1-9][0-9]{0,19}', guid) and receipt['quota'] == size)
     require(expected is None or guid == expected)
-    source = publication(driver, name, guid, server)
+    source = publication(driver, name, guid, server, wired_integrity=wired_integrity)
     if old is None:
         require(inspect() is None)
         spec = dict(access, capacity=capacity, persistentVolumeReclaimPolicy='Retain', claimRef=ref, **source)
@@ -107,7 +114,7 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
     return current
 
 
-def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid, before, after, *, server=None):
+def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid, before, after, *, wired_integrity=False, server=None):
     """Under the controller's exclusive gate, resume a volume expansion.
 
     The backend independently excludes active leases and kernel holders.
@@ -120,7 +127,7 @@ def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid
     volume = 'pvc-' + uid
     pp = '/api/v1/persistentvolumes/' + volume
     cp = f'/api/v1/namespaces/{namespace}/persistentvolumeclaims/{claim}'
-    source = publication(driver, volume, guid, server)
+    source = publication(driver, volume, guid, server, wired_integrity=wired_integrity)
     access = access_policy(storage_class, server)
 
     def state():
