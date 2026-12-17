@@ -26,6 +26,24 @@ admission enforcement restricts the allowed publications. Expansion also needs
 attachment listing, named PV get and patch, and named PVC status patch. No
 Secret reads, node writes or delete rights are required.
 
+## Wired block transport
+
+`eyrie_lio.target(iqn, storage)` binds only Kestrel's wired address
+`172.22.4.3:42460`. Use only on the trusted wired network, with the admitted
+peer and route verified before starting. Both ends require CRC32C header and
+data digests and mutual CHAP with fresh independent secrets per grant.
+Digests detect transmission errors, not malicious modification. Neither
+CHAP nor CRC32C encrypts the payload. Keep management traffic under TLS,
+credentials out of Kubernetes objects and logs, and ZFS encryption enabled.
+
+Use a unique target IQN per allocation. Hold the exclusive backstore lock
+across the entire grant. A surviving kernel session outlives a controller
+crash. Stop the old controller and block ingress before fencing the recorded
+initiator. A policy mismatch, unexpected ACL or unreadable session state
+must leave the target disabled. Never adopt the previous grant. Verify a
+flush and reconcile the pinned allocation and current VolumeAttachment
+before enabling another writer. No automatic target restore at boot.
+
 ## Worker device access
 
 On iSCSI clients, `eyrie_worker` installs private Python modules only.
