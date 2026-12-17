@@ -5,6 +5,7 @@ holds the backend lock across reconciliation. Status is not a grant. On
 restart fence orphan grants before serving requests; never infer detachment
 from an API error or a missing object. Only the backend may attest a fence.
 """
+import hashlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -88,6 +89,10 @@ class Attachment:
         return {'receipt': self.receipt.hex()}
 
     def prepare(self, api):
+        # Kubernetes csi.getAttachmentName uses the handle, driver and Node name.
+        # Only gate new grants: a legacy attachment must still be fenceable.
+        identity = (self.volume + self.driver + self.node).encode('utf-8')
+        check_state(self.name == 'csi-' + hashlib.sha256(identity).hexdigest())
         self._context()
         meta, finalizers = self._inspect(api, False, False)
         if self.finalizer not in finalizers:
