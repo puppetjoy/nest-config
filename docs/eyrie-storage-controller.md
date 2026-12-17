@@ -266,6 +266,30 @@ survive loss of both processes. It is not a substitute for target fencing.
 Treat any unexpected exit as a fault even if cleanup succeeds. No registrar,
 production kubelet path or host daemon is installed by this module.
 
+## Attachment journal
+
+For a dynamically allocated block claim, use
+`eyrie_controller.serve_attachment(directory, api, environment, storage_class,
+ticket, enable, fence)` in place of calling `ticket.serve` directly. Pin the
+original cluster, node, claim and current backend independently. Hold the
+backend lease through release. The journal only accepts the original binding,
+not a retained volume rebound to another PVC. The controller lock serializes
+ledger transitions, not application I/O.
+
+Before attempting a grant the controller commits the attachment identity to
+`claims.db` without the receipt or passwords. An outstanding row prevents
+another grant or expansion. A row with `fenced=0` means unknown, even if the
+API says detached. Stop the old controller, isolate the backend and reconcile
+it manually. Never clear the row on a timeout or after restoring an old backup.
+
+Only the exact UID returned by the backend fence permits `fenced=1`. If the
+status update lost its response, verify the original backend is still fenced,
+reacquire its lock and call `resume_release(directory, api, environment,
+storage_class, ticket)` with the same pins. No receipt is needed. It checks
+the deleting attachment and finalizer again without enabling a target. A
+missing object, missing finalizer or changed UID requires manual reconciliation;
+none proves a safe handoff. Do not run older controllers against this ledger.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
