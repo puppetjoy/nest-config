@@ -282,6 +282,24 @@ use the borrowed pin for payload I/O. Remove all mappings before returning.
 The broker acknowledges only after host cleanup. This exchange neither checks
 for orphaned consumers nor proves a target fence. No listener is installed.
 
+For an isolated kubelet use `eyrie_broker.publish` with the authenticated
+frontend's receipt, size, volume, pod UID and explicit `readonly` policy.
+Run in a dedicated private mount namespace with a root-owned device alias at
+`/opt/granted/disk` and the private kubelet tree under the working directory.
+The host must enforce write protection before login for read-only grants.
+The helper checks the kernel flag, pins the alias across the bind and yields
+only the publish path. Acknowledge publish inside the context. Return normally
+only on matching unpublish after the pod link, global map and loop lock are
+gone. The caller checks the loop lock; the helper rejects remaining paths.
+Acknowledge unpublish only after normal context exit and host confirmation.
+
+`serve_publication` runs this exchange on the ready frontend's pipes for one
+private kubelet with loop0 reserved exclusively. The initial `authorized`
+reply allows the frontend to submit the pod UID, not to access the disk.
+The broker verifies the receipt before mapping. A mismatched unpublish,
+remaining loop lock or lost host acknowledgement prevents the final reply.
+The caller bounds the entire process and fences on any uncertain exit.
+
 ## Attachment journal
 
 For a dynamically allocated block claim, use

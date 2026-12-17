@@ -76,3 +76,99 @@ def acquire(conn, receipt, size):
             os.close(fd)
     conn.sendall(b'released ' + ticket.bytes)
     require(_frame(conn, 23) == b'closed ' + ticket.bytes)
+
+
+@contextmanager
+def publish(conn, receipt, size, volume, pod, *, readonly):
+    """One serialized raw publication inside the private kubelet namespace."""
+    import ctypes
+    from pathlib import Path
+    from eyrie_mapping import publish_directory
+
+    require(type(readonly) is bool and str(uuid.UUID(pod)) == pod)
+    with open('/proc/self/mountinfo', encoding='utf-8') as mounts:
+        for line in mounts:
+            require(not any(field.startswith('shared:') for field in line.split(' - ', 1)[0].split()[6:]))
+    alias = Path('/opt/granted/disk')
+    libc = ctypes.CDLL(None, use_errno=True)
+    with acquire(conn, receipt, size) as pin, publish_directory(volume) as directory:
+        ticket = uuid.UUID(receipt[:36].decode('ascii'))
+        identity = describe(pin, ticket)
+        require(fcntl.ioctl(pin, 0x125e, bytes(4)) == struct.pack('=i', int(readonly)))  # BLKROGET
+        info = alias.lstat()
+        require(stat.S_ISBLK(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077)
+        require(info.st_rdev == os.fstat(pin).st_rdev)
+        path = directory / pod
+        name = os.fsencode(path)
+        with alias.open('rb', buffering=0) as source:
+            fd = source.fileno()
+            require(os.path.samestat(info, os.fstat(fd)) and describe(fd, ticket) == identity)
+            stub = os.open(name, os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+            try:
+                if libc.mount(f'/proc/self/fd/{fd}'.encode(), name, None, ctypes.c_ulong(4096), None):
+                    raise OSError(ctypes.get_errno(), 'bind worker device')
+                try:
+                    require(os.path.samestat(info, path.lstat()))
+                    with path.open('rb', buffering=0) as check:
+                        require(describe(check.fileno(), ticket) == identity)
+                    yield path
+                    root = Path.cwd() / 'private'
+                    for consumer in (root / 'pods' / pod / 'volumeDevices/kubernetes.io~csi' / volume,
+                                     directory.parent.parent / volume / 'dev' / pod):
+                        try:
+                            consumer.lstat()
+                        except FileNotFoundError:
+                            continue
+                        raise ValueError('worker mapping still in use')
+                finally:
+                    require(os.path.samestat(info, path.lstat()))
+                    if libc.umount2(name, 8):  # UMOUNT_NOFOLLOW
+                        raise OSError(ctypes.get_errno(), 'unbind worker device')
+            finally:
+                try:
+                    require(os.path.samestat(os.fstat(stub), path.lstat()))
+                    path.unlink()
+                finally:
+                    os.close(stub)
+
+
+def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None):
+    """Handle one externally bounded private frontend after its ready frame.
+
+    The broker authenticates the receipt before the device can be mapped.
+    A failed or incomplete exchange always requires independent fencing.
+    """
+    import re
+    from pathlib import Path
+    from eyrie_mapping import publish_directory
+
+    def reply(data):
+        require(replies.write(data) == len(data))
+        replies.flush()
+
+    frame = requests.readline(148)
+    require(re.fullmatch(rb'authorize [0-9a-f]{136}\n', frame))
+    receipt = bytes.fromhex(frame[10:-1].decode('ascii'))
+    with publish_directory(volume) as directory:
+        reply(b'authorized\n')
+        message = requests.readline(48)
+        require(re.fullmatch(rb'publish [0-9a-f-]{36}\n', message))
+        pod = message[8:-1].decode('ascii')
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
+            conn.connect(endpoint)
+            with publish(conn, receipt, size, volume, pod, readonly=readonly) as path:
+                require(path == directory / pod)
+                reply(b'ok\n')
+                if published is not None:
+                    published(receipt[:36].decode('ascii'), path)
+                require(requests.readline(48) == b'unpublish ' + message[8:])
+                # The isolated worker reserves loop0; reject even an unrelated lock.
+                loop = Path('/sys/block/loop0')
+                require(loop.is_dir() and (loop / 'size').read_text().strip() == '0')
+                try:
+                    (loop / 'loop/backing_file').lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise ValueError('worker loop still in use')
+    reply(b'ok\n')
