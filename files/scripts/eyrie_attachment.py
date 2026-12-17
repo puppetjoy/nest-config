@@ -5,6 +5,7 @@ holds the backend lock across reconciliation. Status is not a grant. On
 restart fence orphan grants before serving requests; never infer detachment
 from an API error or a missing object. Only the backend may attest a fence.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 
@@ -103,3 +104,21 @@ class Attachment:
         meta, finalizers = self._protected(api, True, False)
         remaining = [item for item in finalizers if item != self.finalizer]
         api(self.path, dict(metadata=dict(meta, finalizers=remaining)), patch=True)
+
+    @contextmanager
+    def serve(self, api, enable, fence):
+        """Serialize one grant under the caller's exclusive allocation lock.
+
+        Both callbacks must attest this exact UID. Fence even on uncertain
+        enable or publish. On any error retain protection for reconciliation;
+        do not retry enable. Normal return requires a deletion request.
+        """
+        self.prepare(api)
+        try:
+            self.publish(api, enable(self))
+            yield
+            self._protected(api, True, True)
+        finally:
+            receipt = fence(self)
+            check_state(receipt == self.uid)
+        self.release(api, receipt)
