@@ -1,4 +1,4 @@
-"""Single-session worker login inside an exclusive private open-iscsi instance."""
+"""Serialized worker logins inside an exclusive private open-iscsi instance."""
 import os
 import re
 import subprocess
@@ -13,19 +13,38 @@ SESSIONS = Path('/sys/class/iscsi_session')
 CONNECTIONS = Path('/sys/class/iscsi_connection')
 
 
-def verify(target):
-    session, = SESSIONS.glob('session*')
-    require((session / 'targetname').read_text().strip() == target)
-    connection, = CONNECTIONS.glob('connection*')
-    require(connection.name == 'connection' + session.name[7:] + ':0')
-    for name, value in [('address', '172.22.4.3'), ('port', '42460')]:
-        require((connection / name).read_text().strip() == value)
-    for name in ('header_digest', 'data_digest'):
-        require((connection / name).read_text().strip() in ('CRC32C', '1', 'on'))
+def inventory(targets, sessions=SESSIONS, connections=CONNECTIONS):
+    allowed = set(targets)
+    require(len(allowed) == len(targets))
+    result = {}
+    expected = set()
+    for session in sessions.iterdir():
+        require(re.fullmatch('session[0-9]+', session.name))
+        target = (session / 'targetname').read_text().strip()
+        require(target in allowed and target not in result)
+        require((session / 'state').read_text().strip() == 'LOGGED_IN')
+        connection = connections / ('connection' + session.name[7:] + ':0')
+        for name, value in [('address', '172.22.4.3'), ('port', '42460')]:
+            require((connection / name).read_text().strip() == value)
+        for field in ('header_digest', 'data_digest'):
+            require((connection / field).read_text().strip() in ('CRC32C', '1', 'on'))
+        expected.add(connection)
+        result[target] = (session.resolve(strict=True), session.stat().st_ino,
+                          connection.resolve(strict=True), connection.stat().st_ino)
+    require(set(connections.iterdir()) == expected and result.keys() == allowed)
+    return result
+
+
+def transition(previous, target, adding, **paths):
+    require(type(adding) is bool and (target in previous) != adding)
+    remaining = previous.keys() - {target}
+    current = inventory(remaining | ({target} if adding else set()), **paths)
+    require(all(current[t] == previous[t] for t in remaining))
+    return current
 
 
 @contextmanager
-def session(target, network):
+def session(target, network, *, peers=None):
     """Caller holds the host lock, private tmpfs database and daemon lifetime.
 
     Never adopt existing sessions. Even an unsuccessful login can leave a
@@ -33,18 +52,20 @@ def session(target, network):
     """
     require(re.fullmatch(r'iqn\.[a-z0-9.:-]{1,219}', target))
     require(type(network) is int and network >= 3)
-    require(not any(SESSIONS.iterdir()) and not any(CONNECTIONS.iterdir()))
+    if peers is None:
+        peers = {}
+    require(target not in peers and inventory(peers) == peers)
 
     def admin(*args):
         subprocess.run(['nsenter', f'--net=/proc/self/fd/{network}', 'iscsiadm',
                         '-m', 'node', '-T', target, '-p', '172.22.4.3:42460', *args],
                        pass_fds=(network,), timeout=25, check=True,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     admin('-o', 'new')
     try:
         admin('--login')
-        verify(target)
+        peers.update(transition(peers, target, True))
         for _ in range(100):
             try:
                 disk = locate(target)
@@ -62,14 +83,21 @@ def session(target, network):
         subprocess.run(['udevadm', 'wait', '--initialized=yes', '--settle',
                         '--timeout=10', '/dev/' + disk.name], check=True, timeout=12)
         require(locate(target) == disk and (disk / 'diskseq').read_text() == sequence)
-        verify(target)
+        require(inventory(peers) == peers)
         yield
     finally:
-        if any(SESSIONS.iterdir()):
-            current, = SESSIONS.glob('session*')
-            require((current / 'targetname').read_text().strip() == target)
+        # Never log out an unrelated target or accept a substituted session.
+        matching = [s for s in SESSIONS.iterdir() if (s / 'targetname').read_text().strip() == target]
+        if target in peers:
+            require(inventory(peers) == peers)
+        if matching:
+            require(len(matching) == 1)
             admin('--logout')
-        require(not any(SESSIONS.iterdir()) and not any(CONNECTIONS.iterdir()))
+        admin('-o', 'delete')
+        if target in peers:
+            transition(peers, target, False)
+            del peers[target]
+        require(inventory(peers) == peers)
 
 
 def configure(grant, passwords):
@@ -78,8 +106,7 @@ def configure(grant, passwords):
     require(re.fullmatch(r'iqn\.[a-z0-9.:-]{1,219}', host))
     require(grant.node in ('lab-eagle', 'lab-kite'))
     h = grant.node[4:]
-    a, b = passwords
-    require(a != b and all(re.fullmatch('[A-Za-z0-9+/]{16}', p) for p in (a, b)))
+    roots = {}
     mounts = Path('/proc/self/mountinfo').read_text().splitlines()
     for directory in ('/etc/iscsi', '/var/lib/iscsi'):
         entry, = [line for line in mounts if line.split()[4] == directory]
@@ -90,6 +117,7 @@ def configure(grant, passwords):
         path = Path(directory)
         require(path.resolve(strict=True) == path and not any(path.iterdir()))
         st = path.stat()
+        roots[path] = (st.st_dev, st.st_ino)
         require(st.st_uid == 0 and st.st_mode & 0o7777 == 0o700)
 
     def put(name, data):
@@ -98,7 +126,16 @@ def configure(grant, passwords):
             stream.write(data)
 
     put('initiatorname.iscsi', 'InitiatorName='+host+'\n')
-    put('iscsid.conf', f"""node.startup = manual
+
+    def stage(pair):
+        # iscsiadm copies these defaults into the next new node record.
+        # Existing records retain their own credentials until logout.
+        a, b = pair
+        require(a != b and all(re.fullmatch('[A-Za-z0-9+/]{16}', p) for p in (a, b)))
+        for path, identity in roots.items():
+            info = path.lstat()
+            require((info.st_dev, info.st_ino) == identity)
+        put('iscsid.new', f"""node.startup = manual
 node.conn[0].iscsi.HeaderDigest = CRC32C
 node.conn[0].iscsi.DataDigest = CRC32C
 node.session.auth.authmethod = CHAP
@@ -110,3 +147,7 @@ node.session.timeo.replacement_timeout = 5
 node.conn[0].timeo.login_timeout = 5
 node.session.initial_login_retry_max = 1
 """)
+        os.replace('/etc/iscsi/iscsid.new', '/etc/iscsi/iscsid.conf')
+
+    stage(passwords)
+    return stage

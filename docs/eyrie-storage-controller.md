@@ -192,8 +192,17 @@ Wait for udev initialization of the specific disk before opening it. The
 device node may exist while the kernel is still scanning partitions. A
 timeout or changed disk sequence aborts the session rather than retrying
 an exclusive open against a potentially reused device name.
-Keep the daemon alive until cleanup finishes. This is a single-volume worker
-qualification path, not a shared open-iscsi database or a kubelet plugin.
+Keep the daemon alive until cleanup finishes. Do not share the database with the host.
+
+For concurrent volumes enter `eyrie_daemon.private_daemon(grant, passwords,
+network)` once under the same host lock. On that thread, enter and leave a
+separate returned `login(grant, passwords)` context per authenticated target.
+The worker and initiator must match. Each new node record takes its own
+mutual credentials from atomically replaced tmpfs defaults. The complete
+session and connection inventory must match across transitions, including
+unchanged peer identities. Disk I/O can overlap; close each mapping before
+its logout. Unwind all contexts on failure and fence before reuse. This
+primitive does not register a plugin or recover orphaned sessions.
 
 Use `eyrie_daemon.private_session(grant, passwords, network)` to wrap both
 steps. It rejects the current network namespace and existing connections,
