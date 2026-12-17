@@ -65,6 +65,15 @@ targets automatically at boot.
 
 ## Attachment lifecycle
 
+For a new grant, use the Kubernetes v1.34.3 `getAttachmentName` convention:
+`csi-` followed by the lowercase SHA-256 hex digest of the UTF-8 volume
+handle, driver name and Kubernetes Node name concatenated without separators.
+The kubelet looks up publish context by this name. A different name fails
+before adding the finalizer or opening the target. The name is not proof of
+ownership: keep the UID and spec checks, including for legacy objects during
+fencing and release. The private block endpoint expects only `guid` in PV
+volume attributes and no injected pod information (`podInfoOnMount: false`).
+
 Hold the exclusive allocation lock around `Attachment.serve(api, enable,
 fence)`, including error recovery. Pin the binding and permitted node from
 trusted inventory. Use a separate identity with get on the named PV and PVC,
