@@ -496,7 +496,7 @@
     },
     {
       "id": 10,
-      "title": "Allocated file backups    /    Last 7 days",
+      "title": "Allocated file backups    /    Last 7 days (0 = now)",
       "type": "trend",
       "gridPos": {
         "x": 12,
@@ -564,7 +564,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "suffix: d"
+                "value": "none"
               }
             ]
           }
