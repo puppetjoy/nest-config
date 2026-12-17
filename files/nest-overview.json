@@ -7,7 +7,7 @@
   "timezone": "browser",
   "refresh": "1m",
   "time": {
-    "from": "now-24h",
+    "from": "now-7d",
     "to": "now"
   },
   "panels": [
@@ -496,7 +496,7 @@
     },
     {
       "id": 10,
-      "title": "Allocated file backups    /    Last 24 hours",
+      "title": "Allocated file backups    /    Last 7 days",
       "type": "trend",
       "gridPos": {
         "x": 12,
@@ -529,7 +529,7 @@
         "tooltip": {
           "mode": "none"
         },
-        "xField": "Hours"
+        "xField": "Days"
       },
       "fieldConfig": {
         "defaults": {
@@ -559,12 +559,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Hours"
+              "options": "Days"
             },
             "properties": [
               {
                 "id": "unit",
-                "value": "suffix: h"
+                "value": "suffix: d"
               }
             ]
           }
@@ -591,9 +591,9 @@
             "binary": {
               "left": "Offset",
               "operator": "/",
-              "right": "3600000"
+              "right": "86400000"
             },
-            "alias": "Hours",
+            "alias": "Days",
             "replaceFields": false
           }
         },
@@ -609,7 +609,8 @@
           }
         }
       ],
-      "interval": "1m"
+      "interval": "5m",
+      "maxDataPoints": 2017
     }
   ],
   "timepicker": {
