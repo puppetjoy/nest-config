@@ -42,3 +42,33 @@ def mapped_device(target, guid, size):
                 os.unlink(name)
             finally:
                 os.close(stub)
+
+
+def serve_mapping(target, guid, size, requests, replies):
+    """Handle a single trusted grant over private binary pipes in a dedicated process.
+
+    The frontend validates CSI identity and serializes requests. Any protocol
+    or I/O failure terminates this grant; the caller must fence before reuse.
+    """
+    from contextlib import ExitStack
+
+    path = os.path.abspath('device')
+    with ExitStack() as stack:
+        identity = None
+        while True:
+            action = requests.readline(11)
+            if not action:
+                return
+            require(action in (b'publish\n', b'unpublish\n'))
+            if action == b'publish\n':
+                if identity is None:
+                    device = stack.enter_context(mapped_device(target, guid, size))
+                    require(device == path)
+                    identity = os.lstat(device)
+                require(stat.S_ISBLK(identity.st_mode) and os.path.samestat(identity, os.lstat(path)))
+            else:
+                stack.close()
+                identity = None
+                require(not os.listdir('.'))
+            require(replies.write(b'ok\n') == 3)
+            replies.flush()
