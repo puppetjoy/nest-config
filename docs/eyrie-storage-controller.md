@@ -420,6 +420,28 @@ On interruption or mismatch leave the listener down, resolve the cause and
 rebuild from the complete admissions and ledger. Never use this to refresh
 an active server or infer permission to discard client recovery records.
 
+### NFS client recovery
+
+Run stock `nfsdcld` under `eyrie_tracking.tracking()` in the private server
+namespace. Mount rpc_pipefs at `/var/lib/nfs/rpc_pipefs` and bind the dedicated
+persistent recovery directory (root, 0700, on a different filesystem from
+`/run`) onto `/run/recovery`. Verify its backing storage and identity before
+entering the context. Keep the directory exclusive and stable across restarts;
+do not put it under the disposable export table or share it between servers.
+
+Only the first startup of a new server may pass `initialize=True`, with an
+empty directory. Never infer first boot from missing state. On restart the
+helper requires the existing private database, checks SQLite integrity and
+the nfs-utils version 4 recovery tables, and waits for the foreground daemon
+to open that database and watch the kernel's nfsd pipe directory. Requalify
+changes to nfs-utils, the schema or kernel watch format before rollout.
+
+Enable nfsd only after both export installation and tracker readiness. Monitor
+the yielded process along with mountd and GSS; fence serving on helper loss.
+Stop nfsd before leaving the context. Preserve the whole recovery directory
+including any journal on failure. Do not bypass a failed check by clearing
+state, shortening grace or falling back to the host tracking database.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
