@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
-"""Allocate retained ZFS capacity. Never mount, publish or destroy.
+"""Allocate retained ZFS capacity. Never publish or destroy.
+Mount file shares privately only during pre-publication create.
 Only a newly created ext4 volume can be formatted, never a retry.
 
 create <environment> <kind> <claim UID> <quota bytes>
@@ -20,6 +21,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 
 ROOT = 'roost/eyrie'
 LIMIT = 4 << 40
@@ -135,6 +137,35 @@ def ext4(name, uid, guid, size, fresh):
     verify('ext4')
 
 
+def share_root(name, guid, fresh):
+    # Never propagate this mount or change an existing allocation on replay.
+    os.unshare(os.CLONE_NEWNS)
+    run('mount', '--make-rprivate', '/')
+    path = tempfile.mkdtemp(prefix='eyrie-share-', dir='/run')
+    try:
+        mode = 'rw' if fresh else 'ro'
+        run('mount', '-t', 'zfs', '-o', mode + ',nodev,nosuid,noexec', name, path)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                require(run('findmnt', '-nro', 'FSTYPE,SOURCE,FSROOT', '-M', path).split() == ['zfs', name, '/'], 'wrong share mount')
+                require(run('zfs', 'get', '-Hp', '-o', 'value', 'guid', name) == guid, 'share replaced')
+                before = os.fstat(fd)
+                if fresh:
+                    require(before.st_uid == before.st_gid == 0 and not os.listdir(fd), 'unexpected share contents')
+                    os.fchmod(fd, 0o700)
+                    os.fchown(fd, 65534, 65534)
+                    os.fsync(fd)
+                after = os.fstat(fd)
+                require(after.st_uid == after.st_gid == 65534 and stat.S_IMODE(after.st_mode) == 0o700, 'share root ownership drift')
+            finally:
+                os.close(fd)
+        finally:
+            run('umount', path)
+    finally:
+        os.rmdir(path)
+
+
 def main(args):
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel', 'requires Kestrel root')
     require(len(args) in (5, 6), 'expected operation environment kind UID quota [GUID]')
@@ -199,6 +230,8 @@ def main(args):
             require(result['type'] == 'volume' and int(result['refreservation']) == reservation(name, size), 'reservation mismatch')
         require(committed <= LIMIT - HEADROOM and result[field] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
         receipt = {'dataset': name, 'guid': result['guid'], 'quota': int(size), 'committed': committed}
+        if kind == 'files' and op == 'create':
+            share_root(name, result['guid'], old is None)
         if kind == 'ext4':
             ext4(name, uid, result['guid'], size, old is None)
             receipt['ext4_uuid'] = uid

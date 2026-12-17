@@ -429,6 +429,37 @@ persistent recovery directory (root, 0700, on a different filesystem from
 entering the context. Keep the directory exclusive and stable across restarts;
 do not put it under the disposable export table or share it between servers.
 
+For a brand-new server only, hold exclusive ownership with the service
+stopped. After verifying the new, empty recovery directory and its pinned
+inode, use this offline bootstrap in a root Bolt script. It does not start
+a listener. Confirm that the same database reopens before enabling service.
+Never run this on a replacement for a server with existing clients; restore
+its records instead.
+
+```bash
+unshare --mount --net --pid --fork --kill-child --mount-proc --propagation private /bin/bash -eu -s -- "/var/lib/eyrie-controller/recovery" <<'INIT'
+umask 077
+mount -t tmpfs -o size=8M tmpfs /var/lib/nfs
+mkdir /var/lib/nfs/rpc_pipefs
+mount -t rpc_pipefs rpc_pipefs /var/lib/nfs/rpc_pipefs
+mount -t nfsd nfsd /proc/fs/nfsd
+mount -t tmpfs -o mode=700,size=2M tmpfs /run
+mkdir /run/recovery
+mount --bind "$1" /run/recovery
+python3 -IB - <<'PY'
+import sys
+sys.path.insert(0, '/usr/local/lib/eyrie-storage')
+from eyrie_tracking import tracking, DATABASE
+with tracking(initialize=True):
+    original = DATABASE.stat()
+with tracking():
+    if DATABASE.stat().st_ino != original.st_ino:
+        raise RuntimeError('tracker replaced')
+print('offline-tracker-reopened')
+PY
+INIT
+```
+
 Only the first startup of a new server may pass `initialize=True`, with an
 empty directory. Never infer first boot from missing state. On restart the
 helper requires the existing private database, checks SQLite integrity and
@@ -483,8 +514,12 @@ Alongside the controller inputs, supply private root-owned `idmapd.conf`,
 `/var/lib/eyrie-controller/recovery`) and `recovery_inode` (integer for that
 0700 directory). Pin the directory after independent verification. The unit
 only reopens existing tracker state. It never initializes a missing database
-or changes dataset ownership. Prepare new share roots offline as 65534:65534,
-0700, and check that the service key, worker mappings and tickets agree.
+or changes dataset ownership. Before publication, the allocator privately
+mounts a freshly created file dataset, checks its identity and empty root,
+then sets 65534:65534 and mode 0700. A repeated create mounts read-only and
+refuses ownership drift, including interrupted initialization. Inspect such
+allocations offline; never infer freshness from an empty directory. Verify
+that the service key, worker mappings and tickets agree.
 
 Each start checks the cluster identity and complete set of admitted file
 claims before replacing `/run` in the private mount namespace. It installs
