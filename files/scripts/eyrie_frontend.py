@@ -4,7 +4,7 @@ import os
 import select
 import stat
 import subprocess
-from contextlib import chdir, contextmanager
+from contextlib import ExitStack, chdir, contextmanager
 from pathlib import Path
 
 from eyrie_daemon import private_session
@@ -27,25 +27,29 @@ def exclusive():
 
 
 @contextmanager
-def frontend(binary, grant):
+def _frontend(binary, grant, root, resume=None):
     """Caller supplies a verified executable and fresh root-only working directory.
 
     Serve the grant over stdout/stdin inside this context. Bound the whole
     process externally and fence the target even if the frontend dies.
     """
-    root = Path.cwd()
     st = root.stat()
     require(st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o700)
     require(grant.node in ('lab-eagle', 'lab-kite'))
     endpoint = root / 'node.sock'
     require(not os.path.lexists(endpoint))
     env = {'h': grant.node[4:], 'target': grant.target}
-    with exclusive(), subprocess.Popen([binary, 'serve', grant.volume, grant.guid], env=env,
+    if resume:
+        env['resumePod'] = resume[0]
+    with subprocess.Popen([binary, 'serve', grant.volume, grant.guid], env=env, cwd=root,
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
         identity = None
         try:
             if child.stdout is None or child.stdin is None:
                 raise RuntimeError("missing frontend pipes")
+            if resume:
+                require(child.stdin.write(resume[1]) == 137)
+                child.stdin.flush()
             require(select.select([child.stdout], [], [], 10)[0])
             require(child.stdout.readline(7) == b'ready\n')
             identity = endpoint.lstat()
@@ -58,7 +62,14 @@ def frontend(binary, grant):
                 require(os.path.samestat(identity, endpoint.lstat()))
                 endpoint.unlink()
 
-def run_worker(binary, grant, secret, network, ready, connected):
+
+@contextmanager
+def frontend(binary, grant):
+    with exclusive(), _frontend(binary, grant, Path.cwd()) as child:
+        yield child
+
+
+def run_worker(binary, grant, secret, network, ready, connected, restarted=None):
     """Supervise one grant in a dedicated, externally bounded process.
 
     Callbacks signal socket readiness and authenticated login respectively.
@@ -80,7 +91,21 @@ def run_worker(binary, grant, secret, network, ready, connected):
             publish = publish.parent
         directory.rmdir()
 
-    with frontend(binary, grant) as child:
+    root = Path.cwd()
+    with exclusive(), ExitStack() as processes:
+        child = processes.enter_context(_frontend(binary, grant, root))
         ready(child.pid)
-        serve_grant(grant, secret, login, child.stdout, child.stdin)
+
+        def restart(pod, receipt):
+            nonlocal child
+            if restarted is None:
+                raise RuntimeError("restart disabled")
+            require(child.wait(timeout=5) < 0)
+            processes.close()
+            child = processes.enter_context(_frontend(binary, grant, root, (pod, receipt)))
+            restarted(child.pid)
+            return child.stdout, child.stdin
+
+        serve_grant(grant, secret, login, child.stdout, child.stdin,
+                    restart if restarted is not None else None)
         return child.wait(timeout=5)
