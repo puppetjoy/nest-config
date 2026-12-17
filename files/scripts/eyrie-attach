@@ -1,8 +1,10 @@
 #!/usr/bin/python3 -IBu
-"""Serve one pinned ext4 attachment. No discovery, allocation or adoption."""
+"""Serve one pinned ext4 attachment. Resolve only its named request."""
 import hashlib
 import http.client
+import json
 import os
+import re
 import signal
 import sys
 import time
@@ -13,17 +15,82 @@ from pathlib import Path
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
 from eyrie_attachment import Attachment
-from eyrie_block import DRIVER, load, private
+from eyrie_block import DRIVER, load, private, unique
 from eyrie_controller import binding, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
+
+
+def attachment_name(pin):
+    return 'csi-' + hashlib.sha256((pin.volume + DRIVER + pin.node).encode()).hexdigest()
+
+
+def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid):
+    """Require the original pending consumer and a live, single-slot registration."""
+    entry.validate()
+    pin.validate()
+    require(entry.ext4 and entry.driver == DRIVER and entry.uid == pin.claim_uid)
+    require(pin.mib <= entry.ceiling_mib)
+    require(len(pod) <= 253 and all(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)
+                                    for part in pod.split('.')))
+
+    def named(path, name, uid):
+        obj = api(path + name)
+        meta = obj['metadata']
+        require(meta['uid'] == uid and meta['name'] == name and not meta.get('deletionTimestamp'))
+        return obj
+
+    storage = '/apis/storage.k8s.io/v1/'
+    driver = named(storage + 'csidrivers/', DRIVER, driver_uid)
+    require(driver['spec'] == dict(attachRequired=True, fsGroupPolicy='File', podInfoOnMount=False,
+                                   requiresRepublish=False, seLinuxMount=False, storageCapacity=False,
+                                   volumeLifecycleModes=['Persistent']))
+    node = named('/api/v1/nodes/', pin.node, node_uid)
+    require([c['status'] for c in node['status']['conditions'] if c['type'] == 'Ready'] == ['True'])
+    obj = named(f'/api/v1/namespaces/{entry.namespace}/pods/', pod, pin.pod_uid)
+    require(obj['metadata']['namespace'] == entry.namespace and obj['spec']['nodeName'] == pin.node)
+    require(obj['status']['phase'] == 'Pending')
+    require([v['persistentVolumeClaim']['claimName'] for v in obj['spec']['volumes']
+             if 'persistentVolumeClaim' in v] == [entry.claim])
+    csi = named(storage + 'csinodes/', pin.node, csinode_uid)
+    drivers = [d for d in csi['spec']['drivers'] if d['name'] == DRIVER]
+    if not drivers:
+        return False
+    driver, = drivers
+    require(driver['nodeID'] == pin.node and driver['allocatable']['count'] == 1)
+    return True
+
+
+def pending(api, pin, registered, timeout=90):
+    """Wait only for reads, never retry a grant or adopt a protected request."""
+    deadline = time.monotonic() + timeout
+    name = attachment_name(pin)
+    while time.monotonic() < deadline:
+        if registered():
+            try:
+                obj = api(Attachment.collection + '/' + name)
+            except ApiError as error:
+                if error.status != 404:
+                    raise
+            else:
+                meta = obj['metadata']
+                require(meta['name'] == name and not meta.get('deletionTimestamp') and not meta.get('finalizers'))
+                require(obj['spec'] == dict(nodeName=pin.node, attacher=DRIVER,
+                                            source=dict(persistentVolumeName=pin.volume)))
+                status = obj.get('status', {})
+                require(status.get('attached', False) is False and not status.get('attachmentMetadata'))
+                require(not status.get('attachError') and not status.get('detachError'))
+                require(time.monotonic() < deadline)
+                return meta['uid']
+        time.sleep(1)
+    raise TimeoutError('waiting for registered attachment')
 
 
 def ticket_for(pin, grant, secret, admission, uid):
     admission.validate()
     require(admission.ext4 and admission.driver == DRIVER and admission.uid == pin.claim_uid)
     require(pin.mib <= admission.ceiling_mib)
-    name = 'csi-' + hashlib.sha256((grant.volume + DRIVER + pin.node).encode()).hexdigest()
+    name = attachment_name(pin)
     ticket = Attachment(name, uid, pin.node, DRIVER, grant.volume, pin.pv_uid,
                         admission.namespace, admission.claim, pin.claim_uid, DRIVER + '/fence',
                         pin.guid, capacity_mib(pin.mib)['storage'], ext4=True)
@@ -55,7 +122,9 @@ def run(config, state, runtime):
     pin = load(runtime)
     pin.route(controller=True)
     grant, secret = pin.grant(private(runtime, 'pair'))
-    uid = private(runtime, 'attachment').decode('ascii')
+    expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
+    registered = partial(consumer, api, pin, entry, **expected)
+    uid = pending(api, pin, registered)
     ticket, credentials = ticket_for(pin, grant, secret, entry, uid)
     storage_class = api('/apis/storage.k8s.io/v1/storageclasses/' + entry.storage_class)
     require(not storage_class['metadata'].get('deletionTimestamp'))
@@ -68,7 +137,11 @@ def run(config, state, runtime):
     root = lio.RTSRoot()
     require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
     (runtime / 'pair').unlink()  # Never replay on a service restart.
-    lifecycle = partial(serve_attachment, state, api, entry.environment, entry.storage_class, ticket)
+
+    def lifecycle(enable, fence):
+        require(registered())
+        return serve_attachment(state, api, entry.environment, entry.storage_class, ticket, enable, fence)
+
     with backstore(entry.environment, entry.uid, pin.guid, grant.size, ext4=True) as storage:
         with target(grant.target, storage) as writer:
             with serve_writer(writer, writer.generation, ticket, api, grant.initiator, credentials, lifecycle=lifecycle):
