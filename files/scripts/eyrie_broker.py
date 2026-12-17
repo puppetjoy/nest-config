@@ -82,6 +82,51 @@ def serve_raw(conn, grant, secret, network, window, *, readonly, release_timeout
     serve(conn, grant, secret, login, release_timeout=release_timeout)
 
 
+def serve_ext4(conn, grant, secret, network, window, *, readonly, release_timeout):
+    """Hand out a mountable anchor only for an independently admitted ext4 grant.
+
+    A mount needs the kernel's exclusive claim. Keep an open reference across
+    both exclusive inspections and never acknowledge a failed reacquisition.
+    """
+    import subprocess
+    from contextlib import ExitStack
+    from eyrie_daemon import private_session
+    from eyrie_device import locate, pinned_device
+    from eyrie_session import inventory
+
+    require(type(readonly) is bool and type(network) is int and network >= 3)
+    require(os.path.samefile(f'/proc/self/fd/{network}', '/proc/1/ns/net'))
+    claim = uuid.UUID(grant.volume[4:])
+    require(grant.volume == f'pvc-{claim}')
+
+    def inspect_disk(fd, disk):
+        require(os.path.samestat(os.fstat(fd), os.lstat(disk)))
+        require(fcntl.ioctl(fd, 0x125e, bytes(4)) == struct.pack('=i', readonly))
+        require(not subprocess.check_output(['lsblk', '-no', 'MOUNTPOINTS', disk], timeout=10).strip())
+        for key, expected in [('TYPE', 'ext4'), ('UUID', str(claim))]:
+            value = subprocess.check_output(['blkid', '-p', '-s', key, '-o', 'value', disk], timeout=10)
+            require(value == expected.encode() + b'\n')
+        inventory([grant.target])
+
+    @contextmanager
+    def login(credentials):
+        args = grant.target, grant.guid, grant.size
+        with private_session(grant, credentials, network), ExitStack() as stack:
+            with pinned_device(*args) as fd:
+                disk = '/dev/' + locate(grant.target).name
+                identity = describe(fd, claim)
+                inspect_disk(fd, disk)
+                anchor = stack.enter_context(open(disk, 'rb', buffering=0)).fileno()
+                require(describe(anchor, claim) == identity)
+            with window(anchor, disk):
+                yield anchor
+            with pinned_device(*args) as final:
+                require(describe(final, claim) == identity == describe(anchor, claim))
+                inspect_disk(final, disk)
+
+    serve(conn, grant, secret, login, release_timeout=release_timeout)
+
+
 @contextmanager
 def acquire(conn, receipt, size):
     """Return a borrowed pin, not the I/O path. Unmap before normal return."""
@@ -164,14 +209,112 @@ def publish(conn, receipt, size, volume, pod, *, readonly):
                     os.close(stub)
 
 
-def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None, restart=None):
+@contextmanager
+def _ext4(conn, receipt, size, volume, pod, *, readonly):
+    """Mount only an already formatted, independently admitted private grant."""
+    import subprocess
+    from pathlib import Path
+
+    claim = uuid.UUID(volume[4:])
+    require(volume == f'pvc-{claim}' and str(uuid.UUID(pod)) == pod and type(readonly) is bool)
+    root = Path.cwd()
+    require(root.stat().st_uid == 0 and stat.S_IMODE(root.stat().st_mode) == 0o700)
+    parent = root / 'private/pods' / pod / 'volumes/kubernetes.io~csi' / volume
+    require(parent.resolve(strict=True) == parent)
+    for directory in (parent, *parent.parents):
+        if directory == root:
+            break
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    path = parent / 'mount'
+    require(not os.path.lexists(path))
+    mounts = Path('/proc/self/mountinfo')
+    for line in mounts.read_text().splitlines():
+        require(not any(field.startswith('shared:') for field in line.split(' - ', 1)[0].split()[6:]))
+    alias = Path('/opt/granted/disk')
+    mode = 'ro' if readonly else 'rw'
+    options = mode + ',nodev,nosuid' + (',noload' if readonly else '')
+    with acquire(conn, receipt, size) as pin:
+        ticket = uuid.UUID(receipt[:36].decode('ascii'))
+        identity = describe(pin, ticket)
+        meta = alias.lstat()
+        require(stat.S_ISBLK(meta.st_mode) and meta.st_uid == 0 and not meta.st_mode & 0o077)
+        require(meta.st_rdev == os.fstat(pin).st_rdev)
+
+        def disk():
+            require(os.path.samestat(meta, alias.lstat()))
+            with alias.open('rb', buffering=0) as source:
+                require(describe(source.fileno(), ticket) == identity == describe(pin, ticket))
+            require(fcntl.ioctl(pin, 0x125e, bytes(4)) == struct.pack('=i', readonly))
+            require(os.pread(pin, 16, 1128) == claim.bytes)
+
+        def mounted():
+            require(path.lstat().st_dev == meta.st_rdev)
+            row, = [line.split() for line in mounts.read_text().splitlines() if line.split()[4] == str(path)]
+            require(row[3] == '/' and row[6:8] == ['-', 'ext4'])
+            require({mode, 'nodev', 'nosuid'} <= set(row[5].split(',')))
+            return row[0]
+
+        disk()
+        path.mkdir(mode=0o700)
+        stub = path.lstat()
+        subprocess.run(['mount', '-n', '-i', '--no-canonicalize', '-t', 'ext4', '-o', options, alias, path], check=True)
+        mount_id = mounted()
+
+        def verify():
+            disk()
+            require(mounted() == mount_id)
+
+        try:
+            verify()
+            yield path, verify
+        finally:
+            require(mounted() == mount_id)
+            subprocess.run(['umount', '-n', '--no-canonicalize', path], check=True)
+            require(os.path.samestat(stub, path.lstat()))
+            path.rmdir()
+        disk()
+
+
+@contextmanager
+def _raw(conn, receipt, size, volume, pod, *, readonly):
+    from pathlib import Path
+
+    with publish(conn, receipt, size, volume, pod, readonly=readonly) as path:
+        original = path.lstat()
+        ticket = uuid.UUID(receipt[:36].decode('ascii'))
+        with path.open('rb', buffering=0) as device:
+            identity = describe(device.fileno(), ticket)
+
+        def verify():
+            require(os.path.samestat(original, path.lstat()))
+            with path.open('rb', buffering=0) as device:
+                fd = device.fileno()
+                require(os.path.samestat(original, os.fstat(fd)))
+                require(describe(fd, ticket) == identity)
+                require(fcntl.ioctl(fd, 0x125e, bytes(4)) == struct.pack('=i', int(readonly)))
+                require(fcntl.ioctl(fd, 0x80081272, bytes(8)) == struct.pack('=Q', size))
+
+        yield path, verify
+        # The isolated worker reserves loop0; reject even an unrelated lock.
+        loop = Path('/sys/block/loop0')
+        require(loop.is_dir() and (loop / 'size').read_text().strip() == '0')
+        try:
+            (loop / 'loop/backing_file').lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError('worker loop still in use')
+
+
+def serve_publication(requests, replies, endpoint, volume, size, *, readonly, published=None, restart=None, filesystem=None):
     """Handle one externally bounded private frontend after its ready frame.
 
     The broker authenticates the receipt before the device can be mapped.
     A failed or incomplete exchange always requires independent fencing.
     """
     import re
-    from pathlib import Path
+    from contextlib import nullcontext
     from eyrie_mapping import publish_directory
 
     def reply(data):
@@ -181,29 +324,16 @@ def serve_publication(requests, replies, endpoint, volume, size, *, readonly, pu
     frame = requests.readline(148)
     require(re.fullmatch(rb'authorize [0-9a-f]{136}\n', frame))
     receipt = bytes.fromhex(frame[10:-1].decode('ascii'))
-    with publish_directory(volume) as directory:
+    require(filesystem in (None, 'ext4'))
+    mapper = _ext4 if filesystem else _raw
+    with (nullcontext() if filesystem else publish_directory(volume)):
         reply(b'authorized\n')
         message = requests.readline(48)
         require(re.fullmatch(rb'publish [0-9a-f-]{36}\n', message))
         pod = message[8:-1].decode('ascii')
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
             conn.connect(endpoint)
-            with publish(conn, receipt, size, volume, pod, readonly=readonly) as path:
-                require(path == directory / pod)
-                original = path.lstat()
-                ticket = uuid.UUID(receipt[:36].decode('ascii'))
-                with path.open('rb', buffering=0) as device:
-                    identity = describe(device.fileno(), ticket)
-
-                def verify():
-                    require(os.path.samestat(original, path.lstat()))
-                    with path.open('rb', buffering=0) as device:
-                        fd = device.fileno()
-                        require(os.path.samestat(original, os.fstat(fd)))
-                        require(describe(fd, ticket) == identity)
-                        require(fcntl.ioctl(fd, 0x125e, bytes(4)) == struct.pack('=i', int(readonly)))
-                        require(fcntl.ioctl(fd, 0x80081272, bytes(8)) == struct.pack('=Q', size))
-
+            with mapper(conn, receipt, size, volume, pod, readonly=readonly) as (path, verify):
                 reply(b'ok\n')
                 if published is not None:
                     published(receipt[:36].decode('ascii'), path)
@@ -220,13 +350,6 @@ def serve_publication(requests, replies, endpoint, volume, size, *, readonly, pu
                         break
                     verify()
                     reply(b'ok\n')
-                # The isolated worker reserves loop0; reject even an unrelated lock.
-                loop = Path('/sys/block/loop0')
-                require(loop.is_dir() and (loop / 'size').read_text().strip() == '0')
-                try:
-                    (loop / 'loop/backing_file').lstat()
-                except FileNotFoundError:
-                    pass
-                else:
-                    raise ValueError('worker loop still in use')
+                cleanup = path.parent
     reply(b'ok\n')
+    return cleanup

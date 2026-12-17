@@ -290,6 +290,20 @@ mounts and signatures before opening that window. Revoke access on every exit
 before the host drops the disk pin. Never use this path for filesystem volumes
 or to infer that media is safe to format.
 
+For an admitted ext4 claim, pair host `eyrie_broker.serve_ext4` with
+`eyrie_frontend.run_publication(..., filesystem='ext4')` and a matching
+mount-only frontend. Supply the same independently authorized access mode
+at both ends. Never select the format from a client request or disk probe.
+The host checks the filesystem type and claim UUID under an exclusive pin.
+It holds an open descriptor across the mount instead of the exclusive claim
+that the kernel needs to mount the disk. The private worker checks the disk
+sequence, claim UUID and access mode, mounts with `nodev,nosuid` (also
+`noload` for read-only grants), and checks the mount ID across retries and
+frontend replacement. It never formats or repairs the disk. Normal release
+requires an ordinary unmount, device window revocation and successful host
+reacquisition of the same disk exclusively. Failure requires independent
+fencing; never use lazy unmount or infer release from a dead frontend.
+
 Use `eyrie_broker.serve` for one connection on a root-only Unix seqpacket
 socket, with a fresh grant and secret. Bind the socket only into the trusted
 worker, never the application. The host session owns login, exclusive device
