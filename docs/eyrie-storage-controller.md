@@ -452,6 +452,22 @@ stopping an unidentified server. Preserve the whole recovery directory
 including any journal on failure. Do not bypass a failed check by clearing
 state, shortening grace or falling back to the host tracking database.
 
+`eyrie_nfs.generation` wraps that sequence for a single verified export set.
+The caller owns the server lock, private mount tree, GSS configuration and
+recovery bind mount. Enter only with nfsd offline. The child runs as PID 1
+under util-linux `unshare` with a private proc mount and the same network.
+It signals readiness through a pipe after checking the listener address,
+port, thread count and helper processes. This does not establish that a
+client can authenticate; check with a real mount after the grace period.
+
+Monitor the yielded process continuously. Leave the context immediately on
+exit, including during startup of other services. A normal context exit
+forwards TERM, waits for namespace teardown and verifies listener shutdown.
+An unexpected exit raises after cleanup; do not start a replacement until
+cleanup succeeds. The surrounding service manager still needs its own stop
+hook for loss of the outer process. Installing the module does not start a
+server or change host exports.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
