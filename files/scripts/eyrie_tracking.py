@@ -1,5 +1,6 @@
 """Supervise stock nfsdcld before enabling the dedicated NFS listener."""
 import os
+import select
 import sqlite3
 import stat
 import subprocess
@@ -49,6 +50,59 @@ def _ready(pid):
         except FileNotFoundError:
             continue
     return opened and watching
+
+
+def fence_listener(address, port):
+    """Outer cleanup under the same exclusive server lock, after startup has stopped."""
+    threads = Path('/proc/fs/nfsd/threads')
+    ports = threads.with_name('portlist')
+    if threads.read_text().strip() == '0' and not ports.read_text():
+        return
+    require(type(port) is int and 0 < port < 65536)
+    require(ports.read_text().split() == ['tcp', str(port)])
+    sockets = subprocess.check_output(['ss', '-Hnlt', 'sport', '=', f':{port}'], text=True, timeout=5)
+    require([line.split()[3] for line in sockets.splitlines()] == [f'{address}:{port}'])
+    threads.write_text('0\n')
+    require(threads.read_text().strip() == '0' and not ports.read_text())
+
+
+def supervise(tracker, mountd, gss, start, stop):
+    """Own one exclusive nfsd generation. Return the failed helper or None.
+
+    The caller owns all foreground helpers and must not reap or replace them
+    until return. start must synchronously enable only the verified listener.
+    """
+    threads = Path('/proc/fs/nfsd/threads')
+    ports = threads.with_name('portlist')
+    require(threads.read_text().strip() == '0' and not ports.read_text())
+    poller = select.poll()
+    names = {}
+    try:
+        for pid, name, command in ((tracker.pid, 'tracker', 'nfsdcld'), (mountd, 'mountd', 'rpc.mountd'), (gss, 'gss', 'rpc.svcgssd')):
+            fd = os.pidfd_open(pid)
+            names[fd] = name
+            poller.register(fd, select.POLLIN)
+            process = Path('/proc') / str(pid)
+            require((process / 'comm').read_text().strip() == command)
+            require((process / 'ns/net').samefile('/proc/self/ns/net'))
+            require((process / 'ns/mnt').samefile('/proc/self/ns/mnt'))
+        require(not poller.poll(0) and not stop.is_set())
+        try:
+            start()
+            expected = threads.read_text().strip()
+            require(int(expected) > 0 and ports.read_text())
+            while not stop.is_set():
+                events = poller.poll(250)
+                if events:
+                    return names[events[0][0]]
+                require(threads.read_text().strip() == expected and ports.read_text())
+        finally:
+            if threads.read_text().strip() != '0' or ports.read_text():
+                threads.write_text('0\n')
+            require(threads.read_text().strip() == '0' and not ports.read_text())
+    finally:
+        for fd in names:
+            os.close(fd)
 
 
 @contextmanager

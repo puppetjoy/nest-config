@@ -437,8 +437,18 @@ to open that database and watch the kernel's nfsd pipe directory. Requalify
 changes to nfs-utils, the schema or kernel watch format before rollout.
 
 Enable nfsd only after both export installation and tracker readiness. Monitor
-the yielded process along with mountd and GSS; fence serving on helper loss.
-Stop nfsd before leaving the context. Preserve the whole recovery directory
+the yielded process along with foreground mountd and GSS using `supervise`.
+It checks helper names and namespaces and opens pidfds before calling the
+synchronous listener startup function. Keep exclusive ownership; do not reap
+or replace the processes underneath it. A helper exit returns its name after
+stopping nfsd and checking that the port list is empty. Treat that as a
+failure, not an orderly stop. The same shutdown runs on a stop event or
+startup exception. If the supervisor itself dies, the outer service manager
+must terminate any outstanding startup command and call `fence_listener`
+under the same exclusive ownership before releasing mounts or restarting.
+It accepts an already stopped server or stops one matching TCP listener.
+If the endpoint differs, retain the mounts and investigate rather than
+stopping an unidentified server. Preserve the whole recovery directory
 including any journal on failure. Do not bypass a failed check by clearing
 state, shortening grace or falling back to the host tracking database.
 
