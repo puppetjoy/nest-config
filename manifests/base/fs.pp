@@ -31,13 +31,15 @@ class nest::base::fs {
       tag    => 'eyrie_worker',
     }
 
-    file { '/usr/local/lib/eyrie-worker/eyrie_device.py':
-      ensure => file,
-      owner  => 'root',
-      group  => 'root',
-      mode   => '0600',
-      source => 'puppet:///modules/nest/scripts/eyrie_device.py',
-      tag    => 'eyrie_worker',
+    ['device', 'mapping'].each |String $component| {
+      file { "/usr/local/lib/eyrie-worker/eyrie_${component}.py":
+        ensure => file,
+        owner  => 'root',
+        group  => 'root',
+        mode   => '0600',
+        source => "puppet:///modules/nest/scripts/eyrie_${component}.py",
+        tag    => 'eyrie_worker',
+      }
     }
 
     nest::lib::package { 'sys-block/open-iscsi':
