@@ -4,7 +4,8 @@ After=kubelet.service network-online.target
 ConditionPathExists=/usr/local/lib/eyrie-worker/node
 ConditionPathExists=/usr/local/lib/eyrie-worker/registrar
 ConditionPathExists=/run/eyrie-publish/publication.json
-ConditionPathExists=/run/eyrie-publish/pair
+ConditionPathExists=|/run/eyrie-publish/pair
+ConditionPathExists=|/run/eyrie-publish/peer
 
 [Service]
 Type=exec

@@ -425,15 +425,19 @@ def serve_publication(requests, replies, endpoint, volume, size, *, readonly, pu
     require(filesystem in (None, 'ext4'))
     require(admitted_pod is None or filesystem == 'ext4')
     from functools import partial
-    mapper = partial(_ext4, admitted_pod=admitted_pod) if filesystem else _raw
     with (nullcontext() if filesystem else publish_directory(volume)):
         reply(b'authorized\n')
         message = requests.readline(48)
         require(re.fullmatch(rb'publish [0-9a-f-]{36}\n', message))
         pod = message[8:-1].decode('ascii')
-        require(admitted_pod is None or admitted_pod == pod)
+        require(admitted_pod in (None, 'receipt', pod))
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
             conn.connect(endpoint)
+            if admitted_pod == 'receipt':
+                # The broker authenticates this path UID before returning a disk.
+                require(str(uuid.UUID(pod)) == pod)
+                conn.sendall(pod.encode('ascii'))
+            mapper = partial(_ext4, admitted_pod=pod if admitted_pod else None) if filesystem else _raw
             with mapper(conn, receipt, size, volume, pod, readonly=readonly) as (path, verify):
                 reply(b'ok\n')
                 if published is not None:
