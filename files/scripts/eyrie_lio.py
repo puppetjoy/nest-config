@@ -190,7 +190,7 @@ def target(iqn, storage):
 
 
 @contextmanager
-def serve_writer(writer, generation, attachment, api, initiator, credentials):
+def serve_writer(writer, generation, attachment, api, initiator, credentials, *, lifecycle=None):
     """Serve one pinned attachment inside the caller's locked target context.
 
     Use only trusted inventory inputs and fresh mutual credentials. A stale
@@ -226,5 +226,7 @@ def serve_writer(writer, generation, attachment, api, initiator, credentials):
         writer.revoke(active, initiator)
         return pin.uid
 
-    with attachment.serve(api, enable, fence):
+    # Managed attachments reserve and fence in the durable controller ledger.
+    context = attachment.serve(api, enable, fence) if lifecycle is None else lifecycle(enable, fence)
+    with context:
         yield

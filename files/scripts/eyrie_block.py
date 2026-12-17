@@ -1,0 +1,86 @@
+"""One externally admitted ext4 publication, shared by the two wired peers."""
+import hashlib
+import hmac
+import json
+import os
+import stat
+import subprocess
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from eyrie_grant import Grant, require
+
+
+PEERS = {'kite': '172.22.4.11', 'eagle': '172.22.4.10'}
+SERVER = '172.22.4.3'
+DRIVER = 'block.roost.eyrie'
+
+
+def private(root, name):
+    info = root.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077)
+    path = root / name
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077)
+    require(info.st_nlink == 1 and 0 < info.st_size <= 4096)
+    return path.read_bytes()
+
+
+def unique(pairs):
+    require(len(dict(pairs)) == len(pairs))
+    return dict(pairs)
+
+
+@dataclass(frozen=True)
+class Publication:
+    node: str
+    claim_uid: str
+    pv_uid: str
+    pod_uid: str
+    guid: str
+    mib: int
+
+    def validate(self):
+        require(self.node in PEERS)
+        for value in (self.claim_uid, self.pv_uid, self.pod_uid):
+            require(type(value) is str and str(uuid.UUID(value)) == value)
+        require(type(self.mib) is int and 16 <= self.mib < 2**43)
+        require(type(self.guid) is str and self.guid.isascii() and self.guid.isdecimal())
+        require(0 < int(self.guid) < 2**64 and str(int(self.guid)) == self.guid)
+
+    @property
+    def volume(self):
+        return 'pvc-' + self.claim_uid
+
+    @property
+    def target(self):
+        return 'iqn.2026-12.me.joyfullee:dc179:' + self.volume
+
+    @property
+    def size(self):
+        return self.mib << 20
+
+    def grant(self, key):
+        self.validate()
+        require(type(key) is bytes and len(key) == 32)
+        context = json.dumps(['roost-ext4-v1', self.node, self.claim_uid, self.pv_uid,
+                              self.pod_uid, self.guid, self.mib], separators=(',', ':')).encode()
+        secret = hmac.digest(key, context, 'sha256')
+        ident = hashlib.sha256(secret).hexdigest()
+        prefix = 'iqn.2026-12.me.joyfullee:'
+        return Grant(ident[:32], self.node, prefix + self.node + '-' + ident[:24],
+                     self.target, self.volume, self.guid, self.size), secret
+
+    def route(self, *, controller):
+        require(os.uname().nodename.split('.')[0] == ('kestrel' if controller else self.node))
+        peer = PEERS[self.node]
+        dest, device, source = (peer, 'br0', SERVER) if controller else (SERVER, 'end0', peer)
+        row, = json.loads(subprocess.check_output(['ip', '-j', 'route', 'get', dest], timeout=5))
+        require((row['dst'], row['dev'], row['prefsrc']) == (dest, device, source) and 'gateway' not in row)
+
+
+def load(root):
+    pin = Publication(**json.loads(private(root, 'publication.json'), object_pairs_hook=unique))
+    pin.validate()
+    return pin

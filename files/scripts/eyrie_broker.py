@@ -38,7 +38,8 @@ def describe(fd, ticket):
 def serve(conn, grant, secret, session, *, release_timeout):
     """The caller owns the one-shot listener, session cleanup and target fence."""
     _peer(conn)
-    require(type(release_timeout) is int and release_timeout > 0)
+    # Managed mounts follow kubelet unpublish, not a lab wall-clock deadline.
+    require(release_timeout is None or type(release_timeout) is int and release_timeout > 0)
     uid, credentials = grant.accept(secret, _frame(conn, 68))
     ticket = uuid.UUID(uid)
     with session(credentials) as fd:

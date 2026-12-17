@@ -1,0 +1,162 @@
+#!/usr/bin/python3 -IBu
+"""One host kubelet endpoint with a private open-iscsi database and daemon."""
+import os
+import json
+from dataclasses import asdict
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+LIB = Path('/usr/local/lib/eyrie-worker')
+sys.path.insert(0, str(LIB))
+from eyrie_block import DRIVER, Publication, load, private
+from eyrie_broker import require, serve_ext4
+from eyrie_frontend import exclusive, router, run_publication
+from eyrie_session import inventory
+
+INPUT = Path('/run/eyrie-publish')
+ROOT = Path('/run/eyrie-csi')
+DEVICE = Path('/dev/eyrie-granted')
+PLUGIN = Path('/var/lib/kubelet/plugins') / DRIVER
+REGISTRY = Path('/var/lib/kubelet/plugins_registry')
+NAME = DRIVER + '-reg.sock'
+
+
+def owned(path):
+    info = path.lstat()
+    require(stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077 and info.st_nlink == 1)
+    return info
+
+
+@contextmanager
+def register():
+    for path in (PLUGIN.parent, REGISTRY):
+        for parent in (path, *path.parents):
+            info = parent.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    endpoint = ROOT / 'node.sock'
+    owned(endpoint)
+    source, link = PLUGIN / NAME, REGISTRY / NAME
+    PLUGIN.mkdir(mode=0o700)
+    args = [LIB / 'registrar', '--csi-address=' + str(endpoint), '--plugin-registration-path=' + str(PLUGIN),
+            '--kubelet-registration-path=' + str(endpoint)]
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL) as child:
+        original = None
+        try:
+            for _ in range(100):
+                require(child.poll() is None)
+                if source.exists():
+                    break
+                time.sleep(.1)
+            original = owned(source)
+            os.link(source, link, follow_symlinks=False)
+            try:
+                require(os.path.samestat(original, link.lstat()))
+                yield child
+                require(child.poll() is None)
+            finally:
+                require(os.path.samestat(original, link.lstat()))
+                link.unlink()
+        finally:
+            child.terminate()
+            child.wait(timeout=10)
+            if original and os.path.lexists(source):
+                require(os.path.samestat(original, owned(source)))
+                source.unlink()
+            PLUGIN.rmdir()
+
+
+@contextmanager
+def window(volume, fd, disk):
+    info = DEVICE.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700)
+    require(not any(DEVICE.iterdir()) and os.path.samestat(os.fstat(fd), os.lstat(disk)))
+    path = DEVICE / volume
+    os.mknod(path, stat.S_IFBLK | 0o600, os.fstat(fd).st_rdev)
+    original = path.lstat()
+    try:
+        yield
+    finally:
+        require(os.path.samestat(original, path.lstat()))
+        path.unlink()
+
+
+def broker(network, expected):
+    require(not os.path.samefile('/proc/self/ns/mnt', '/proc/1/ns/mnt'))
+    require(not os.path.samefile('/proc/self/ns/net', '/proc/1/ns/net'))
+    require(os.path.samefile(f'/proc/self/fd/{network}', '/proc/1/ns/net'))
+    subprocess.run(['ip', 'link', 'set', 'lo', 'up'], check=True)
+    for path in ('/etc/iscsi', '/var/lib/iscsi'):
+        require(Path(path).resolve(strict=True) == Path(path))
+        subprocess.run(['mount', '-t', 'tmpfs', '-o', 'mode=0700,size=2M,nodev,nosuid,noexec', 'tmpfs', path], check=True)
+    pin = load(INPUT)
+    require(pin == expected)
+    grant, secret = pin.grant(private(INPUT, 'pair'))
+    (INPUT / 'pair').unlink()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        listener.bind('grant.sock')
+        listener.listen(1)
+        with listener.accept()[0] as conn:
+            serve_ext4(conn, grant, secret, network, lambda fd, disk: window(grant.volume, fd, disk),
+                       readonly=False, release_timeout=None)
+    inventory([])
+
+
+def run():
+    pin = load(INPUT)
+    pin.route(controller=False)
+    # The router uses only nonsecret identity fields. Only the broker reads the key.
+    grant = pin
+    with exclusive(), ExitStack() as stack:
+        inventory([])
+        require(subprocess.run(['pgrep', '-x', 'iscsid'], stdout=subprocess.DEVNULL).returncode == 1)
+        for unit in ('iscsid.socket', 'iscsid.service'):
+            require(subprocess.run(['systemctl', 'is-active', unit], capture_output=True).stdout == b'inactive\n')
+        DEVICE.mkdir(mode=0o700)
+        stack.callback(DEVICE.rmdir)
+        route = stack.enter_context(router(LIB / 'node', [grant], host=True))
+        with open('/proc/self/ns/net', 'rb') as net:
+            fd = net.fileno()
+            args = ['unshare', '--mount', '--net', '--fork', '--kill-child', '--propagation', 'private',
+                    LIB / 'eyrie-publish', str(fd), json.dumps(asdict(pin))]
+            child = stack.enter_context(subprocess.Popen(args, pass_fds=(fd,), stdin=subprocess.DEVNULL))
+            stack.callback(child.kill)
+        for _ in range(100):
+            require(child.poll() is None)
+            if Path('grant.sock').exists():
+                break
+            time.sleep(.1)
+        owned(Path('grant.sock'))
+
+        def ready(_pid):
+            require(child.poll() is None and route.poll() is None)
+            stack.enter_context(register())
+            print('Registered', pin.node, grant.volume, flush=True)
+
+        run_publication(LIB / 'node', grant, str(ROOT / 'grant.sock'), readonly=False, ready=ready,
+                        filesystem='ext4', routed=True, admitted_pod=pin.pod_uid)
+        require(child.wait(timeout=30) == 0)
+        inventory([])
+        print('Unpublished', grant.volume, flush=True)
+
+
+def stop(*_):
+    raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        require(Path.cwd() == ROOT)
+        if len(sys.argv) == 1:
+            run()
+        else:
+            broker(int(sys.argv[1]), Publication(**json.loads(sys.argv[2])))
+    except Exception as error:
+        raise SystemExit(type(error).__name__) from None

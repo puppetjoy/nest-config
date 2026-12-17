@@ -31,7 +31,21 @@ class nest::base::fs {
       tag    => 'eyrie_worker',
     }
 
-    ['device', 'grant', 'mapping', 'session', 'daemon', 'frontend', 'broker'].each |String $component| {
+    file { '/usr/local/lib/eyrie-worker/eyrie-publish':
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0700',
+      source => 'puppet:///modules/nest/scripts/eyrie-publish',
+      tag    => 'eyrie_worker',
+    }
+
+    systemd::unit_file { 'eyrie-publish.service':
+      source => 'puppet:///modules/nest/scripts/eyrie-publish.service',
+      tag    => 'eyrie_worker',
+    }
+
+    ['device', 'grant', 'mapping', 'session', 'daemon', 'frontend', 'block', 'broker'].each |String $component| {
       file { "/usr/local/lib/eyrie-worker/eyrie_${component}.py":
         ensure => file,
         owner  => 'root',

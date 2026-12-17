@@ -1,0 +1,15 @@
+[Unit]
+Description=Eyrie retained ext4 storage session
+After=network-online.target eyrie-storage.service
+ConditionPathIsMountPoint=/var/lib/eyrie-controller
+ConditionPathExists=/run/eyrie-attach/attachment
+ConditionPathExists=/run/eyrie-attach/publication.json
+ConditionPathExists=/run/eyrie-attach/pair
+
+[Service]
+Type=exec
+UMask=0077
+LimitCORE=0
+KillMode=mixed
+TimeoutStopSec=60s
+ExecStart=/usr/local/sbin/eyrie-attach

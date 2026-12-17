@@ -84,6 +84,41 @@ its absence is not a fence receipt. Reconcile the pinned allocation, data
 and current VolumeAttachment before enabling another writer. Never restore
 targets automatically at boot.
 
+## Static ext4 session services
+
+`eyrie-publish.service` on one worker and `eyrie-attach.service` on Kestrel
+serve one admitted pod and one retained volume at a time. Neither starts at
+boot or retries a grant. Installation supplies no admission, credentials or
+Go executables. Before starting, verify the Stage1 `node` (ext4 endpoint)
+and `registrar` binaries in `/usr/local/lib/eyrie-worker` against the build
+receipt. Use the host mount namespace for the frontend. Only the broker
+unshares mount and network namespaces and creates tmpfs initiator databases.
+Do not use a systemd mount sandbox for the entire worker service.
+
+1. Verify the route, both host identities, empty target and session state,
+   protected services and the original encrypted ledger mounted directly at
+   `/var/lib/eyrie-controller`. Configure the controller as above with just
+   the admitted ext4 claim and the **attacher** permissions below, not PV
+   creation. Check the pod's node assignment, UID and claim independently.
+2. Prepare root-only directories `/run/eyrie-publish` on the worker and
+   `/run/eyrie-attach` on Kestrel. In both, `publication.json` contains only
+   `node`, `claim_uid`, `pv_uid`, `pod_uid`, decimal string `guid` and integer
+   `mib`. Supply the same fresh 32 random bytes as `pair` to both via a
+   protected channel. Use regular files with mode 0600, never arguments or
+   Kubernetes objects. Both ends consume the file before serving. Never
+   replace inputs during a session or reuse a key after an error.
+3. Start the worker first. Verify CSINode registration and the expected
+   pending VolumeAttachment. On Kestrel write the independently verified
+   StorageClass and VolumeAttachment UIDs to `class` and `attachment`,
+   respectively, without trailing newlines. Start the target service.
+   Check attached status, the mounted filesystem and actual application I/O.
+4. Keep token rotation working while mounted. Read outages do not release
+   a writer. Stop the pod normally and wait for unpublish, logout, deletion
+   request, fence and release. Verify both services exited successfully,
+   registration disappeared and the ledger, mounts and kernel sessions
+   cleared. Remove residual inputs only after reconciliation. Stopping a
+   service is not a safe substitute for unmounting a live filesystem.
+
 ## Attachment lifecycle
 
 For a new grant, use the Kubernetes v1.34.3 `getAttachmentName` convention:
@@ -113,6 +148,24 @@ Do not re-enable an uncertain grant. With a verified fence and deletion
 pending, call `release` against the original UID. If protection is missing,
 reconcile under the lock rather than recreating the attachment. Process
 death can bypass cleanup; the startup fencing rule still applies.
+
+Before accepting host publish requests, create `/dev/eyrie-granted` as a
+root-owned directory with mode `0700` visible to both the frontend and the
+broker. The frontend validates the directory before requesting a login.
+Create only the pinned device alias inside the grant window and remove it
+on release. Remove the empty directory after the last worker exits.
+
+Keep the per-volume CSI socket available through teardown, even if login
+never started. Kubelet treats an unavailable publish RPC as an uncertain
+mount and retries unpublish with backoff. A registered router alone cannot
+answer that call. Before acknowledging a never-mounted volume on recovery,
+verify the exact terminating pod UID, volume handle and GUID, absence of a
+mount and session, and the backend fence. Restore only that pod's endpoint
+with publication disabled. Wait for kubelet to remove the pod directory and
+clear `volumesInUse`; do not force-delete the pod or strip the finalizer.
+When the original attachment is deleting and its ledger row is fenced, use
+`resume_release` under the allocation lock. Verify that the ledger row,
+attachment and node reference all disappear before admitting another writer.
 
 For LIO, use `eyrie_lio.serve_writer(writer, generation, attachment, api,
 initiator, credentials)` within `backstore` and `target`. Supply the admitted
