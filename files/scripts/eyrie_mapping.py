@@ -72,3 +72,31 @@ def serve_mapping(target, guid, size, requests, replies):
                 require(not os.listdir('.'))
             require(replies.write(b'ok\n') == 3)
             replies.flush()
+
+
+def serve_grant(grant, secret, login, requests, replies):
+    """Authenticate one CSI frontend before starting its private session.
+
+    The trusted login context must check the session and negotiated digests,
+    clean up partial logins and log out after unmapping. Its caller owns the
+    timeout and must quarantine any uncertain exit pending target fencing.
+    """
+    import re
+
+    for _ in range(3):
+        frame = requests.readline(148)
+        if not frame:
+            return
+        require(re.fullmatch(rb'authorize [0-9a-f]{136}\n', frame))
+        try:
+            uid, passwords = grant.accept(secret, bytes.fromhex(frame[10:-1].decode('ascii')))
+        except ValueError:
+            require(replies.write(b'deny\n') == 5)
+            replies.flush()
+            continue
+        with login(uid, passwords):
+            require(replies.write(b'authorized\n') == 11)
+            replies.flush()
+            serve_mapping(grant.target, grant.guid, grant.size, requests, replies)
+        return
+    raise ValueError('attachment authorization attempts exhausted')

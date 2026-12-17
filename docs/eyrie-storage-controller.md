@@ -160,6 +160,16 @@ An attachment without a receipt supplies no context and cannot satisfy this
 worker contract. After fencing, detach clears the context when setting
 `attached: false`; never depend on receipt deletion for revocation.
 
+Use `serve_grant` in a dedicated worker process with private binary pipes.
+Forward the first NodePublish receipt as `authorize <hex>` followed by LF.
+A bad tag returns `deny` without invoking login. Three denials, malformed
+framing or an I/O failure end the exchange. The login context receives the
+verified UID and passwords; it must verify the session and both CRC32C
+settings before yielding in the private mapping directory. Only then does
+`authorized` permit mapping commands. Pin the same context for retries.
+On frontend EOF, unmap before logout. Bound the process lifetime externally
+and fence on any uncertain cleanup before granting another writer.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
