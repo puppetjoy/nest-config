@@ -528,6 +528,39 @@ does not follow policy edits live. Coordinate a new generation for changes;
 verify client authentication, data and lock recovery separately. No API
 polling or cluster DNS is needed to sustain an existing generation.
 
+### Worker NFS credentials
+
+The worker keytab alone handles root and machine upcalls, not application
+UIDs. For each explicitly admitted nonroot UID, `eyrie-nfs-tickets` publishes
+only a ticket to the configured NFS service. Pass the worker principal,
+server principal and decimal UIDs as separate arguments. Both principals
+must belong to the same dedicated realm. Keep `nfs.keytab` in the private
+systemd credentials directory. Never copy it or the ticket caches into pods.
+
+Run the helper and foreground `rpc.gssd` in the **same** private mount
+namespace with a fresh root-owned 0755 tmpfs on `/tmp`. Separate systemd
+pre-start commands do not share that mount. The non-secret Kerberos config
+must remain readable after gssd drops privileges. Use the default FILE
+cache name `/tmp/krb5cc_<uid>`: scanning an alternate directory can reject
+a service-only cache as missing a TGT. Refresh before expiration; replacing
+a cache does not revoke active GSS contexts. Keep the previous ticket on
+issuance failure and alert before expiry. Never fall back to AUTH_SYS.
+
+`eyrie-nfs-client.service` is static. Installation supplies no configuration
+or key. Before activation verify no other gssd or system keytab is in use;
+do not stop a competing service to make room. In `/etc/eyrie-worker`, use
+root-only `nfs.keytab` and `nfs.env` (WORKER_PRINCIPAL, SERVER_PRINCIPAL,
+space-separated WORKLOAD_UIDS). Use a traversable directory for the public
+`krb5.conf`, with the dedicated realm, explicit KDC and DNS discovery off.
+Allow at least two refresh intervals per ticket (default refresh 30 minutes).
+Check actual GSS upcalls before scheduling: active means the supervisor
+started, not that the KDC issued tickets or the mount succeeded.
+
+These are worker identities, not per-user authorization. The server maps
+all approved access to the share owner. Enforce pod isolation by controlling
+which shares are mounted, including access by privileged workloads. Check
+actual application UIDs and avoid recursive fsGroup ownership changes.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.

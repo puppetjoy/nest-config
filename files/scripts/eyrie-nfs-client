@@ -1,0 +1,28 @@
+#!/bin/bash
+# systemd owns the entire cgroup and the private ticket filesystem.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset KRB5CCNAME
+export KRB5_KTNAME="FILE:${CREDENTIALS_DIRECTORY:?}/nfs.keytab"
+issuer=${0%/*}/eyrie-nfs-tickets
+interval=${REFRESH_SECONDS:-1800}
+[[ $interval =~ ^[1-9][0-9]{0,3}$ && $interval -ge 10 && $interval -le 3600 ]]
+mountpoint -q /var/lib/nfs/rpc_pipefs
+"$issuer" "$@"
+rpc.gssd -f -d /tmp -k "$CREDENTIALS_DIRECTORY/nfs.keytab" -p /var/lib/nfs/rpc_pipefs &
+client=$!
+delay=$interval
+while true; do
+  sleep "$delay" &
+  timer=$!
+  wait -n -p finished "$client" "$timer"
+  [[ $finished == "$timer" ]]
+  # Keep a functioning client and existing tickets through short KDC outages.
+  if timeout -k 5 30 "$issuer" "$@"; then
+    delay=$interval
+  else
+    echo 'NFS ticket refresh failed; retrying in 10 seconds' >&2
+    delay=10
+  fi
+done

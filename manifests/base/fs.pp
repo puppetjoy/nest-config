@@ -42,6 +42,25 @@ class nest::base::fs {
       }
     }
 
+    if $nfs_gss {
+      # The typed manage_unit interface lacks LoadCredential and TemporaryFileSystem.
+      systemd::unit_file { 'eyrie-nfs-client.service':
+        source => 'puppet:///modules/nest/scripts/eyrie-nfs-client.service',
+        tag    => 'eyrie_worker',
+      }
+
+      ['eyrie-nfs-tickets', 'eyrie-nfs-client'].each |String $program| {
+        file { "/usr/local/lib/eyrie-worker/${program}":
+          ensure => file,
+          owner  => 'root',
+          group  => 'root',
+          mode   => '0700',
+          source => "puppet:///modules/nest/scripts/${program}",
+          tag    => 'eyrie_worker',
+        }
+      }
+    }
+
     nest::lib::package { 'sys-block/open-iscsi':
       ensure => installed,
       use    => 'tcp',
