@@ -69,6 +69,54 @@ def frontend(binary, grant):
         yield child
 
 
+def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=None, restarted=None):
+    """Supervise a private kubelet frontend without access to login secrets.
+
+    The host broker owns the host lock, login and device window. The caller
+    supplies a private root, a verified binary and an external lifetime bound.
+    Only a signal death during publication permits a single replacement.
+    """
+    from eyrie_broker import serve_publication
+
+    require(type(readonly) is bool and os.path.isabs(endpoint))
+    with _supervise(binary, grant, ready, restarted) as (child, restart, _):
+        import time
+        directory = Path.cwd() / 'private/plugins/kubernetes.io/csi/volumeDevices/publish' / grant.volume
+        serve_publication(child.stdout, child.stdin, endpoint, grant.volume, grant.size,
+                          readonly=readonly, published=published, restart=restart)
+        # Keep gRPC available for unpublish retries until kubelet removes its directory.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                directory.lstat()
+            except FileNotFoundError:
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError('private kubelet has not removed the publish directory')
+            time.sleep(0.1)
+
+
+@contextmanager
+def _supervise(binary, grant, ready, restarted):
+    root = Path.cwd()
+    with ExitStack() as processes:
+        child = processes.enter_context(_frontend(binary, grant, root))
+        if ready is not None:
+            ready(child.pid)
+
+        def restart(pod, receipt):
+            nonlocal child
+            if restarted is None:
+                raise RuntimeError("restart disabled")
+            require(child.wait(timeout=5) < 0)
+            processes.close()
+            child = processes.enter_context(_frontend(binary, grant, root, (pod, receipt)))
+            restarted(child.pid)
+            return child.stdout, child.stdin
+
+        yield child, restart if restarted is not None else None, lambda: child.wait(timeout=5)
+
+
 def run_worker(binary, grant, secret, network, ready, connected, restarted=None):
     """Supervise one grant in a dedicated, externally bounded process.
 
@@ -122,21 +170,6 @@ def _run_locked(binary, grant, secret, network, ready, connected, restarted):
             publish = publish.parent
         directory.rmdir()
 
-    root = Path.cwd()
-    with ExitStack() as processes:
-        child = processes.enter_context(_frontend(binary, grant, root))
-        ready(child.pid)
-
-        def restart(pod, receipt):
-            nonlocal child
-            if restarted is None:
-                raise RuntimeError("restart disabled")
-            require(child.wait(timeout=5) < 0)
-            processes.close()
-            child = processes.enter_context(_frontend(binary, grant, root, (pod, receipt)))
-            restarted(child.pid)
-            return child.stdout, child.stdin
-
-        serve_grant(grant, secret, login, child.stdout, child.stdin,
-                    restart if restarted is not None else None)
-        return child.wait(timeout=5)
+    with _supervise(binary, grant, ready, restarted) as (child, restart, wait):
+        serve_grant(grant, secret, login, child.stdout, child.stdin, restart)
+        return wait()

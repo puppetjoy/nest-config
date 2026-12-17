@@ -303,8 +303,16 @@ replace a dead frontend once. It must reap the old child, check its socket
 identity, restore the same pod and receipt via private pipes, and return the
 new ready request and reply streams. Never restart the broker from that
 receipt or use it to infer that an abandoned session has been fenced.
-A mismatched unpublish,
-remaining loop lock or lost host acknowledgement prevents the final reply.
+A mismatched unpublish, remaining loop lock or lost host acknowledgement
+prevents the final reply.
+
+Use `eyrie_frontend.run_publication` inside the isolated kubelet namespace
+with a pinned executable and an absolute path to the private broker socket.
+The host broker must hold the host worker lock outside that namespace.
+The optional `restarted` callback enables one replacement after signal death
+and receives only its PID. The supervisor keeps the receipt in private pipes
+and memory. Verify kubelet teardown and attachment deletion independently;
+a local pipe acknowledgement does not prove delivery of the gRPC response.
 The caller bounds the entire process and fences on any uncertain exit.
 
 ## Attachment journal
