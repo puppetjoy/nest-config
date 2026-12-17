@@ -268,6 +268,13 @@ production kubelet path or host daemon is installed by this module.
 
 ## Private worker device handoff
 
+For signature-free raw volumes use `eyrie_broker.serve_raw` under the host
+lock with the original host network descriptor, independently pinned read-only
+flag and a trusted device window context manager. It checks the kernel mode,
+mounts and signatures before opening that window. Revoke access on every exit
+before the host drops the disk pin. Never use this path for filesystem volumes
+or to infer that media is safe to format.
+
 Use `eyrie_broker.serve` for one connection on a root-only Unix seqpacket
 socket, with a fresh grant and secret. Bind the socket only into the trusted
 worker, never the application. The host session owns login, exclusive device
