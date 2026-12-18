@@ -144,24 +144,29 @@ def run_publication(binary, grant, endpoint, *, readonly, ready=None, published=
     supplies a private root, a verified binary and an external lifetime bound.
     Only a signal death during publication permits a single replacement.
     """
-    from eyrie_broker import serve_publication
-
     require(type(readonly) is bool and os.path.isabs(endpoint))
     require(type(routed) is bool and (not routed or filesystem == 'ext4'))
     with _supervise(binary, grant, ready, restarted, routed=routed, readonly=readonly, admitted_pod=admitted_pod) as (child, restart, _):
-        import time
-        directory = serve_publication(child.stdout, child.stdin, endpoint, grant.volume, grant.size,
-                                      readonly=readonly, published=published, restart=restart, filesystem=filesystem, admitted_pod=admitted_pod)
-        # Keep gRPC available for unpublish retries until kubelet removes its directory.
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                directory.lstat()
-            except FileNotFoundError:
-                break
-            if time.monotonic() >= deadline:
-                raise TimeoutError('kubelet has not removed the publish directory')
-            time.sleep(0.1)
+        finish_publication(child, grant, endpoint, readonly=readonly, published=published, restart=restart,
+                           filesystem=filesystem, admitted_pod=admitted_pod)
+
+
+def finish_publication(child, grant, endpoint, *, readonly, published=None, restart=None, filesystem=None, admitted_pod=None):
+    """Serve a ready frontend until kubelet finishes removing the publication."""
+    from eyrie_broker import serve_publication
+    import time
+    directory = serve_publication(child.stdout, child.stdin, endpoint, grant.volume, grant.size,
+                                  readonly=readonly, published=published, restart=restart, filesystem=filesystem, admitted_pod=admitted_pod)
+    # Keep gRPC available for unpublish retries until kubelet removes its directory.
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError('kubelet has not removed the publish directory')
+        time.sleep(0.1)
 
 
 @contextmanager
