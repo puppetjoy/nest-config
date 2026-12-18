@@ -10,6 +10,8 @@ nest::classes:
   - 'nest::tool::bolt'
   - 'nest::tool::pdk'
 
+nest::service::kubernetes::kubelet_serving_generation: '2eb72eebaa213a7b3ca10e07cf435221'
+
 nest::bird_role: worker
 nest::distcc_server: true
 nest::dvorak: true

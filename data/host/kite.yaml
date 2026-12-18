@@ -3,6 +3,8 @@ nest::classes:
   - 'nest::service::eyrie_egress'
   - 'nest::service::kubernetes'
 
+nest::service::kubernetes::kubelet_serving_generation: '21ac90272ea763ef5f4e56891df70cdf'
+
 nest::bird_role: worker
 nest::external_interfaces: ['end0']
 nest::wifi: false
