@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -IBu
 """One host kubelet endpoint with a private open-iscsi database and daemon."""
 import os
+import itertools
 import json
 from dataclasses import asdict, replace
 import select
@@ -146,6 +147,8 @@ def sessions(pins):
         return 1
     require(all(pin.pod_uid == 'receipt' for pin in pins))
     value = private(INPUT, 'sessions')
+    if value == b'until-drain':
+        return None
     require(value.isdigit() and len(value) <= 2 and 1 <= int(value) <= 64)
     return int(value)
 
@@ -184,10 +187,14 @@ def run():
             require(subprocess.run(['systemctl', 'is-active', unit], capture_output=True).stdout == b'inactive\n')
         DEVICE.mkdir(mode=0o700)
         stack.callback(DEVICE.rmdir)
-        route = stack.enter_context(router(LIB / 'node', pins, host=True))
         count = sessions(pins)
+        if count is None:
+            (INPUT / 'started').touch(mode=0o600, exist_ok=False)
+        else:
+            require(not os.path.lexists(INPUT / 'started'))
+        route = stack.enter_context(router(LIB / 'node', pins, host=True))
         registrar = stack.enter_context(register())
-        for _ in range(count):
+        for _ in itertools.count() if count is None else range(count):
             require(pins == [pin for _, pin in candidates()] and sessions(pins) == count)
             require(not any(DEVICE.iterdir()) and not os.path.lexists('grant.sock'))
             with ExitStack() as cycle:
