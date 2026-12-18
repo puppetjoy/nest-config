@@ -19,6 +19,21 @@ number `ceiling_mib`. Set `server` only for shared files. Recreating a claim
 requires a new admission. Removing an admission does not revoke a grant or
 release storage.
 
+For a claim that does not exist yet, set `uid` to `first` and supply
+`namespace_uid` and `class_uid` from independent reads. Grant get on the
+named namespace as well. Only use this in a namespace where trusted writers
+control PVC creation: anyone able to create the named claim can occupy the
+slot. No wildcard or PVC list permission is needed. A sweep can start before
+creation; missing claims report errors and retry on the next pass.
+
+The first eligible Pending claim reserves its namespace/name, policy and UID
+in `claims.db` before allocation. The slot survives a failed allocation and
+rejects replacement UIDs and policy changes, even after restart. It cannot
+adopt a bound volume or reuse a name from the claims ledger. Investigate a
+rejected slot offline; use a new name or an independently validated exact
+UID admission. Never reset the ledger to retry or start with an empty one
+after recovery. Keep the admissions table with the rest of the database.
+
 Grant read access to kube-system namespace metadata, named claims and storage
 classes, and PV listing. Creating PVs requires cluster-wide create permission;
 RBAC cannot constrain that verb to a resource name. Do not grant it until
