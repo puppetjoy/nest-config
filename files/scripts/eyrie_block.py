@@ -27,6 +27,13 @@ def private(root, name):
     return path.read_bytes()
 
 
+def draining(root):
+    if not os.path.lexists(root / 'drain'):
+        return False
+    require(private(root, 'drain') == b'1')
+    return True
+
+
 def unique(pairs):
     require(len(dict(pairs)) == len(pairs))
     return dict(pairs)

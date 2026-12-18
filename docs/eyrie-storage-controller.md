@@ -235,6 +235,18 @@ checks, publication and removal waits remain serialized, so a slow API can
 delay the other slot. An admission or release failure stops new grants but
 leaves existing writers under supervision. Reconcile before restarting.
 
+For uneven placement, budget each worker for the maximum number of grants
+it might receive, not the average. To end a series early, first prevent
+replacement pods. Atomically place a private file named `drain` containing
+exactly `1` in `/run/eyrie-attach` on the independent controller. Waiting
+slots stop taking new work; a publication already underway can still finish.
+Keep both workers online until the controller exits successfully and the
+ledger, targets, pods and attachments are empty. Then place the same marker
+in `/run/eyrie-publish` on each still-registered worker. Verify normal exit,
+unregistration and empty session inventories before removing runtime files.
+A drain is not a fence, restart authorization or a substitute for checking
+all expected receipts. The series limits and admission deadlines still apply.
+
 The worker needs neither Kubernetes credentials nor a new network service.
 
 The broker takes the pod UUID from the validated kubelet path. Both ends
