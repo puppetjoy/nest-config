@@ -185,7 +185,7 @@ in the single-use `consumer.json`. Both `eagle` and `kite` must have their
 own `node_uid`, `csinode_uid` and projected `pod_sha256`. Use distinct
 private `peer.eagle` and `peer.kite` keys instead of `peer` or `pair`.
 Only the bound worker's key derives credentials. Consuming the common
-admission closes both choices. Remove both keys after the session. Grant
+admission closes both choices. Remove both keys after the admitted series. Grant
 attachment permissions by the exact candidate names. The workers still
 need individual registration and only their own key as `peer`. This is
 not automatic failover or permission to reuse an admission.
@@ -199,8 +199,21 @@ separate key for every worker and volume combination. Confirm registration
 on both CSINodes before admitting consumers. The router waits for a publish
 request, closes the unselected backend and starts one private broker. Two
 simultaneous requests fail closed. Bound the registration lifetime externally
-and clear both inputs after fencing. This is one session per worker, not a
-queue or a multi-volume login.
+and clear both inputs after fencing. Each worker supports one session at a
+**time**, not concurrent logins.
+
+By default the worker exits after unpublish. For sequential use, put a
+root-only `sessions` file in `/run/eyrie-publish` containing an ASCII count
+from 1 to 64 without a newline. Only receipt mode permits this. Keep inputs
+fixed and writable by the broker. It creates `used-<attachment UID>` markers
+before login; never remove them while the keys remain valid. A clean logout,
+empty session inventory and kubelet directory removal allow fresh backends
+under the same registration and host lock. Any error stops the series.
+A worker waiting for another request still holds its registration; stop it
+only after checking the controller fence and idle host. For every round,
+Kestrel still requires a new consumer admission and attachment UID after
+verified release. Never restart a failed series or reuse keys after losing
+its markers.
 
 The worker needs neither Kubernetes credentials nor a new network service.
 

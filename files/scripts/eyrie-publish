@@ -96,7 +96,13 @@ def resolve(conn, pin, key):
     # Leave the packet queued for the normal authenticated login path.
     receipt = conn.recv(69, socket.MSG_PEEK)
     require(len(receipt) == 68)
-    return session(replace(pin, pod_uid=pod), key, receipt[:36].decode('ascii'))
+    uid = receipt[:36].decode('ascii')
+    result = session(replace(pin, pod_uid=pod), key, uid)
+    # session validates the canonical UUID. Burn it before any login attempt,
+    # even when receipt authentication or the subsequent mount fails.
+    if os.path.lexists(INPUT / 'sessions'):
+        (INPUT / ('used-' + uid)).touch(mode=0o600, exist_ok=False)
+    return result
 
 
 def broker(network, expected):
@@ -135,7 +141,16 @@ def candidates():
     return [(INPUT, primary), (other, alternate)]
 
 
-def choose(stack, pins, route):
+def sessions(pins):
+    if not os.path.lexists(INPUT / 'sessions'):
+        return 1
+    require(all(pin.pod_uid == 'receipt' for pin in pins))
+    value = private(INPUT, 'sessions')
+    require(value.isdigit() and len(value) <= 2 and 1 <= int(value) <= 64)
+    return int(value)
+
+
+def choose(stack, pins, route, registrar):
     # A host admits one writer. Only a queued kubelet request can select
     # a backend. Its receipt still must authenticate before login.
     waiting = {}
@@ -143,7 +158,6 @@ def choose(stack, pins, route):
         scope = stack.enter_context(ExitStack())
         child = scope.enter_context(_frontend(LIB / 'node', pin, ROOT, routed=True, admitted_pod=pin.pod_uid))
         waiting[child.stdout] = (pin, child, scope)
-    registrar = stack.enter_context(register())
     print('Registered', pins[0].node, *(p.volume for p in pins), flush=True)
     while True:
         readable, _, _ = select.select(list(waiting), [], [], 1)
@@ -169,27 +183,42 @@ def run():
         DEVICE.mkdir(mode=0o700)
         stack.callback(DEVICE.rmdir)
         route = stack.enter_context(router(LIB / 'node', pins, host=True))
-        pin, frontend = choose(stack, pins, route)
-        inventory([])
-        require(subprocess.run(['pgrep', '-x', 'iscsid'], stdout=subprocess.DEVNULL).returncode == 1)
-        with open('/proc/self/ns/net', 'rb') as net:
-            fd = net.fileno()
-            args = ['unshare', '--mount', '--net', '--fork', '--kill-child', '--propagation', 'private',
-                    LIB / 'eyrie-publish', str(fd), json.dumps(asdict(pin))]
-            child = stack.enter_context(subprocess.Popen(args, pass_fds=(fd,), stdin=subprocess.DEVNULL))
-            stack.callback(child.kill)
-        for _ in range(100):
-            require(child.poll() is None)
-            if Path('grant.sock').exists():
-                break
-            time.sleep(.1)
-        owned(Path('grant.sock'))
+        count = sessions(pins)
+        registrar = stack.enter_context(register())
+        for _ in range(count):
+            require(pins == [pin for _, pin in candidates()] and sessions(pins) == count)
+            require(not any(DEVICE.iterdir()) and not os.path.lexists('grant.sock'))
+            with ExitStack() as cycle:
+                pin, frontend = choose(cycle, pins, route, registrar)
+                pin.route(controller=False)
+                publish(cycle, pin, frontend)
+            require(route.poll() is None and registrar.poll() is None)
 
-        finish_publication(frontend, pin, str(ROOT / 'grant.sock'), readonly=False,
-                           filesystem='ext4', admitted_pod=pin.pod_uid)
-        require(child.wait(timeout=30) == 0)
-        inventory([])
-        print('Unpublished', pin.volume, flush=True)
+
+def publish(stack, pin, frontend):
+    inventory([])
+    require(subprocess.run(['pgrep', '-x', 'iscsid'], stdout=subprocess.DEVNULL).returncode == 1)
+    with open('/proc/self/ns/net', 'rb') as net:
+        fd = net.fileno()
+        args = ['unshare', '--mount', '--net', '--fork', '--kill-child', '--propagation', 'private',
+                LIB / 'eyrie-publish', str(fd), json.dumps(asdict(pin))]
+        child = stack.enter_context(subprocess.Popen(args, pass_fds=(fd,), stdin=subprocess.DEVNULL))
+        stack.callback(child.kill)
+    for _ in range(100):
+        require(child.poll() is None)
+        if Path('grant.sock').exists():
+            break
+        time.sleep(.1)
+    endpoint = Path('grant.sock')
+    identity = owned(endpoint)
+
+    finish_publication(frontend, pin, str(ROOT / 'grant.sock'), readonly=False,
+                       filesystem='ext4', admitted_pod=pin.pod_uid)
+    require(child.wait(timeout=30) == 0)
+    inventory([])
+    require(os.path.samestat(identity, owned(endpoint)))
+    endpoint.unlink()
+    print('Unpublished', pin.volume, flush=True)
 
 
 def stop(*_):
