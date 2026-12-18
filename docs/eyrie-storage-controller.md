@@ -143,8 +143,19 @@ remove one target while the other is mounted.
 Instead of copying a fresh `pair` and the pod UID to a worker per session,
 provision a dedicated 32-byte random `peer` key on both ends (same file
 protections as `pair`, never both files). Scope it to one worker and
-volume. Set only the worker's `pod_uid` to `receipt`. Kestrel still requires
-the exact pod UUID and consumes `consumer.json` before reserving the writer.
+volume. Set only the worker's `pod_uid` to `receipt`. Kestrel consumes
+`consumer.json` before reserving the writer. Supply the exact pod UUID on
+Kestrel or use `pod_uid: template` with a `pod_sha256` in `consumer.json`.
+For template mode, compute `pod_digest` from a trusted server-side dry run
+of the intended named pod, never from a live candidate. It hashes compact,
+sorted ASCII Python JSON of `[identity, spec]`; identity includes namespace,
+name, labels, annotations and ownerReferences (null if absent). Pin all
+API defaults and admission mutations. Use deterministic pod specs and a
+restricted namespace; the digest does not authenticate the creator or pin
+external Secret or ConfigMap contents. Start after pod creation. The
+controller resolves that exact name once, validates the UID, and rechecks
+both UID and digest before granting access. A replacement or a changed
+spec needs a new admission. No list permission is needed.
 The worker needs neither Kubernetes credentials nor a new network service.
 
 The broker takes the pod UUID from the validated kubelet path. Both ends

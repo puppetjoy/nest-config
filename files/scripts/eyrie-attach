@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
 from eyrie_attachment import Attachment
-from eyrie_block import DRIVER, load, material, private, session, unique
+from eyrie_block import DRIVER, Publication, material, private, session, unique
 from eyrie_controller import binding, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
@@ -27,14 +27,43 @@ def attachment_name(pin):
     return 'csi-' + hashlib.sha256((pin.volume + DRIVER + pin.node).encode()).hexdigest()
 
 
-def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid):
+def pod_path(entry, pod):
+    require(len(pod) <= 253 and all(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)
+                                    for part in pod.split('.')))
+    return f'/api/v1/namespaces/{entry.namespace}/pods/{pod}'
+
+
+def pod_digest(obj):
+    meta = obj['metadata']
+    identity = {field: meta.get(field) for field in
+                ('namespace', 'name', 'labels', 'annotations', 'ownerReferences')}
+    payload = json.dumps([identity, obj['spec']], sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(payload.encode('ascii')).hexdigest()
+
+
+def resolve(api, directory, entry):
+    # Resolve once, before opening any targets. Never follow a replacement
+    # by name while waiting for registration or publishing the receipt.
+    data = json.loads(private(directory, 'publication.json'), object_pairs_hook=unique)
+    if data['pod_uid'] != 'template':
+        pin = Publication(**data)
+    else:
+        require(os.path.lexists(directory / 'peer'))
+        expected = json.loads(private(directory, 'consumer.json'), object_pairs_hook=unique)
+        obj = api(pod_path(entry, expected['pod']))
+        require(pod_digest(obj) == expected['pod_sha256'])
+        data['pod_uid'] = obj['metadata']['uid']
+        pin = Publication(**data)
+    pin.validate()
+    return pin
+
+
+def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha256=None):
     """Require the original pending consumer and a live, single-slot registration."""
     entry.validate()
     pin.validate()
     require(entry.ext4 and entry.driver == DRIVER and entry.uid == pin.claim_uid)
     require(pin.mib <= entry.ceiling_mib)
-    require(len(pod) <= 253 and all(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)
-                                    for part in pod.split('.')))
 
     def named(path, name, uid):
         obj = api(path + name)
@@ -49,7 +78,11 @@ def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid):
                                    volumeLifecycleModes=['Persistent']))
     node = named('/api/v1/nodes/', pin.node, node_uid)
     require([c['status'] for c in node['status']['conditions'] if c['type'] == 'Ready'] == ['True'])
-    obj = named(f'/api/v1/namespaces/{entry.namespace}/pods/', pod, pin.pod_uid)
+    obj = api(pod_path(entry, pod))
+    meta = obj['metadata']
+    require(meta['uid'] == pin.pod_uid and meta['name'] == pod and not meta.get('deletionTimestamp'))
+    if pod_sha256 is not None:
+        require(pod_digest(obj) == pod_sha256)
     require(obj['metadata']['namespace'] == entry.namespace and obj['spec']['nodeName'] == pin.node)
     require(obj['status']['phase'] == 'Pending')
     require([v['persistentVolumeClaim']['claimName'] for v in obj['spec']['volumes']
@@ -152,7 +185,7 @@ def publication(api, state, runtime, entry, pin):
     print('Fenced and released', uid, flush=True)
 
 
-def slots(entries, runtime):
+def slots(entries, runtime, api=None):
     require(1 <= len(entries) <= 2)
     require(len({a.uid for a in entries}) == len(entries))
     require(len({(a.namespace, a.claim) for a in entries}) == len(entries))
@@ -161,7 +194,7 @@ def slots(entries, runtime):
         entry.validate()
         require(entry.ext4 and entry.driver == DRIVER)
         directory = runtime if len(entries) == 1 else runtime / ('pvc-' + entry.uid)
-        pin = load(directory)
+        pin = resolve(api, directory, entry)
         require(pin.claim_uid == entry.uid and pin.mib <= entry.ceiling_mib)
         pin.route(controller=True)
         result.append((directory, entry, pin))
@@ -219,7 +252,7 @@ def run(config, state, runtime):
     with (state / 'attacher.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         api, entries = load_policy(config, state)
-        jobs = slots(entries, runtime)
+        jobs = slots(entries, runtime, api)
         with ledger(state) as db:
             require(not db.execute('SELECT 1 FROM attachments').fetchone())
         root = lio.RTSRoot()
