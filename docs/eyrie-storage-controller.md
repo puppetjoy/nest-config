@@ -967,6 +967,27 @@ Verify deregistration and retire temporary access by UID. A missing
 receipt, partial cleanup or unexpected file requires inspection rather
 than replay. No part of this procedure enables boot-time activation.
 
+### Paired TEST service checks
+
+With workload admission closed, start both staged block workers, verify
+both CSI registrations, then start the block controller. Use
+`nest::eyrie::test::nfs_service action=start` on Kestrel first, then each
+worker, supplying `host`, `series`, `state_uid` and `state_guid`. Save the
+returned invocation per host (KDC and NFS together on Kestrel). Check
+`action=status` with each invocation before admitting the workloads.
+
+After application readiness, run the same plan on its scheduled worker
+with `action=mount`, the worker `invocation`, `pod_uid`, file PVC UID
+`file_uid` and independently recorded dataset GUID `file_guid`. This
+checks the kubelet mount and wired transport without reading file contents.
+Verify application health and database integrity separately. Park the app
+before the database. Confirm all mounts and clients are gone and the block
+attachment has been fenced. Use `action=stop` with the saved invocations
+on both workers before Kestrel. Only then drain the block controller,
+retire the NFS server inputs and finish block cleanup. Retire each worker
+keytab after worker cleanup. On partial failure reconcile individual units;
+never restart a series or withdraw service from a hard mount to retry.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.

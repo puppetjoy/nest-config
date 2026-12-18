@@ -3,10 +3,17 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
-[[ $EUID == 0 && $# == 6 && $(hostname -s) == "$1" && ! -e /etc/krb5.keytab && ! -L /etc/krb5.keytab ]]
+[[ $EUID == 0 && $# == 9 && $(hostname -s) == "$1" && ! -e /etc/krb5.keytab && ! -L /etc/krb5.keytab ]]
 host=$1 action=$2 series=$3 uid=$4 guid=$5 expected=$6
 [[ $series =~ ^[a-f0-9]{32}$ && $uid =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ && $guid =~ ^[1-9][0-9]{0,19}$ ]]
+if [[ $action == mount ]]; then
+  uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+  [[ $host =~ ^(kite|eagle)$ && $expected =~ ^[0-9a-f]{32}$ && $7 =~ $uuid && $8 =~ $uuid && $9 =~ ^[1-9][0-9]{0,19}$ ]]
+else
+  [[ $7 == none && $8 == none && $9 == none ]]
+fi
 case $action in
+  mount) : ;;
   start) [[ $expected == none ]] ;;
   status|stop) [[ $expected =~ ^[a-f0-9]{32}(:[a-f0-9]{32})?$ || ( $action == status && $expected == none ) ]] ;;
   *) exit 1 ;;
@@ -100,6 +107,18 @@ case $host in
     done
     [[ $(stat -c %u:%g:%a "$cache") == 1001:0:600 ]]
     pgrep -P "$pid" -x rpc.gssd >/dev/null
+    if [[ $action == mount ]]; then
+      target=/var/lib/kubelet/pods/$7/volumes/kubernetes.io~csi/pvc-$8/mount
+      row=$(findmnt -rn -M "$target" -o SOURCE,FSTYPE,OPTIONS)
+      [[ $row != *$'\n'* ]]
+      read -r source fs opts <<<"$row"
+      [[ $fs == nfs4 && $source == "kestrel.nest:/pvc-$8-$9" ]]
+      for opt in vers=4.2 sec=krb5i hard nosuid nodev addr=172.22.4.3 rw; do
+        [[ ,$opts, == *,"$opt",* ]]
+      done
+      sockets=$(ss -Hnt state established dst 172.22.4.3 dport = :2049)
+      [[ -n $sockets ]]
+    fi
     current=$(identity "$unit")
     [[ $current == "$receipt" ]]
     if [[ $action == stop ]]; then
