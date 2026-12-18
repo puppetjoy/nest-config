@@ -530,6 +530,8 @@ resources:
                   value: 'true'
                 - name: OAUTH_PROXY_PUBLIC_ORIGIN
                   value: "https://%{lookup('workbench_fqdn')}"
+                - name: HTTPS_PROXY
+                  value: "http://%{nest::kubernetes::service}-workbench-egress:3128"
                 - name: OAUTH_PROXY_CLIENT_ID
                   value: "%{lookup('oauth_client_id')}"
                 - name: OAUTH_PROXY_GITLAB_ORIGIN
