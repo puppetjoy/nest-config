@@ -31,7 +31,34 @@ resources:
       packages: "%{nest::service::gitlab::packages_bucket_config.connection}"
       uploads: "%{nest::service::gitlab::uploads_bucket_config.connection}"
 
+# Hold TEST through the storage transition. Remove this overlay only after
+# isolated restore and client verification, before normal upgrades resume.
+patches:
+  90-park-gitlab:
+    - target:
+        kind: (Deployment|StatefulSet)
+      patch:
+        - op: add
+          path: /spec/replicas
+          value: 0
+    - target:
+        kind: Job
+        name: gitlab-(registry-)?migrations-.*
+      patch:
+        - op: add
+          path: /spec/suspend
+          value: true
+
 values:
+  # Preserve staged registry data during read-only qualification.
+  registry:
+    gc:
+      disabled: true
+    maintenance:
+      readonly:
+        enabled: true
+      uploadpurging:
+        enabled: false
   global:
     certificates:
       customCAs:
