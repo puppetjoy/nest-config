@@ -1,0 +1,191 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  backup: {}
+  restore: {}
+
+  gitlab-artifacts-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-artifacts
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-artifacts-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-artifacts
+    spec:
+      bucketClaimName: gitlab-artifacts
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-artifacts
+      protocol: S3
+  gitlab-backups-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-backups
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-backups-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-backups
+    spec:
+      bucketClaimName: gitlab-backups
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-backups
+      protocol: S3
+  gitlab-backups-tmp-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-backups-tmp
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-backups-tmp-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-backups-tmp
+    spec:
+      bucketClaimName: gitlab-backups-tmp
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-backups-tmp
+      protocol: S3
+  gitlab-cnpg-backups-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-cnpg-backups
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-cnpg-backups-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-cnpg-backups
+    spec:
+      bucketClaimName: gitlab-cnpg-backups
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-cnpg-backups
+      protocol: S3
+  gitlab-lfs-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-lfs
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-lfs-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-lfs
+    spec:
+      bucketClaimName: gitlab-lfs
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-lfs
+      protocol: S3
+  gitlab-packages-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-packages
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-packages-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-packages
+    spec:
+      bucketClaimName: gitlab-packages
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-packages
+      protocol: S3
+  gitlab-registry-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-registry
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-registry-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-registry
+    spec:
+      bucketClaimName: gitlab-registry
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-registry
+      protocol: S3
+  gitlab-uploads-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-uploads
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  gitlab-uploads-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: gitlab-uploads
+    spec:
+      bucketClaimName: gitlab-uploads
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: gitlab-uploads
+      protocol: S3
