@@ -235,6 +235,23 @@ its UID must stay fixed and scheduling has at most 180 seconds within that
 window. A read timeout or connection loss does not reset either deadline.
 Allow for the full series when issuing credentials. No deadline evicts an
 active writer or renews credentials.
+
+For independent TEST sessions only, `renew.json` in the private attachment
+runtime opts into API token renewal. Pin `name` (a dedicated TEST service
+account), `uid` (its live UID) and `cluster_uid` (the policy cluster). Use a
+short-lived unbound TokenRequest seed for this account, a private writable
+configuration directory and one token writer. Grant create only on the named
+`serviceaccounts/token` subresource in `test`. This permits continued access
+until revoked: remove the binding and account after draining. Never share a
+seed with a pod. No permission or runtime pin is installed by Puppet.
+
+With eight minutes left the controller requests fifteen minutes, checks
+identity, issuer, audience and lifetime, then authenticates the candidate
+against the cluster and each claim before replacing `token`. A failed exchange
+stops new admissions without replay or forced detach. Check the account and
+API immediately: if the old token expires, restore a verified credential by
+atomic replacement for pending releases. Drain and use fresh admissions to
+restart. This does not renew worker grants or expand the session budget.
 The count now applies per claim, not per worker. Match worker budgets to
 possible placements. Only its own successful fence, release and observed
 pod and attachment removal allow rearming. Configuration and registration

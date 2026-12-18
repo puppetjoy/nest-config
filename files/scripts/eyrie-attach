@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IBu
 """Serialize changes to a bounded set of independently fenced ext4 targets."""
+import base64
 import fcntl
 import hashlib
 import http.client
@@ -9,13 +10,14 @@ import re
 import signal
 import sys
 import time
+import uuid
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
-from eyrie_api import ApiError
+from eyrie_api import ApiError, StorageAPI
 from eyrie_attachment import Attachment
 from eyrie_block import DRIVER, PEERS, Publication, draining, material, private, session, unique
 from eyrie_controller import binding, ledger, serve_attachment
@@ -403,7 +405,72 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
             yield
 
 
-def independent(api, state, runtime, entries, count):
+def renewal(config, runtime, api, entries):
+    """One token writer under attacher.lock. Never retry a failed exchange."""
+    if not os.path.lexists(runtime / 'renew.json'):
+        return None
+    pin = json.loads(private(runtime, 'renew.json'), object_pairs_hook=unique)
+    require(set(pin) == {'name', 'uid', 'cluster_uid'})
+    name = pin['name']
+    require(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name))
+    require(name != 'default' and str(uuid.UUID(pin['uid'])) == pin['uid'])
+    require(entries and all(e.environment == e.namespace == 'test' for e in entries))
+    policy = json.loads(private(config, 'policy.json'), object_pairs_hook=unique)
+    require(policy['cluster_uid'] == pin['cluster_uid'])
+    path = config / 'token'
+
+    def claims(value):
+        require(re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', value))
+        payload = value.split('.')[1]
+        data = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)), object_pairs_hook=unique)
+        require(data['sub'] == 'system:serviceaccount:test:' + name)
+        require(data['kubernetes.io'] == dict(namespace='test', serviceaccount=dict(name=name, uid=pin['uid'])))
+        require(data['iss'] and data['aud'] and type(data['exp']) is int and data['exp'] > time.time())
+        return data
+
+    original = private(config, 'token')
+    current = claims(original.decode('ascii').strip())
+
+    def tick():
+        nonlocal original, current
+        if current['exp'] > time.time() + 480:
+            return
+        require(private(config, 'token') == original)
+        reply = api(f'/api/v1/namespaces/test/serviceaccounts/{name}/token',
+                    dict(apiVersion='authentication.k8s.io/v1', kind='TokenRequest',
+                         metadata=dict(uid=pin['uid']), spec=dict(expirationSeconds=900)))
+        value = reply['status']['token']
+        candidate = claims(value)
+        require(all(candidate[k] == current[k] for k in ('iss', 'aud')))
+        require(time.time() + 800 < candidate['exp'] <= time.time() + 930)
+        raw = value.encode('ascii')
+        require(len(raw) <= 4096)
+        # Decoding is not authentication. Prove the candidate over pinned TLS
+        # before changing the credential used for any attachment operation.
+        tmp = config / 'token.new'
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            probe = StorageAPI(policy['host'], policy['port'], str(config / 'ca.crt'), tmp)
+            cluster = probe('/api/v1/namespaces/kube-system')['metadata']
+            require(cluster['uid'] == pin['cluster_uid'] and not cluster.get('deletionTimestamp'))
+            for entry in entries:
+                pvc = probe('/api/v1/namespaces/test/persistentvolumeclaims/' + entry.claim)['metadata']
+                require(pvc['uid'] == entry.uid and not pvc.get('deletionTimestamp'))
+            require(private(config, 'token') == original and private(config, 'token.new') == raw)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        original, current = raw, candidate
+        print('Renewed attachment access', flush=True)
+
+    return tick
+
+
+def independent(api, state, runtime, entries, count, tick=None):
     # A single thread owns configfs. Stop new admissions after an error,
     # but continue servicing already published writers until normal release.
     idle_seconds = 180
@@ -432,6 +499,13 @@ def independent(api, state, runtime, entries, count):
         for slot in active.values():
             cleanup.callback(slot.close)
         while active:
+            if tick is not None:
+                try:
+                    tick()
+                except Exception as error:
+                    tick = None
+                    failed.append('renewal')
+                    print('Renewal failed', type(error).__name__, flush=True)
             for claim, slot in list(active.items()):
                 try:
                     next(slot)
@@ -467,9 +541,10 @@ def run(config, state, runtime):
         if os.path.lexists(runtime / 'independent'):
             require(os.path.lexists(runtime / 'sessions') and private(runtime, 'independent') == b'1')
             idle(state, lio)
-            independent(api, state, runtime, entries, count)
+            independent(api, state, runtime, entries, count, renewal(config, runtime, api, entries))
             idle(state, lio)
             return
+        require(not os.path.lexists(runtime / 'renew.json'))
         seen = set()
         for turn in range(count):
             jobs = slots(entries, runtime, api)
