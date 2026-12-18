@@ -48,6 +48,17 @@ values:
       allowOsdCrushWeightUpdate: true
 
 patches:
+  # Recovery must not reopen the old dashboard or accept S3 writes via Contour.
+  30-private-recovery:
+    patch:
+      kind: Ingress
+      metadata:
+        name: unused
+      $patch: delete
+    target:
+      kind: Ingress
+      name: 'ceph-test-(dashboard|objectstore)'
+
   20-pools:
     # Block
     - patch:
