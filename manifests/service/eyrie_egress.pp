@@ -7,14 +7,9 @@ class nest::service::eyrie_egress {
     system => true,
   }
 
-  file { '/usr/local/lib/eyrie-egress':
-    ensure => directory,
-    owner  => 'root',
-    group  => 'root',
-    mode   => '0755',
-  }
+  include nest::service::eyrie_identity
 
-  ['eyrie_egress.py', 'eyrie-egress.json', 'eyrie-selector.yaml'].each |String $name| {
+  ['eyrie_egress.py', 'eyrie-selector.yaml'].each |String $name| {
     file { "/usr/local/lib/eyrie-egress/${name}":
       ensure => file,
       owner  => 'root',

@@ -3,10 +3,15 @@ class nest::service::kubernetes (
   Boolean                                              $control_plane                = false,
   Optional[String]                                     $etcd_zfs_dataset             = undef,
   Optional[Integer]                                    $max_pods                     = undef,
+  Optional[Pattern[/\A[0-9a-f]{32}\z/]]                $kubelet_serving_generation   = undef,
   Optional[Pattern[/\A[1-9][0-9]*(MiB|GiB)\z/]]        $apiserver_go_memory_limit    = undef,
 ) {
   include nest
   include nest::base::bird
+
+  unless $control_plane {
+    include nest::service::eyrie_identity
+  }
 
   File {
     mode  => '0644',
@@ -41,7 +46,8 @@ class nest::service::kubernetes (
   ->
   file { '/etc/kubernetes/kubelet.env':
     content => epp('nest/kubernetes/kubelet.env.epp', {
-      max_pods => $max_pods,
+      max_pods   => $max_pods,
+      generation => $kubelet_serving_generation,
     }),
     notify  => Service['kubelet'],
   }
