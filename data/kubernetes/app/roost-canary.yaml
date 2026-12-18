@@ -1,0 +1,79 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  backup: {}
+  restore: {}
+
+  provisioner:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: roost-first
+      namespace: roost-canary
+    automountServiceAccountToken: false
+
+  volume-policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: roost-canary-first
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+        - apiGroups: ['']
+          apiVersions: [v1]
+          resources: [persistentvolumes]
+          operations: [CREATE]
+      matchConditions:
+      - name: provisioner-or-explicit-dry-run
+        expression: >-
+          request.userInfo.username == 'system:serviceaccount:roost-canary:roost-first' ||
+          (has(request.dryRun) && request.dryRun && has(object.spec.claimRef) &&
+          has(object.spec.claimRef.namespace) && has(object.spec.claimRef.name) &&
+          object.spec.claimRef.namespace == 'roost-canary' &&
+          object.spec.claimRef.name in ['first-wired-block', 'first-wired-files'])
+      variables:
+      - name: claim
+        expression: object.spec.claimRef
+      - name: source
+        expression: object.spec.csi
+      - name: attrs
+        expression: variables.source.volumeAttributes
+      validations:
+      - expression: >-
+          variables.claim.namespace == 'roost-canary' && variables.claim.kind == 'PersistentVolumeClaim' &&
+          variables.claim.apiVersion == 'v1' && variables.claim.uid.matches('^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') &&
+          object.metadata.name == 'pvc-' + variables.claim.uid && variables.source.volumeHandle == object.metadata.name &&
+          variables.attrs['guid'].matches('^[1-9][0-9]{0,19}$')
+        message: Expected a UID-derived Roost canary volume and a numeric dataset GUID.
+      - expression: >-
+          object.spec.persistentVolumeReclaimPolicy == 'Retain' && object.spec.volumeMode == 'Filesystem' &&
+          size(object.spec.capacity) == 1 && object.spec.capacity['storage'] == '128Mi' &&
+          !has(object.spec.nodeAffinity) && !has(object.spec.volumeAttributesClassName)
+        message: Only retained 128 MiB filesystems are admitted.
+      - expression: >-
+          !has(variables.source.controllerPublishSecretRef) && !has(variables.source.nodeStageSecretRef) &&
+          !has(variables.source.nodePublishSecretRef) && !has(variables.source.controllerExpandSecretRef) &&
+          !has(variables.source.nodeExpandSecretRef) && (!has(variables.source.readOnly) || !variables.source.readOnly)
+        message: CSI credential references and read-only sources are not admitted.
+      - expression: >-
+          (variables.claim.name == 'first-wired-block' && object.spec.storageClassName == 'roost-test-block' &&
+          object.spec.accessModes == ['ReadWriteOnce'] && variables.source.driver == 'block.roost.eyrie' &&
+          variables.source.fsType == 'ext4' && size(variables.attrs) == 1 && !has(object.spec.mountOptions)) ||
+          (variables.claim.name == 'first-wired-files' && object.spec.storageClassName == 'roost-test-files' &&
+          object.spec.accessModes == ['ReadWriteMany'] && variables.source.driver == 'nfs.csi.k8s.io' &&
+          !has(variables.source.fsType) && size(variables.attrs) == 3 && variables.attrs['server'] == 'kestrel.nest' &&
+          variables.attrs['share'] == '/' + object.metadata.name + '-' + variables.attrs['guid'] &&
+          object.spec.mountOptions == ['vers=4.2', 'sec=krb5i', 'hard', 'nosuid', 'nodev'])
+        message: Only the named ext4 and integrity-protected Kestrel NFS claims are admitted.
+
+  volume-binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: roost-canary-first
+    spec:
+      policyName: roost-canary-first
+      validationActions: [Deny]
