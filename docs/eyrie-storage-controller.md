@@ -796,8 +796,8 @@ provides only the unit and two public configuration profiles, not a database,
 keys, worker configuration or a running listener. Never change system-wide
 Kerberos defaults. Use `KRB5_CONFIG=/usr/local/lib/eyrie-storage/krb5.conf`
 and `KRB5_KDC_PROFILE=/usr/local/lib/eyrie-storage/kdc.conf` for local
-administration on Kestrel. Distribute the public client profile separately
-as each worker's `krb5.conf`. The realm is `NFS.EYRIE`; disable discovery
+administration on Kestrel. Puppet installs a separate public client profile
+at `/etc/eyrie-worker/krb5.conf`. The realm is `NFS.EYRIE`; disable discovery
 and use the exact server name in the PV, keytab, name resolution and GSS
 configuration. Verify the worker name selected by gssd on each host.
 
@@ -837,15 +837,14 @@ a service-only cache as missing a TGT. Refresh before expiration; replacing
 a cache does not revoke active GSS contexts. Keep the previous ticket on
 issuance failure and alert before expiry. Never fall back to AUTH_SYS.
 
-`eyrie-nfs-client.service` is static. Installation supplies no configuration
-or key. Before activation verify no other gssd or system keytab is in use;
-do not stop a competing service to make room. In `/etc/eyrie-worker`, use
-root-only `nfs.keytab` and `nfs.env` (WORKER_PRINCIPAL, SERVER_PRINCIPAL,
-space-separated WORKLOAD_UIDS). Use a traversable directory for the public
-`krb5.conf`, with the dedicated realm, explicit KDC and DNS discovery off.
-Use mode 0711 for the root-owned directory, 0644 for the public profile
-and 0600 for both private files. Set `default_ccache_name = FILE:/tmp/krb5cc_%{uid}`
-under the worker profile's `[libdefaults]`. Verify a nonroot open and synced
+`eyrie-nfs-client.service` is static. Installation supplies the public profile
+only (0644 in a root-owned 0711 directory). Before activation verify no other
+gssd or system keytab is in use; do not stop a competing service to make room.
+Stage `nfs.keytab` and `nfs.env` (WORKER_PRINCIPAL, SERVER_PRINCIPAL,
+space-separated WORKLOAD_UIDS) as root-owned 0600 files in a private 0700
+`/run/eyrie-nfs-client` on tmpfs. Restage after boot before scheduling.
+Keep `default_ccache_name = FILE:/tmp/krb5cc_%{uid}` in the public profile.
+Verify a nonroot open and synced
 write: a successful root mount and fresh tickets alone can mask `EKEYEXPIRED`
 when gssd cannot read the profile or locate the workload cache.
 Allow at least two refresh intervals per ticket (default refresh 30 minutes).

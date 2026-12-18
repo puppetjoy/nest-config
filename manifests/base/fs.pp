@@ -57,6 +57,24 @@ class nest::base::fs {
     }
 
     if $nfs_gss {
+      # rpc.gssd reads the public realm profile after dropping privileges.
+      file { '/etc/eyrie-worker':
+        ensure => directory,
+        owner  => 'root',
+        group  => 'root',
+        mode   => '0711',
+        tag    => 'eyrie_worker',
+      }
+
+      file { '/etc/eyrie-worker/krb5.conf':
+        ensure => file,
+        owner  => 'root',
+        group  => 'root',
+        mode   => '0644',
+        source => 'puppet:///modules/nest/scripts/eyrie-worker-krb5.conf',
+        tag    => 'eyrie_worker',
+      }
+
       # The typed manage_unit interface lacks LoadCredential and TemporaryFileSystem.
       systemd::unit_file { 'eyrie-nfs-client.service':
         source => 'puppet:///modules/nest/scripts/eyrie-nfs-client.service',
