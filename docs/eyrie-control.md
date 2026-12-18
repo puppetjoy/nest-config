@@ -4,6 +4,14 @@ The units are static. Puppet does not stage keys, install the offline payload, m
 
 Compare the running control-plane arguments with the units before staging. Preserve the issuer, signing keys, service and pod networks, cluster name, front proxy, bootstrap and authorization settings. Check for encryption providers and additional admission configuration before restore; stop on drift. Keep worker networking off Kestrel. Bind the API to the wired address, not every router interface. Preserve the client endpoint separately; the units do not advertise a VIP or update DNS. Verify reachability, firewall policy, the API certificate SANs for all client names, the wired IP and Kubernetes Service, and the in-cluster Service path before reopening traffic.
 
+## API endpoint transition
+
+Keep `control-plane.eyrie:6443` as the bootstrap and kubelet endpoint. The proposed address is Kestrel's wired `172.22.4.3`, not a new BGP advertisement. Treat changing the `control-plane.eyrie` host record in `data/common.yaml` as a separate cutover. Preserve the earlier `kestrel.nest` record for reverse DNS. Do not alter MetalLB peering to move the API.
+
+1. Before the window, check literal `172.21.255.255` consumers, external kubeconfigs, cached resolutions and client egress policies. DNS TTL alone does not move existing connections. Verify host and Pod reachability, including source NAT, without exposing the API on external interfaces. Do not publish the new answer while the old control plane can still write.
+2. After fencing and restore, verify the wired address directly using the cluster CA and `control-plane.eyrie` TLS name. Confirm the original `default/kubernetes` Service still has `10.96.0.1:443`. Inspect both Endpoints and **all** matching EndpointSlices: require only `172.22.4.3:6443`, Ready, with no departing backends. Repeat after a reconciliation interval. Do not infer this from `/readyz` or hand-edit the controller's records.
+3. Publish through managed DNS. Verify the answer from both LAN resolvers and the PTR for Kestrel. Check kubelet lease renewal, kube-proxy updates and authenticated Service access from each worker before relying on Calico or cluster DNS. Confirm fresh Pod networking, admission and aggregation. If clients retain stale state, diagnose their actual route and connection before restarting anything. Keep the old writers fenced. Retire the VIP and obsolete peers only after checking client migration and unaffected MetalLB routes.
+
 ## Credential layout
 
 Keep each `/etc/eyrie-<role>` directory root-only. Use the exact `LoadCredential` names. Never copy a shared PKI tree into a service. Check chains, key matches, permissions and remaining validity before each supervised transition.
@@ -13,6 +21,12 @@ Keep each `/etc/eyrie-<role>` directory root-only. Use the exact `LoadCredential
 - `scheduler`: cluster CA certificate and the original scheduler client identity.
 
 For the latter two, `local.conf` uses `https://172.22.4.3:6443`, relative `ca.crt`, `<role>.crt` and `<role>.key` paths, and the corresponding `system:kube-<role>` client. Do not embed admin credentials. Test both identities with cluster DNS unavailable.
+
+## Offline preflight
+
+Generate each `local.conf` with `eyrie-control-check controller-manager` or `eyrie-control-check scheduler` on standard output, staging under umask 077. Keep only the unit's named credentials in each private directory. Use dedicated self-signed roots, separate peer and client trust, and one certificate per file. The API's etcd client subject is `CN=kube-apiserver-etcd-client`. The kubelet client uses `CN=kube-apiserver-kubelet-client,O=system:masters` in RFC 2253 order. Confirm these profiles and authorization against the source before staging. Never replace an existing trust root just to pass a check.
+
+Run `eyrie-control-check` as root without arguments before supervised startup. It checks the local binary manifest, role files, key pairs, client subjects, serving names, issuer separation and a one-day minimum certificate lifetime. Compare the manifest, issuer fingerprints and ServiceAccount signing identity against independently retained records: local consistency cannot prove historical identity. Verify the encrypted mount, snapshot and relay separately. Stop on mismatch. This command neither starts services nor enables boot.
 
 ## Readiness
 
