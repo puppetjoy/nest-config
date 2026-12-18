@@ -48,9 +48,10 @@ resources:
           object.metadata.name == 'pvc-' + variables.claim.uid && variables.source.volumeHandle == object.metadata.name &&
           variables.attrs['guid'].matches('^[1-9][0-9]{0,19}$')
         message: Expected a UID-derived Roost canary volume and a numeric dataset GUID.
+      # The CEL schema omits Quantity maps. Read only capacity dynamically.
       - expression: >-
           object.spec.persistentVolumeReclaimPolicy == 'Retain' && object.spec.volumeMode == 'Filesystem' &&
-          size(object.spec.capacity) == 1 && object.spec.capacity['storage'] == '128Mi' &&
+          size(dyn(object.spec).capacity) == 1 && dyn(object.spec).capacity['storage'] == '128Mi' &&
           !has(object.spec.nodeAffinity) && !has(object.spec.volumeAttributesClassName)
         message: Only retained 128 MiB filesystems are admitted.
       - expression: >-
