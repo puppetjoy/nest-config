@@ -355,7 +355,7 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
     workers, _ = candidates(directory, expected)
     path = pod_path(entry, expected['pod'])
     for turn in range(count):
-        deadline = time.monotonic() + idle_seconds
+        deadline = time.monotonic() + (180 if idle_seconds is None else idle_seconds)
         uid = None
         while True:
             if failed or draining(runtime):
@@ -366,6 +366,10 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
             except ApiError as error:
                 if error.status != 404 or uid is not None:
                     raise
+                if idle_seconds is None:
+                    now = time.monotonic()
+                    require(now < deadline)
+                    deadline = now + 180
                 yield
                 continue
             except (TimeoutError, ConnectionError, http.client.RemoteDisconnected):
@@ -378,7 +382,7 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
                 return
             meta = obj['metadata']
             if uid is None:
-                deadline = min(deadline, now + 180)
+                deadline = now + 180 if idle_seconds is None else min(deadline, now + 180)
                 uid = meta['uid']
             require(uid == meta['uid'] and uid not in seen and not meta.get('deletionTimestamp'))
             for node, worker in workers.items():
@@ -476,8 +480,14 @@ def independent(api, state, runtime, entries, count, tick=None):
     idle_seconds = 180
     if os.path.lexists(runtime / 'idle-seconds'):
         raw = private(runtime, 'idle-seconds')
-        require(re.fullmatch(rb'[1-9][0-9]{2,3}', raw) and 180 <= int(raw) <= 3600)
-        idle_seconds = int(raw)
+        if raw == b'until-drain':
+            # Only the wait for an absent pod is open-ended. Once a UID is
+            # observed, independent_slot still limits scheduling to 180s.
+            require(tick is not None)
+            idle_seconds = None
+        else:
+            require(re.fullmatch(rb'[1-9][0-9]{2,3}', raw) and 180 <= int(raw) <= 3600)
+            idle_seconds = int(raw)
     require(1 <= len(entries) <= 2 and len({entry.uid for entry in entries}) == len(entries))
     require(len({(entry.namespace, entry.claim) for entry in entries}) == len(entries))
     active, failed = {}, []

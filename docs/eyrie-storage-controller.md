@@ -243,6 +243,11 @@ private `idle-seconds` beside `independent` (ASCII 180 through 3600, no
 newline, default 180). This bounds each wait for a named pod. Once observed,
 its UID must stay fixed and scheduling has at most 180 seconds within that
 window. A read timeout or connection loss does not reset either deadline.
+With TEST token renewal configured, `until-drain` instead of the number
+keeps a parked claim available while the API confirms the pod is absent.
+Only a confirmed 404 before first observation refreshes the 180-second
+read deadline. A pod gets 180 seconds to schedule from first observation.
+The session budget, drain marker and restart protection still apply.
 Allow for the full series when issuing credentials. No deadline evicts an
 active writer or renews credentials.
 
