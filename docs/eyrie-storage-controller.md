@@ -857,6 +857,31 @@ all approved access to the share owner. Enforce pod isolation by controlling
 which shares are mounted, including access by privileged workloads. Check
 actual application UIDs and avoid recursive fsGroup ownership changes.
 
+## Controlling one staged TEST block series
+
+`bolt plan run nest::eyrie::test::series host=eagle` checks an inactive
+unit with no runtime inputs. Repeat for Kite and Kestrel. For one parked
+TEST claim, stage the private inputs described above on all three hosts,
+including a fresh common `test-series` value (32 lowercase hex digits,
+no newline, mode 0600). It identifies the staging operation, not a grant.
+Verify installed hashes, policy, mount identities and an empty ledger
+before startup. No credentials go into plan arguments.
+
+Use `action=start series=<id>` per worker. Save the returned invocation
+IDs and verify both CSINode registrations before starting Kestrel the same
+way. The plan returns after the service consumes its startup marker; this
+is not application readiness. Use `action=status series=<id>` to recover
+an active invocation after a lost reply. Never retry startup on consumed
+inputs. Each service runs independently of Bolt.
+
+Once parked and rearmed, use `action=drain series=<id> invocation=<id>`
+on Kestrel with its own invocation ID. Check the empty ledger, target and
+attachment removal before doing the same on each idle worker. The plan
+never kills a writer. On error preserve state and reconcile. Only after
+verified clean exits remove the private inputs, including `test-series`
+and `start-requested`, retire the temporary permissions and unmount the
+controller state. No part of this procedure enables boot-time activation.
+
 ## Recovery
 
 Stop reconciliation and fence surviving target sessions before restoring.
