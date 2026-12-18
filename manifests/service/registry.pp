@@ -29,9 +29,20 @@ class nest::service::registry (
     # Random value used for load balancing
     $http_secret = fqdn_rand_string(32, undef, "${nest::kubernetes::service_name}-http")
 
-    # Random value used for cryptographic functions
-    # Ok if this changes, but reduce changes by deploying separately from app
-    # See: https://github.com/klausmeyer/docker-registry-browser/blob/master/docs/README.md#secret_key_base
-    $ui_secret = base64('encode', generate('/usr/bin/openssl', 'rand', '-hex', '64').chomp)
+    # Keep the TEST UI signing key stable across resource-only upgrades.
+    $existing_ui = if $nest::kubernetes::namespace == 'test' and $nest::kubernetes::service == 'registry-resources' {
+      generate('/bin/sh', '-c', 'kubectl get secret -n test registry-ui --ignore-not-found -o json').strip
+    } else {
+      ''
+    }
+    $ui_secret = if $existing_ui == '' {
+      base64('encode', generate('/usr/bin/openssl', 'rand', '-hex', '64').chomp)
+    } else {
+      $ui = $existing_ui.parsejson
+      if $ui['metadata']['annotations']['meta.helm.sh/release-name'] != 'registry-resources' or !$ui['data']['SECRET_KEY_BASE'] {
+        fail('Invalid TEST registry UI secret')
+      }
+      base64('encode', base64('decode', $ui['data']['SECRET_KEY_BASE']))
+    }
   }
 }
