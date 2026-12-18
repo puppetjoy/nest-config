@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Stage one TEST worker from an inactive controller. Only public and sealed bytes cross Bolt."""
+"""Stage one worker from an inactive controller. Only public and sealed bytes cross Bolt."""
 import base64
 import fcntl
 import json
@@ -13,6 +13,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+SCOPE = sys.argv.pop(1)
+NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
+
 
 CONTROLLER = Path('/run/eyrie-attach')
 WORKER = Path('/run/eyrie-publish')
@@ -21,7 +24,7 @@ PADDING = ['-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256'
 
 def check(ok):
     if not ok:
-        raise RuntimeError('TEST pairing precondition failed')
+        raise RuntimeError('pairing precondition failed')
 
 
 def run(*args, data=None):
@@ -48,7 +51,7 @@ def wrap(root, node, series, public):
     check(pin['node'] == 'scheduler' and pin['pod_uid'] == 'template')
     pin.update(node=node, pod_uid='receipt')
     Publication(**pin).validate(worker=True)
-    packet = json.dumps([series, pin, key.hex()], separators=(',', ':')).encode('ascii')
+    packet = json.dumps([SCOPE, series, pin, key.hex()], separators=(',', ':')).encode('ascii')
     with tempfile.NamedTemporaryFile(dir=root) as f:
         f.write(public)
         f.flush()
@@ -63,15 +66,15 @@ def unwrap(root, node, series, sealed):
     path = root / f'private-{series}.pem'
     check(len(sealed) == 512 and private(root, f'private-{series}.pem'))
     data = run('openssl', 'pkeyutl', '-decrypt', '-inkey', path, *PADDING, data=sealed)
-    identity, pin, secret = json.loads(data, object_pairs_hook=unique)
-    check(identity == series and pin['node'] == node and pin['pod_uid'] == 'receipt')
+    scope, identity, pin, secret = json.loads(data, object_pairs_hook=unique)
+    check(scope == SCOPE and identity == series and pin['node'] == node and pin['pod_uid'] == 'receipt')
     Publication(**pin).validate(worker=True)
     check(re.fullmatch('[a-f0-9]{64}', secret))
     write(root / 'publication.json', json.dumps(pin).encode('ascii'))
     write(root / 'peer', bytes.fromhex(secret))
     write(root / 'sessions', b'until-drain')
     path.unlink()
-    write(root / 'test-series', series.encode('ascii'))
+    write(root / (SCOPE + '-series'), series.encode('ascii'))
 
 def main(action, node, series, value):
     check(node in ('kite', 'eagle') and re.fullmatch('[a-f0-9]{32}', series))
@@ -89,23 +92,23 @@ def main(action, node, series, value):
     check(run('systemctl', 'show', '-p', 'ActiveState', '--value', root.name + '.service').strip() == b'inactive')
     check(not any(os.path.lexists(root / item) for item in ('start-requested', 'started', 'drain')))
     if controller:
-        check(private(root, 'test-series') == series.encode('ascii'))
+        check(private(root, SCOPE + '-series') == series.encode('ascii'))
         check(private(root, 'sessions') == b'until-drain' and private(root, 'independent') == b'1')
         policy = json.loads(private(Path('/etc/eyrie-controller'), 'policy.json'), object_pairs_hook=unique)
         claim, = policy['claims']
-        check(policy['environment'] == claim['namespace'] == 'test' and claim['storage_class'] == 'roost-test-block')
+        check((policy['environment'], claim['namespace']) == (SCOPE, NAMESPACE) and claim['storage_class'] == f'roost-{SCOPE}-block')
         check(claim['uid'] == json.loads(private(root, 'publication.json'))['claim_uid'])
         check(node in json.loads(private(root, 'consumer.json'))['workers'])
         result = wrap(root, node, series, base64.b64decode(value, validate=True))
     elif action == 'prepare':
-        write(root / 'pending', series.encode('ascii'))
+        write(root / 'pending', (SCOPE + ':' + series).encode('ascii'))
         key = root / f'private-{series}.pem'
         run('systemd-run', '--quiet', '--unit=eyrie-wrap-' + series, '--on-active=15min',
             '--timer-property=AccuracySec=1s', '/bin/rm', '-f', key)
         write(key, run('openssl', 'genpkey', '-quiet', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:4096'))
         result = run('openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER')
     else:
-        check(action == 'stage' and private(root, 'pending') == series.encode('ascii'))
+        check(action == 'stage' and private(root, 'pending') == (SCOPE + ':' + series).encode('ascii'))
         check({p.name for p in root.iterdir()} == {'pending', f'private-{series}.pem'})
         unwrap(root, node, series, base64.b64decode(value, validate=True))
         (root / 'pending').unlink()

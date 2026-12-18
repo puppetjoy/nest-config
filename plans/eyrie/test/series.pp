@@ -5,8 +5,8 @@ plan nest::eyrie::test::series (
   String                                    $series     = 'none',
   String                                    $invocation = 'none',
 ) {
-  return run_script('nest/scripts/eyrie-test-series', $host, 'Check or advance one TEST storage service', {
+  return run_script('nest/scripts/eyrie-volume-series', $host, 'Check or advance one TEST storage service', {
     '_run_as'   => 'root',
-    'arguments' => [$host, $action, $series, $invocation],
+    'arguments' => ['test', $host, $action, $series, $invocation],
   }).first.value['stdout'].chomp
 }

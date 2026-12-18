@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Validate a local TEST admission against the offline ledger and live object identities."""
+"""Validate a local admission against the offline ledger and live object identities."""
 import fcntl
 import json
 import os
@@ -10,6 +10,9 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+
+SCOPE = sys.argv.pop(1)
+NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
 
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
@@ -25,7 +28,7 @@ ROOT = Path('/run/eyrie-attach')
 
 def validate(entry, spec, series, cluster):
     entry.validate()
-    require(entry.namespace == entry.environment == 'test' and entry.storage_class == 'roost-test-block')
+    require((entry.environment, entry.namespace) == (SCOPE, NAMESPACE) and entry.storage_class == f'roost-{SCOPE}-block')
     require(entry.ext4 and entry.driver == DRIVER)
     require(set(spec) == {'publication', 'consumer', 'class', 'renew', 'series', 'cfg'})
     require(spec['series'] == series and re.fullmatch('[a-f0-9]{32}', series))
@@ -38,7 +41,11 @@ def validate(entry, spec, series, cluster):
     require(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', consumer['pod']))
     require(consumer['workers'].keys() == PEERS.keys())
     renewal = spec['renew']
-    require(set(renewal) == {'cluster_uid', 'name', 'uid'} and renewal['cluster_uid'] == cluster)
+    fields = {'cluster_uid', 'name', 'uid'}
+    if SCOPE == 'production':
+        fields.add('namespace')
+        require(renewal['namespace'] == NAMESPACE and renewal['name'] == 'roost-production-attach-' + series)
+    require(set(renewal) == fields and renewal['cluster_uid'] == cluster)
     require(renewal['name'] != 'default' and re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', renewal['name']))
     ids = [spec['class'], consumer['driver_uid'], renewal['uid'], cluster]
     for node, peer in consumer['workers'].items():
@@ -57,7 +64,7 @@ def parked(api, entry, spec, pin):
         return obj
 
     storage = '/apis/storage.k8s.io/v1/'
-    scope = '/api/v1/namespaces/test/'
+    scope = f'/api/v1/namespaces/{NAMESPACE}/'
     named(storage + 'storageclasses/' + entry.storage_class, spec['class'])
     named(storage + 'csidrivers/' + DRIVER, spec['consumer']['driver_uid'])
     claim = named(scope + 'persistentvolumeclaims/' + entry.claim, entry.uid)
@@ -88,7 +95,7 @@ def stage(spec):
     for key in ('publication', 'consumer', 'renew'):
         values[key + '.json'] = json.dumps(spec[key])
     # Pairing requires the final marker. Never resume a partial write.
-    values['test-series'] = spec['series']
+    values[SCOPE + '-series'] = spec['series']
     for name, value in values.items():
         with (ROOT / name).open('x') as stream:
             stream.write(value)
@@ -114,7 +121,7 @@ def main(series):
     with ledger(STATE) as db:
         require(not db.execute('SELECT 1 FROM attachments').fetchone())
         identity, size, guid, pv, target = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (entry.uid,)).fetchone()
-        require(json.loads(identity) == ['test', DRIVER, entry.storage_class, 'test', entry.claim, None, 'ext4'])
+        require(json.loads(identity) == [SCOPE, DRIVER, entry.storage_class, NAMESPACE, entry.claim, None, 'ext4'])
         require((size, guid, pv, target) == (pin.mib, pin.guid, pin.pv_uid, None))
         stage(spec)
     print('staged')

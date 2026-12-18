@@ -902,6 +902,19 @@ access and retain all returned object UIDs for retirement. The plan does
 not issue credentials or start services. Use a separate production ledger,
 worker keys and account token; set `namespace` to `default` in `renew.json`.
 
+For a paired production series use `nest::eyrie::production::` with the
+same `nfs_client`, `prepare`, `stage`, `pair`, `nfs_server`, `series`,
+`nfs_service` and `finish` arguments and sequencing described below.
+Use `permissions`, not the TEST access shortcut. Stage both client keytabs
+before opening the ledger. Pin the independent encrypted state dataset in
+`roost/eyrie/production/block`, not the database zvol. Set the renewal name
+to `roost-production-attach-<series>` and bind it to the account UID.
+The production marker is `production-series`. The wrapped peer packet
+and keytab receipt bind the environment. Do not mix environments or reuse
+an unfinished series. The hosts share a single CSI endpoint and NFS realm:
+fully drain and retire one series before staging another. These plans
+start explicitly, not at boot; retain the ledger and cold recovery inputs.
+
 ## Controlling one staged TEST block series
 
 After verifying the parked consumer, cluster, worker identities and retained

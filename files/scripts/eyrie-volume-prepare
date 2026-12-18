@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Open a pinned TEST ledger and consume one private, digest-bound admission bundle."""
+"""Open a pinned ledger and consume one private, digest-bound admission bundle."""
 import fcntl
 import hashlib
 import json
@@ -12,6 +12,9 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+
+SCOPE = sys.argv.pop(1)
+NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
 
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
@@ -36,11 +39,11 @@ def decode(raw, digest, series, uid, guid):
     require(data['state_guid'] == guid and re.fullmatch('[1-9][0-9]{0,19}', guid))
     policy, spec = data['policy'], data['stage']
     require(spec['series'] == series and 'cfg' not in spec)
-    require(policy['environment'] == 'test' and (policy['host'], policy['port']) == ('control-plane.eyrie', 6443))
+    require(policy['environment'] == SCOPE and (policy['host'], policy['port']) == ('control-plane.eyrie', 6443))
     claim, = policy['claims']
-    entry = Admission(environment='test', **claim)
+    entry = Admission(environment=SCOPE, **claim)
     entry.validate()
-    require(entry.namespace == 'test' and entry.storage_class == 'roost-test-block' and entry.ext4)
+    require(entry.namespace == NAMESPACE and entry.storage_class == f'roost-{SCOPE}-block' and entry.ext4)
     require(entry.driver == DRIVER and entry.uid == spec['publication']['claim_uid'] and entry.uid not in ('first', uid))
     require(data['ca'].startswith('-----BEGIN CERTIFICATE-----') and 'PRIVATE KEY' not in data['ca'])
     require(re.fullmatch('[A-Za-z0-9_.-]+', data['token']))
@@ -60,7 +63,7 @@ def check_access():
         try:
             api, (entry,) = load_policy(CONFIG, STATE)
             entry.validate()
-            for route in ('/api/v1/namespaces/test/persistentvolumeclaims', '/api/v1/namespaces/test/secrets',
+            for route in (f'/api/v1/namespaces/{NAMESPACE}/persistentvolumeclaims', f'/api/v1/namespaces/{NAMESPACE}/secrets',
                           '/api/v1/persistentvolumes', '/apis/storage.k8s.io/v1/volumeattachments/other'):
                 try:
                     api(route)
@@ -92,9 +95,9 @@ def prepare(series, digest, uid, guid):
         require(run('systemctl', 'show', '-p', key, '--value', 'eyrie-attach.service') == value)
     root = lio.RTSRoot()
     require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
-    dataset = 'roost/eyrie/test/block/pvc-' + uid
+    dataset = f'roost/eyrie/{SCOPE}/block/pvc-' + uid
     require(run('zpool', 'list', '-Ho', 'health', 'roost') == 'ONLINE')
-    run('/usr/local/sbin/eyrie-allocate', 'verify', 'test', 'block', uid, '134217728', guid)
+    run('/usr/local/sbin/eyrie-allocate', 'verify', SCOPE, 'block', uid, '134217728', guid)
     require(run('zfs', 'get', '-H', '-o', 'value', 'mounted', dataset) == 'no')
     STATE.mkdir(mode=0o700)
     run('mount', '-t', 'zfs', '-o', 'nodev,nosuid,noexec', dataset, STATE)

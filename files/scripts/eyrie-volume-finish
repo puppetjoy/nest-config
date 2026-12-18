@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Retire drained TEST inputs. Never stop services, disconnect clients or delete storage."""
+"""Retire drained inputs. Never stop services, disconnect clients or delete storage."""
 import fcntl
 import json
 import os
@@ -11,15 +11,18 @@ import sys
 import uuid
 from pathlib import Path
 
+SCOPE = sys.argv.pop(1)
+NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
+
 
 STATE = Path('/var/lib/eyrie-controller')
 CONFIG = Path('/etc/eyrie-controller')
-COMMON = {'publication.json', 'sessions', 'started', 'drain', 'drained-invocation', 'start-requested', 'test-series'}
+COMMON = {'publication.json', 'sessions', 'started', 'drain', 'drained-invocation', 'start-requested', SCOPE + '-series'}
 
 
 def check(ok):
     if not ok:
-        raise RuntimeError('TEST retirement precondition failed')
+        raise RuntimeError('retirement precondition failed')
 
 
 def run(*args):
@@ -61,7 +64,7 @@ def controller(root, pin, series, uid, guid):
     from eyrie_lio import lio
 
     check(str(uuid.UUID(uid)) == uid and re.fullmatch('[1-9][0-9]{0,19}', guid))
-    dataset = 'roost/eyrie/test/block/pvc-' + uid
+    dataset = f'roost/eyrie/{SCOPE}/block/pvc-' + uid
     check(run('findmnt', '-nro', 'SOURCE', '-M', STATE) == dataset)
     check(run('zfs', 'get', '-Hp', '-o', 'value', 'guid', dataset) == guid)
     check((STATE / 'claims.db').is_file() and Path('/proc/self/ns/mnt').samefile('/proc/1/ns/mnt'))
@@ -73,7 +76,7 @@ def controller(root, pin, series, uid, guid):
     check(spec['series'] == series and spec['cfg'] == str(cfg) and spec['publication'] == vars(pin))
     policy = json.loads(private(cfg, 'policy.json'), object_pairs_hook=unique)
     claim, = policy['claims']
-    check(policy['environment'] == claim['namespace'] == 'test' and claim['storage_class'] == 'roost-test-block')
+    check((policy['environment'], claim['namespace']) == (SCOPE, NAMESPACE) and claim['storage_class'] == f'roost-{SCOPE}-block')
     check(claim['uid'] == pin.claim_uid and pin.node == 'scheduler' and pin.pod_uid == 'template')
     names = COMMON | {'cfg', 'class', 'renew.json', 'idle-seconds', 'independent', 'peer.kite', 'peer.eagle'}
     if os.path.lexists(root / 'consumer.json'):
@@ -105,7 +108,7 @@ def finish(host, series, invocation, uid, guid):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         check(os.path.samestat(root.lstat(), os.fstat(fd)))
-        for name, value in [('test-series', series), ('start-requested', series), ('drained-invocation', invocation),
+        for name, value in [(SCOPE + '-series', series), ('start-requested', series), ('drained-invocation', invocation),
                             ('drain', '1'), ('sessions', 'until-drain')]:
             check(private(root, name) == value.encode('ascii'))
         for field, value in [('ActiveState', 'inactive'), ('Result', 'success'), ('ExecMainStatus', '0')]:

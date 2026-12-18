@@ -6,8 +6,8 @@ plan nest::eyrie::test::finish (
   String                           $state_uid  = 'none',
   String                           $state_guid = 'none',
 ) {
-  return run_script('nest/scripts/eyrie-test-finish', $host, 'Retire a drained TEST service', {
+  return run_script('nest/scripts/eyrie-volume-finish', $host, 'Retire a drained TEST service', {
     '_run_as'   => 'root',
-    'arguments' => [$host, $series, $invocation, $state_uid, $state_guid],
+    'arguments' => ['test', $host, $series, $invocation, $state_uid, $state_guid],
   }).first.value['stdout'].chomp
 }
