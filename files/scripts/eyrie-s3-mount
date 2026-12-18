@@ -1,16 +1,28 @@
 #!/bin/bash
-# Mount only the retained TEST allocation. Never create a replacement on startup.
+# Mount only the retained allocation. Never create a replacement on startup.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 077
-claim=e5960221-f228-43fe-8348-332df363082c
-dataset=roost/eyrie/test/objects/pvc-$claim
-mountpoint=/srv/eyrie/s3-test
+case ${0##*/} in
+  eyrie-s3-test-mount)
+    scope=test
+    claim=e5960221-f228-43fe-8348-332df363082c
+    quota=824633720832
+    guid=3093709000502602399 ;;
+  eyrie-s3-production-mount)
+    scope=production
+    claim=c0f8435d-4cdf-4567-8887-9909c5841760
+    quota=2748779069440
+    guid=8392997949418325186 ;;
+  *) exit 2 ;;
+esac
+dataset=roost/eyrie/$scope/objects/pvc-$claim
+mountpoint=/srv/eyrie/s3-$scope
 verify() {
-  /usr/local/sbin/eyrie-allocate verify test objects "$claim" 824633720832 3093709000502602399
+  /usr/local/sbin/eyrie-allocate verify "$scope" objects "$claim" "$quota" "$guid"
 }
 [[ $# == 0 || ( $# == 1 && $1 == initialize ) ]]
-exec 9>/run/eyrie-s3-test.lock
+exec 9>"/run/eyrie-s3-$scope.lock"
 flock -n 9
 verify
 [[ $(findmnt -T /srv -no SOURCE) == kestrel/crypt/srv ]]
@@ -32,7 +44,7 @@ if [[ ${1:-} == initialize ]]; then
   [[ -z $(find . -mindepth 1 -maxdepth 1 -print -quit) ]]
   install -d -m 0700 -o 65534 -g 65534 data private
   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -x509 -nodes -days 365 \
-    -subj /CN=roost-s3-test -addext subjectAltName=IP:172.22.4.3,IP:127.0.0.1 \
+    -subj "/CN=roost-s3-$scope" -addext subjectAltName=IP:172.22.4.3,IP:127.0.0.1 \
     -keyout private/server.key -out private/server.crt
   python3 -I - <<'PY'
 import json, secrets

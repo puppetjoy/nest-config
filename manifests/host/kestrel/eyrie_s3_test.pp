@@ -15,7 +15,7 @@ class nest::host::kestrel::eyrie_s3_test {
     owner  => 'root',
     group  => 'root',
     mode   => '0700',
-    source => 'puppet:///modules/nest/scripts/eyrie-s3-test-mount',
+    source => 'puppet:///modules/nest/scripts/eyrie-s3-mount',
     tag    => 'eyrie_s3_stage',
   }
 
@@ -24,7 +24,7 @@ class nest::host::kestrel::eyrie_s3_test {
     owner  => 'root',
     group  => 'root',
     mode   => '0755',
-    source => 'puppet:///modules/nest/scripts/eyrie-s3-test.py',
+    source => 'puppet:///modules/nest/scripts/eyrie-s3.py',
     tag    => 'eyrie_s3_stage',
   }
 
