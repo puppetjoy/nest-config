@@ -1,15 +1,3 @@
 ---
-bucket_storage_class: "ceph-%{nest::kubernetes::namespace}-bucket"
-
 resources:
-  bucket:
-    apiVersion: objectbucket.io/v1alpha1
-    kind: ObjectBucketClaim
-    metadata:
-      name: registry-bucket
-      namespace: test
-      annotations:
-        helm.sh/resource-policy: keep
-    spec:
-      generateBucketName: registry
-      storageClassName: "%{lookup('bucket_storage_class')}"
+  bucket: {}
