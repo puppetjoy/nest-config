@@ -1,0 +1,87 @@
+#!/bin/bash
+# Only the ephemeral public key and OAEP ciphertext pass through Bolt.
+set -euo pipefail
+umask 077
+ulimit -c 0
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+[[ $EUID == 0 && $# == 6 && $(findmnt -nro FSTYPE -T /run) == tmpfs ]]
+action=$1 worker=$2 series=$3 uid=$4 guid=$5 packet=$6
+[[ $worker == eagle || $worker == kite ]]
+[[ $series =~ ^[a-f0-9]{32}$ && $uid =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ && $guid =~ ^[1-9][0-9]{0,19}$ ]]
+principal=nfs/$worker@NFS.EYRIE
+label=$(printf '%s' "$series:$worker:$uid:$guid" | sha256sum | cut -d' ' -f1)
+opts=(-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -pkeyopt "rsa_oaep_label:$label")
+keytab() {
+  [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h' "$1") == 0:0:600:1 ]]
+  [[ $(klist -k "$1" | awk 'NR>3 {print $2}' | sort -u) == "$principal" ]]
+}
+if [[ $action == seal ]]; then
+  [[ $(hostname -s) == kestrel && $packet =~ ^[a-zA-Z0-9+/=]{736}$ ]]
+  if [[ ${EYRIE_PRIVATE:-} != yes ]]; then
+    export EYRIE_PRIVATE=yes
+    exec unshare --mount --propagation private /bin/bash "$0" "$@"
+  fi
+  exec 9>/run/lock/roost-2460.lock
+  flock -n 9
+  ds=roost/eyrie/test/block/pvc-$uid
+  /usr/local/sbin/eyrie-allocate verify test block "$uid" 134217728 "$guid" >/dev/null
+  [[ $(zfs get -Ho value mounted "$ds") == no && $(zpool list -Ho health roost) == ONLINE ]]
+  [[ $(zfs get -Ho value encryptionroot,keystatus "$ds") == $'roost/eyrie\navailable' ]]
+  [[ $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
+  dir=$(mktemp -d /run/eyrie-seal.XXXXXXXX)
+  trap 'rmdir "$dir"' EXIT
+  mount -t zfs -o ro,nodev,nosuid,noexec "$ds" "$dir"
+  trap 'umount "$dir" && rmdir "$dir"' EXIT
+  [[ $(findmnt -nro SOURCE -M "$dir") == "$ds" && $(zfs get -Hpo value guid "$ds") == "$guid" ]]
+  [[ ! -L $dir/kdc && $(stat -c '%u:%g:%a' "$dir/kdc") == 0:0:700 ]]
+  keytab "$dir/kdc/$worker"
+  openssl pkeyutl -encrypt -pubin -keyform DER -inkey <(printf %s "$packet" | openssl base64 -d -A) "${opts[@]}" -in "$dir/kdc/$worker" | openssl base64 -A
+  echo
+  exit 0
+fi
+[[ $(hostname -s) == "$worker" && ! -e /etc/krb5.keytab && ! -L /etc/krb5.keytab ]]
+exec 9>/run/lock/eyrie-nfs-client.lock
+flock -n 9
+[[ $(systemctl show -p ActiveState --value eyrie-nfs-client.service) == inactive ]]
+if pgrep -x rpc.gssd >/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+root=/run/eyrie-nfs-client
+pending=$root-$series
+key=$pending/key
+private() {
+  [[ -d $1 && ! -L $1 && $(stat -c '%u:%g:%a' "$1") == 0:0:700 && $(stat -c %d "$1") == "$(stat -c %d /run)" ]]
+  [[ ! -L $1/receipt && $(<"$1/receipt") == "$label" ]]
+}
+if [[ $action == retire ]]; then
+  private "$root"
+  keytab "$root/nfs.keytab"
+  [[ $(ls -A "$root") == $'nfs.env\nnfs.keytab\nreceipt' ]]
+  rm -- "$root/nfs.keytab" "$root/nfs.env" "$root/receipt"
+  rmdir "$root"
+  echo retired
+  exit 0
+fi
+[[ ! -e $root && ! -L $root ]]
+case $action in
+  prepare)
+    mkdir -m700 "$pending"
+    printf %s "$label" >"$pending/receipt"
+    systemd-run --quiet --unit="eyrie-nfs-wrap-$series" --on-active=15min --timer-property=AccuracySec=1s /bin/rm -f "$key"
+    openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "$key"
+    openssl pkey -in "$key" -pubout -outform DER | openssl base64 -A
+    echo
+    ;;
+  stage)
+    private "$pending"
+    [[ $packet =~ ^[a-zA-Z0-9+/=]{684}$ && $(ls -A "$pending") == $'key\nreceipt' ]]
+    trap 'rm -f -- "$key" "$pending/nfs.keytab" "$pending/nfs.env"' EXIT
+    printf %s "$packet" | openssl base64 -A -d | openssl pkeyutl -decrypt -inkey "$key" "${opts[@]}" >"$pending/nfs.keytab"
+    rm -- "$key"
+    keytab "$pending/nfs.keytab"
+    printf '%s\n' "WORKER_PRINCIPAL=$principal" SERVER_PRINCIPAL=nfs/kestrel.nest@NFS.EYRIE WORKLOAD_UIDS=1001 >"$pending/nfs.env"
+    [[ $(stat -c '%u:%g:%a' "$pending/nfs.env") == 0:0:600 ]]
+    mv -T "$pending" "$root"
+    trap - EXIT
+    echo staged
+    ;;
+  *) exit 1 ;;
+esac

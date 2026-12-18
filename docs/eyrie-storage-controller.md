@@ -843,7 +843,15 @@ gssd or system keytab is in use; do not stop a competing service to make room.
 Stage `nfs.keytab` and `nfs.env` (WORKER_PRINCIPAL, SERVER_PRINCIPAL,
 space-separated WORKLOAD_UIDS) as root-owned 0600 files in a private 0700
 `/run/eyrie-nfs-client` on tmpfs. Restage after boot before scheduling.
-Keep `default_ccache_name = FILE:/tmp/krb5cc_%{uid}` in the public profile.
+For TEST, run `nest::eyrie::test::nfs_client` with `action=stage`, `worker`,
+a fresh 32-character lowercase hex `series` and the offline controller dataset's
+`state_uid` and decimal `state_guid` before bringing up Kestrel. The worker
+unwraps only its own keytab for the UID 1001 workload. Bolt handles the
+public key and sealed response, never the plaintext. After draining mounts
+and stopping the client, use `action=retire` with the identical parameters.
+Neither action starts services. On interruption inspect the receipt and
+pending directory before retrying; the ephemeral wrapping key expires after
+15 minutes. Keep `default_ccache_name = FILE:/tmp/krb5cc_%{uid}` in the public profile.
 Verify a nonroot open and synced
 write: a successful root mount and fresh tickets alone can mask `EKEYEXPIRED`
 when gssd cannot read the profile or locate the workload cache.
