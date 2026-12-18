@@ -6,10 +6,14 @@ plan nest::eyrie::test::permissions (
   String                               $pod,
   String                               $cluster_uid,
   String                               $pv_uid,
-  Enum['preview', 'grant', 'retire']   $action  = 'preview',
-  String                               $receipt = 'none',
+  Enum['preview', 'grant', 'retire']   $action      = 'preview',
+  String                               $receipt     = 'none',
+  String                               $file_claim  = 'none',
+  String                               $file_uid    = 'none',
+  String                               $file_pv_uid = 'none',
 ) {
   return run_script('nest/scripts/eyrie-test-access', 'localhost', 'Manage parked TEST attachment access', {
-    'arguments' => [$series, $claim_uid, $claim, $pod, $action, $cluster_uid, $pv_uid, $receipt],
+    'arguments' => [$series, $claim_uid, $claim, $pod, $action, $cluster_uid, $pv_uid, $receipt,
+                    $file_claim, $file_uid, $file_pv_uid],
   }).first.value['stdout'].chomp
 }

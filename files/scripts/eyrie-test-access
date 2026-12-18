@@ -19,7 +19,7 @@ def rule(group, resource, verbs, *names):
     return value
 
 
-def render(series, uid, claim, pod):
+def render(series, uid, claim, pod, share=None):
     if not re.fullmatch('[a-f0-9]{32}', series) or str(uuid.UUID(uid)) != uid:
         raise ValueError('invalid series or claim UID')
     for name in (claim, pod):
@@ -44,6 +44,15 @@ def render(series, uid, claim, pod):
                rule(STORAGE, 'volumeattachments/status', 'patch', *attachments),
                rule('', 'namespaces', 'get', 'kube-system'),
                rule(STORAGE, 'storageclasses', 'get', 'roost-test-block')]
+    if share:
+        file_claim, file_uid, file_pv = share
+        require(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', file_claim) and file_claim != claim,
+                'invalid file claim')
+        require(all(str(uuid.UUID(key)) == key for key in (file_uid, file_pv)) and
+                len({file_uid, file_pv, uid}) == 3, 'invalid file identities')
+        local.append(rule('', 'persistentvolumeclaims', 'get', file_claim))
+        cluster.extend([rule('', 'persistentvolumes', 'get', 'pvc-' + file_uid),
+                        rule(STORAGE, 'storageclasses', 'get', 'roost-test-files')])
     for role, meta, rules in [('Role', account, local), ('ClusterRole', dict(name=name), cluster)]:
         yield dict(apiVersion=RBAC + '/v1', kind=role, metadata=meta, rules=rules)
         yield dict(apiVersion=RBAC + '/v1', kind=role + 'Binding', metadata=meta,
@@ -65,26 +74,40 @@ def get(*args):
     return json.loads(kube('get', *args, '-o', 'json'))
 
 
-def idle(cluster, uid, claim, pv_uid, pod):
-    require(get('namespace', 'kube-system')['metadata']['uid'] == cluster, 'wrong cluster')
+def binding(uid, claim, pv_uid, storage_class, driver):
     volume = 'pvc-' + uid
     pvc = get('pvc', claim)
     pv = get('pv', volume)
     for obj, key in [(pvc, uid), (pv, pv_uid)]:
         require(obj['metadata']['uid'] == key and not obj['metadata'].get('deletionTimestamp') and
-                obj['status']['phase'] == 'Bound' and obj['spec']['storageClassName'] == 'roost-test-block', 'binding drift')
+                obj['status']['phase'] == 'Bound' and obj['spec']['storageClassName'] == storage_class, 'binding drift')
     spec = pv['spec']
     ref = spec['claimRef']
     require(pvc['spec']['volumeName'] == volume and spec['persistentVolumeReclaimPolicy'] == 'Retain' and
             (ref['namespace'], ref['name'], ref['uid']) == ('test', claim, uid) and
-            spec['csi']['driver'] == DRIVER and spec['csi']['volumeHandle'] == volume, 'wrong publication')
+            spec['csi']['driver'] == driver and spec['csi']['volumeHandle'] == volume, 'wrong publication')
+    return spec
+
+
+def idle(cluster, uid, claim, pv_uid, pod, share=None):
+    require(get('namespace', 'kube-system')['metadata']['uid'] == cluster, 'wrong cluster')
+    binding(uid, claim, pv_uid, 'roost-test-block', DRIVER)
+    claims = {claim}
+    volumes = {'pvc-' + uid}
+    if share:
+        file_claim, file_uid, file_pv = share
+        spec = binding(file_uid, file_claim, file_pv, 'roost-test-files', 'nfs.csi.k8s.io')
+        require(spec['csi']['volumeAttributes']['server'] == 'kestrel.nest' and
+                spec['mountOptions'] == ['vers=4.2', 'sec=krb5i', 'hard', 'nosuid', 'nodev'], 'wrong NFS transport')
+        claims.add(file_claim)
+        volumes.add('pvc-' + file_uid)
     for item in get('pods')['items']:
         require(item['metadata']['name'] != pod and not any(
-            v.get('persistentVolumeClaim', {}).get('claimName') == claim for v in item['spec'].get('volumes', [])), 'consumer present')
+            v.get('persistentVolumeClaim', {}).get('claimName') in claims for v in item['spec'].get('volumes', [])), 'consumer present')
     for node in get('csinodes')['items']:
         require(not any(d['name'] == DRIVER for d in node['spec'].get('drivers') or []), 'driver registered')
     for item in get('volumeattachments')['items']:
-        require(item['spec']['attacher'] != DRIVER and item['spec']['source'].get('persistentVolumeName') != volume, 'attachment present')
+        require(item['spec']['attacher'] != DRIVER and item['spec']['source'].get('persistentVolumeName') not in volumes, 'attachment present')
 
 
 def route(item):
@@ -101,10 +124,10 @@ def verify(item, actual):
     return meta['uid']
 
 
-def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod):
+def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod, share=None):
     name = items[0]['metadata']['name']
     paths = [route(item) + '/' + name for item in items]
-    idle(cluster, uid, claim, pv_uid, pod)
+    idle(cluster, uid, claim, pv_uid, pod, share)
     if action == 'retire':
         ids = receipt.split(',')
         require(len(set(ids)) == len(ids) == len(items), 'missing identities')
@@ -139,9 +162,15 @@ def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod):
 
 if __name__ == '__main__':
     series, uid, claim, pod, *operation = sys.argv[1:]
-    items = list(render(series, uid, claim, pod))
+    share = None
+    if len(operation) == 7:
+        operation, pins = operation[:4], operation[4:]
+        if pins != ['none'] * 3:
+            require('none' not in pins, 'incomplete file pins')
+            share = pins
+    items = list(render(series, uid, claim, pod, share))
     if operation:
         action, cluster, pv_uid, receipt = operation
-        print(manage(items, action, cluster, pv_uid, receipt, uid, claim, pod))
+        print(manage(items, action, cluster, pv_uid, receipt, uid, claim, pod, share))
     else:
         print(json.dumps(dict(apiVersion='v1', kind='List', items=items)))
