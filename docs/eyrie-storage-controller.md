@@ -892,10 +892,19 @@ inputs. Each service runs independently of Bolt.
 Once parked and rearmed, use `action=drain series=<id> invocation=<id>`
 on Kestrel with its own invocation ID. Check the empty ledger, target and
 attachment removal before doing the same on each idle worker. The plan
-never kills a writer. On error preserve state and reconcile. Only after
-verified clean exits remove the private inputs, including `test-series`
-and `start-requested`, retire the temporary permissions and unmount the
-controller state. No part of this procedure enables boot-time activation.
+never kills a writer. On error preserve state and reconcile. A successful
+exit records `drained-invocation` alongside the consumed start marker.
+
+After verifying release, run `bolt plan run nest::eyrie::test::finish
+host=kestrel series=<id> invocation=<id> state_uid=<ledger PVC UID>
+state_guid=<ledger dataset GUID>` using independent ledger pins, not the
+published zvol identity. This checks for an empty ledger and target,
+removes the private inputs and unmounts the config and ledger. It does
+not delete either dataset. Drain each idle worker and run the same finish
+plan with that worker’s host and invocation, omitting the ledger pins.
+Verify deregistration and retire temporary access by UID. A missing
+receipt, partial cleanup or unexpected file requires inspection rather
+than replay. No part of this procedure enables boot-time activation.
 
 ## Recovery
 

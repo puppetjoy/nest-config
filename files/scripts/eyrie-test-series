@@ -87,4 +87,5 @@ for i in {1..120}; do
 done
 [[ $(field ActiveState) == inactive && $(field Result) == success && $(field ExecMainStatus) == 0 ]]
 exact drain 1
+(set -C; printf %s "$inv" >drained-invocation)
 echo "finished $inv"
