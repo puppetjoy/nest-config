@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IBu
-"""Serve one pinned ext4 attachment. Resolve only its named request."""
+"""Serialize changes to a bounded set of independently fenced ext4 targets."""
+import fcntl
 import hashlib
 import http.client
 import json
@@ -8,6 +9,7 @@ import re
 import signal
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -114,13 +116,10 @@ def deleting(api, ticket):
     return bool(obj['metadata'].get('deletionTimestamp'))
 
 
-def run(config, state, runtime):
-    from eyrie_lio import backstore, lio, serve_writer, target
+@contextmanager
+def publication(api, state, runtime, entry, pin):
+    from eyrie_lio import backstore, serve_writer, target
 
-    require(os.path.ismount(state) and (state / 'claims.db').is_file())
-    api, (entry,) = load_policy(config, state)
-    pin = load(runtime)
-    pin.route(controller=True)
     derived = os.path.lexists(runtime / 'peer')
     key = material(runtime, derived)
     expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
@@ -136,9 +135,8 @@ def run(config, state, runtime):
     ticket._inspect(api, False, False)
     with ledger(state) as db:
         binding(db, ticket, entry.environment, entry.storage_class)
-        require(not db.execute('SELECT 1 FROM attachments').fetchone())
-    root = lio.RTSRoot()
-    require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
+        require(not db.execute('SELECT 1 FROM attachments WHERE guid=? OR claim=?',
+                               (pin.guid, pin.claim_uid)).fetchone())
     # Require fresh admission before any retry, including after a crash.
     (runtime / ('consumer.json' if derived else 'pair')).unlink()
 
@@ -150,9 +148,83 @@ def run(config, state, runtime):
         with target(grant.target, storage) as writer:
             with serve_writer(writer, writer.generation, ticket, api, grant.initiator, credentials, lifecycle=lifecycle):
                 print('Published', uid, flush=True)
-                while not deleting(api, ticket) or list(lio.RTSRoot().sessions):
-                    time.sleep(2)
+                yield ticket, writer
     print('Fenced and released', uid, flush=True)
+
+
+def slots(entries, runtime):
+    require(1 <= len(entries) <= 2)
+    require(len({a.uid for a in entries}) == len(entries))
+    require(len({(a.namespace, a.claim) for a in entries}) == len(entries))
+    result = []
+    for entry in entries:
+        entry.validate()
+        require(entry.ext4 and entry.driver == DRIVER)
+        directory = runtime if len(entries) == 1 else runtime / ('pvc-' + entry.uid)
+        pin = load(directory)
+        require(pin.claim_uid == entry.uid and pin.mib <= entry.ceiling_mib)
+        pin.route(controller=True)
+        result.append((directory, entry, pin))
+    for field in ('guid', 'pv_uid', 'pod_uid', 'node'):
+        require(len({getattr(pin, field) for _, _, pin in result}) == len(result))
+    return result
+
+
+def supervise(api, state, jobs):
+    # Keep configfs operations serial. A failed start must not unwind other
+    # mounted targets; never retry a possibly published request.
+    failed = False
+    active = {}
+    with ExitStack() as cleanup:
+        for directory, entry, pin in jobs:
+            try:
+                stack = ExitStack()
+                ticket, writer = stack.enter_context(publication(api, state, directory, entry, pin))
+                cleanup.push(stack)
+                active[entry.uid] = ticket, writer, stack
+            except Exception as error:
+                failed = True
+                print('Admission failed', entry.uid, type(error).__name__, flush=True)
+        while active:
+            for claim, (ticket, writer, stack) in list(active.items()):
+                try:
+                    ready = deleting(api, ticket) and writer.disconnected()
+                except Exception as error:
+                    # A lost identity or broken local ACL quarantines only this grant.
+                    failed = True
+                    del active[claim]
+                    print('Quarantining', claim, type(error).__name__, flush=True)
+                    try:
+                        stack.__exit__(*sys.exc_info())
+                    except Exception as cleanup_error:
+                        print('Fence failed', claim, type(cleanup_error).__name__, flush=True)
+                    continue
+                if ready:
+                    del active[claim]
+                    try:
+                        stack.close()
+                    except Exception as error:
+                        failed = True
+                        print('Release failed', claim, type(error).__name__, flush=True)
+            if active:
+                time.sleep(2)
+    if failed:
+        raise RuntimeError('reconcile failed attachments')
+
+
+def run(config, state, runtime):
+    from eyrie_lio import lio
+
+    require(os.path.ismount(state) and (state / 'claims.db').is_file())
+    with (state / 'attacher.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        api, entries = load_policy(config, state)
+        jobs = slots(entries, runtime)
+        with ledger(state) as db:
+            require(not db.execute('SELECT 1 FROM attachments').fetchone())
+        root = lio.RTSRoot()
+        require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
+        supervise(api, state, jobs)
 
 
 def stop(*_):

@@ -124,6 +124,20 @@ Do not use a systemd mount sandbox for the entire worker service.
    cleared. Remove residual inputs only after reconciliation. Stopping a
    service is not a safe substitute for unmounting a live filesystem.
 
+### Two simultaneous workers
+
+For a two-entry ext4 policy use one root-only `/run/eyrie-attach/pvc-<claim UID>`
+directory per entry instead of flat controller inputs. Each has its own
+publication, consumer, class and independent credential. Leave the workers'
+single-volume layout unchanged. Never reuse a node, pod, claim, PV or GUID.
+The attacher locks the cohort, starts only with an empty attachment journal
+and clean LIO, then admits in policy order. A slow second registration can
+delay processing a deletion by the first. Each deletion waits for its own
+ACL to disconnect, not for unrelated targets. The service stays up until
+both sessions finish; inspect individual results and reconcile on failure.
+There is no automatic replacement or restart. Never stop the service to
+remove one target while the other is mounted.
+
 ### Deriving credentials at publish time
 
 Instead of copying a fresh `pair` and the pod UID to a worker per session,
