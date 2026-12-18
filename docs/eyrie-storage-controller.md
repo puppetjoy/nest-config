@@ -225,11 +225,18 @@ placement. A missing interval between pods can stop the series. This is a
 bounded batch, not automatic recovery. Discard the marker only after fencing
 and retiring all associated keys. Without a count the default is one round.
 
-For two independently arriving scheduler consumers, add a private
+For one or two independently arriving scheduler consumers, add a private
 `independent` file containing exactly `1` alongside `sessions` on Kestrel.
+For one claim keep its inputs directly in `/run/eyrie-attach`; for two use
+one `pvc-<uid>` subdirectory each. To accommodate a parked consumer, set a
+private `idle-seconds` beside `independent` (ASCII 180 through 3600, no
+newline, default 180). This bounds each wait for a named pod. Once observed,
+its UID must stay fixed and scheduling has at most 180 seconds within that
+window. A read timeout or connection loss does not reset either deadline.
+Allow for the full series when issuing credentials. No deadline evicts an
+active writer or renews credentials.
 The count now applies per claim, not per worker. Match worker budgets to
-possible placements. Each claim has 180 seconds to arrive and acquire a
-free worker per turn. Only its own successful fence, release and observed
+possible placements. Only its own successful fence, release and observed
 pod and attachment removal allow rearming. Configuration and registration
 checks, publication and removal waits remain serialized, so a slow API can
 delay the other slot. An admission or release failure stops new grants but
