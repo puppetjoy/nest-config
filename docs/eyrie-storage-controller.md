@@ -862,7 +862,18 @@ actual application UIDs and avoid recursive fsGroup ownership changes.
 `bolt plan run nest::eyrie::test::series host=eagle` checks an inactive
 unit with no runtime inputs. Repeat for Kite and Kestrel. For one parked
 TEST claim, verify installed hashes, policy, mount identities and an empty
-attachment ledger. On the private tmpfs config mount write `stage.json`
+attachment ledger. Use `nest::eyrie::test::prepare` with `series`, `digest`
+(SHA256 of the exact upload), `state_uid` and `state_guid` (independent
+pins for the 128 MiB ledger). First upload one root-only mode 0600 JSON
+file to `/run/roost-input-<series>` on Kestrel through Bolt. Include
+`state_uid`, `state_guid` as strings, `policy` for one TEST block claim,
+`stage` as below without `cfg`, `ca` as PEM and `token` as a short-lived
+bearer string. Never put the bundle in source, arguments or logs. The plan
+consumes it, verifies the idle target, mounts the ledger and binds private
+runtime config. Expect `ledger-empty`. On failure inspect the exact upload,
+mounts and config before cleanup; do not rerun over partial state.
+
+The plan writes `stage.json` on the private tmpfs config mount
 (root, mode 0600) with the `publication`, `consumer` and `renew` objects
 above, `class` (StorageClass UID), `cfg` (the original `/run/roost-config.`
 directory with its eight-character suffix) and `series` (32 fresh lowercase
