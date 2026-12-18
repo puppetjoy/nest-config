@@ -225,6 +225,16 @@ placement. A missing interval between pods can stop the series. This is a
 bounded batch, not automatic recovery. Discard the marker only after fencing
 and retiring all associated keys. Without a count the default is one round.
 
+For two independently arriving scheduler consumers, add a private
+`independent` file containing exactly `1` alongside `sessions` on Kestrel.
+The count now applies per claim, not per worker. Match worker budgets to
+possible placements. Each claim has 180 seconds to arrive and acquire a
+free worker per turn. Only its own successful fence, release and observed
+pod and attachment removal allow rearming. Configuration and registration
+checks, publication and removal waits remain serialized, so a slow API can
+delay the other slot. An admission or release failure stops new grants but
+leaves existing writers under supervision. Reconcile before restarting.
+
 The worker needs neither Kubernetes credentials nor a new network service.
 
 The broker takes the pod UUID from the validated kubelet path. Both ends

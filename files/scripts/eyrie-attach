@@ -347,6 +347,91 @@ def rearm(api, jobs, templates):
             stream.write(raw)
 
 
+def independent_slot(api, state, directory, entry, template, count, occupied, seen, failed):
+    raw = private(directory, 'consumer.json')
+    expected = json.loads(raw, object_pairs_hook=unique)
+    workers, _ = candidates(directory, expected)
+    path = pod_path(entry, expected['pod'])
+    for turn in range(count):
+        deadline = time.monotonic() + 180
+        uid = None
+        while True:
+            if failed:
+                return
+            require(time.monotonic() < deadline)
+            try:
+                obj = api(path)
+            except ApiError as error:
+                if error.status != 404 or uid is not None:
+                    raise
+                yield
+                continue
+            meta = obj['metadata']
+            if uid is None:
+                uid = meta['uid']
+            require(uid == meta['uid'] and uid not in seen and not meta.get('deletionTimestamp'))
+            for node, worker in workers.items():
+                projected = dict(obj, spec=dict(obj['spec'], nodeName=node))
+                require(pod_digest(projected) == worker['pod_sha256'])
+            node = obj['spec'].get('nodeName')
+            if node:
+                require(node in workers)
+                if node not in occupied:
+                    break
+            yield
+        pin = replace(template, node=node, pod_uid=uid)
+        pin.validate()
+        pin.route(controller=True)
+        seen.add(uid)
+        occupied.add(node)
+        with publication(api, state, directory, entry, pin) as (ticket, writer):
+            while not (deleting(api, ticket) and writer.disconnected()):
+                yield
+        occupied.remove(node)
+        if turn + 1 < count and not failed:
+            rearm(api, [(directory, entry, pin)], {directory: (path, raw)})
+            print('Rearmed', entry.uid, flush=True)
+            yield
+
+
+def independent(api, state, runtime, entries, count):
+    # A single thread owns configfs. Stop new admissions after an error,
+    # but continue servicing already published writers until normal release.
+    require(len(entries) == 2 and len({entry.uid for entry in entries}) == 2)
+    require(len({(entry.namespace, entry.claim) for entry in entries}) == 2)
+    active, failed = {}, []
+    occupied, seen, guids, volumes = set(), set(), set(), set()
+    for entry in entries:
+        entry.validate()
+        require(entry.ext4 and entry.driver == DRIVER)
+        directory = runtime / ('pvc-' + entry.uid)
+        data = json.loads(private(directory, 'publication.json'), object_pairs_hook=unique)
+        template = Publication(**data)
+        require(template.node == 'scheduler' and template.pod_uid == 'template')
+        require(template.claim_uid == entry.uid and template.mib <= entry.ceiling_mib)
+        require(template.guid not in guids and template.pv_uid not in volumes)
+        guids.add(template.guid)
+        volumes.add(template.pv_uid)
+        active[entry.uid] = independent_slot(api, state, directory, entry, template, count, occupied, seen, failed)
+    with ExitStack() as cleanup:
+        for slot in active.values():
+            cleanup.callback(slot.close)
+        while active:
+            for claim, slot in list(active.items()):
+                try:
+                    next(slot)
+                except StopIteration:
+                    del active[claim]
+                except Exception as error:
+                    failed.append(claim)
+                    del active[claim]
+                    print('Slot failed', claim, type(error).__name__, flush=True)
+            if active:
+                time.sleep(1)
+    if failed:
+        raise RuntimeError('reconcile failed attachments')
+
+
 def run(config, state, runtime):
     from eyrie_lio import lio
 
@@ -364,6 +449,12 @@ def run(config, state, runtime):
                 pass
         else:
             require(not os.path.lexists(runtime / 'started'))
+        if os.path.lexists(runtime / 'independent'):
+            require(os.path.lexists(runtime / 'sessions') and private(runtime, 'independent') == b'1')
+            idle(state, lio)
+            independent(api, state, runtime, entries, count)
+            idle(state, lio)
+            return
         seen = set()
         for turn in range(count):
             jobs = slots(entries, runtime, api)
