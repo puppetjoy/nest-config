@@ -42,7 +42,7 @@ plan nest::puppet::deploy ( # lint:ignore:deploy_plan_boundary -- code rollout p
     $deployment  = 'deploy/puppet-puppetserver'
 
     if $namespace == 'test' {
-      run_plan('nest::eyrie::test::infrastructure', action => 'start')
+      run_plan('nest::eyrie::test::infrastructure', action => 'guard')
     }
 
 

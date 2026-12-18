@@ -34,7 +34,7 @@ class InfrastructureTestSafety(unittest.TestCase):
                 m.inspect_storage(state)
             scale.assert_not_called()
             self.assertEqual(state['phase'], 'inspecting')
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(RuntimeError, 'Bulk TEST wake retired'):
                 m.start(state)
             gate.side_effect = None
             m.inspect_storage(state)
@@ -184,23 +184,19 @@ class InfrastructureTestSafety(unittest.TestCase):
             self.assertEqual(actual['test_sockets'], [['10.98.208.118', 3300, '02']])
             self.assertEqual(actual['mounts'], [['/production', 'ceph', 'client@production=/data']])
 
-    def test_refuses_partial_park_wake(self):
-        with patch.object(m, 'kubectl') as command:
-            with self.assertRaisesRegex(AssertionError, 'Incomplete park'):
-                m.start({'phase': 'parking'})
+    def test_stale_ledger_cannot_resume_apps_ceph_or_backups(self):
+        with patch.object(m, 'kubectl') as command, patch.object(m, 'save') as save:
+            for phase in (None, 'asleep', 'parking', 'waking', 'awake', 'inspecting-ready'):
+                state = None if phase is None else {
+                    'phase': phase, 'scheduledbackups': {'gitlab-cnpg-backup': False},
+                    'workloads': [{'name': name, 'replicas': 1} for name in
+                                  ('rook-ceph-mon-a', 'gitlab-webservice-default', 'bitwarden-mariadb')]}
+                with self.assertRaisesRegex(RuntimeError, 'Bulk TEST wake retired'):
+                    m.start(state)
+                if state:
+                    self.assertEqual(state['phase'], phase)
             command.assert_not_called()
-
-    def test_wake_orders_storage_database_apps(self):
-        state = {'phase': 'asleep', 'noout': False, 'prometheus': {}, 'scheduledbackups': {},
-                 'workloads': [{'name': n, 'kind': 'deployment', 'replicas': 1, 'skip': None}
-                               for n in ('rook-ceph-mon-a', 'rook-ceph-osd-2', 'rook-ceph-mgr-a',
-                                         'rook-ceph-mds-a', 'gitlab-valkey', 'gitlab-webservice-default')]}
-        events = []
-        with patch.object(m, 'save'), patch.object(m, 'kubectl', side_effect=lambda *a, **k: events.append(a)), patch.object(m, 'scale', side_effect=lambda items: events.extend(('scale', x['name']) for x in items)), patch.object(m, 'ready'), patch.object(m, 'clean'), patch.object(m, 'ceph'), patch.object(m, 'patch'), patch.object(m, 'assert_data'), patch.object(m, 'verify'):
-            m.start(state)
-        scaled = [x[1] for x in events if x[0] == 'scale']
-        self.assertEqual(scaled, [x['name'] for x in state['workloads']])
-        self.assertEqual(state['phase'], 'awake')
+            save.assert_not_called()
 
 
 if __name__ == '__main__':

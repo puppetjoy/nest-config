@@ -18,54 +18,10 @@ parameters:
     default: false
 
 steps:
-  # System components
-  - description: 'Deploy test ingress'
-    plan: nest::eyrie::test::deploy_ingress
+  # Refuse before ingress or any application can change. Legacy Helm releases
+  # must not replay their pre-migration storage and replica settings.
+  - description: 'Reject bulk deployment of parked mirrors'
+    plan: nest::eyrie::test::infrastructure
     parameters:
-      deploy: $system
-
-  - description: 'Deploy test monitoring'
-    plan: nest::eyrie::test::deploy_monitoring
-    parameters:
-      deploy: $system
-
-
-  - description: 'Deploy test Ceph'
-    plan: nest::eyrie::test::deploy_ceph
-    parameters:
-      deploy: $system
-
-  # Test applications
-  - description: 'Deploy test registry'
-    plan: nest::eyrie::deploy_registry
-    parameters:
-      namespace: 'test'
-      deploy: $apps
-      init: $init
-
-  - description: 'Deploy test GitLab'
-    plan: nest::eyrie::deploy_gitlab
-    parameters:
-      namespace: 'test'
-      deploy: $apps
-      init: $init
-
-  - description: 'Deploy test Puppet'
-    plan: nest::eyrie::deploy_puppet
-    parameters:
-      namespace: 'test'
-      deploy: $apps
-      init: $init
-
-  - description: 'Deploy test jump'
-    plan: nest::eyrie::deploy_jump
-    parameters:
-      namespace: 'test'
-      deploy: $apps
-
-  - description: 'Deploy test Bitwarden'
-    plan: nest::eyrie::deploy_bitwarden
-    parameters:
-      namespace: 'test'
-      deploy: $apps
-      init: $init
+      action: guard
+      enabled: $system or $apps or $init

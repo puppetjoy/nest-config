@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicitly wake/park only Eyrie's infrastructure test mirrors.
+"""Inspect or park only Eyrie's infrastructure test mirrors.
 
 No namespace deletion, PVC mutation, schedule re-enablement or autosleep.
 The ConfigMap is a small rollback ledger, not a controller.
@@ -490,62 +490,9 @@ def park_storage(state, storage):
     print('Parked infrastructure mirrors; Joyride, ingress, certificate services and jump retained')
 
 
-def verify():
-    clean()
-    for name in CLUSTERS:
-        kubectl('wait', 'cluster/' + name, '--for=condition=Ready', '--timeout=600s')
-    ready([{'kind': x['kind'].lower(), 'name': x['metadata']['name'], 'replicas': x['spec'].get('replicas', 1)} for x in workloads()])
-    for url in ('https://gitlab-test.eyrie/-/readiness?all=1',
-                'https://puppetdb-test.eyrie/status/v1/services',
-                'https://grafana-test.eyrie/api/health'):
-        subprocess.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '30', '--output', '/dev/null', url], check=True)
-
-
 def start(state):
-    if state is None and not get('cephcluster')['items']:
-        print('Infrastructure test mirrors are not initialized; continue normal deployment')
-        return
-    if state is None or state['phase'] == 'awake':
-        verify()
-        print('Infrastructure mirrors are awake and dependencies verified')
-        return
-    assert state['phase'] in ('asleep', 'waking'), 'Incomplete park requires diagnosis, not generic wake'
-    state['phase'] = 'waking'
-    save(state)
-    storage = [x for x in state['workloads'] if x['name'].startswith('rook-ceph-')]
-    for prefixes in (('rook-ceph-mon-', 'rook-ceph-tools'), ('rook-ceph-osd-',), ('rook-ceph-mgr-',), ('rook-ceph-mds-', 'rook-ceph-rgw-', 'rook-ceph-exporter-', 'rook-ceph-crashcollector-')):
-        group = [x for x in storage if x['name'].startswith(prefixes)]
-        scale(group)
-        ready(group)
-    wait_clean()
-    if not state['noout']:
-        ceph('osd', 'unset', 'noout')
-    for x in storage:
-        kubectl('label', x['kind'], x['name'], SKIP + '-' if x['skip'] is None else SKIP + '=' + x['skip'], '--overwrite')
-    for kind, name in CEPH_RESOURCES:
-        kubectl('label', kind, name, SKIP + '-')
-    monitoring = [x for x in state['workloads'] if x['name'].startswith(('prometheus-', 'ceph-monitoring-test-', 'kube-prometheus-stack-test-'))]
-    scale(monitoring)
-    for name, paused in state['prometheus'].items():
-        patch('prometheus', name, {'spec': {'paused': paused}})
-    ready(monitoring)
-    for name in CLUSTERS:
-        kubectl('annotate', 'cluster', name, 'cnpg.io/hibernation=off', '--overwrite')
-        kubectl('wait', 'cluster/' + name, '--for=condition=Ready', '--timeout=600s')
-    databases = [x for x in state['workloads'] if x['name'] in ('gitlab-valkey', 'bitwarden-mariadb')]
-    scale(databases)
-    ready(databases)
-    apps = [x for x in state['workloads'] if x not in storage + monitoring + databases]
-    scale(apps)
-    ready(apps)
-    # Restore only the backup schedules we suspended. CronJobs are never resumed.
-    for name, suspend in state['scheduledbackups'].items():
-        patch('scheduledbackup', name, {'spec': {'suspend': suspend}})
-    assert_data(state)
-    verify()
-    state['phase'] = 'awake'
-    save(state)
-    print('Infrastructure mirrors awake; original CronJob suspension policy preserved')
+    # The ledger predates the storage cutover. It is never desired state.
+    raise RuntimeError('Bulk TEST wake retired; use the service-specific migration plan')
 
 
 def main():
