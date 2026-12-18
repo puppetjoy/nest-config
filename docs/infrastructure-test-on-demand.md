@@ -10,22 +10,28 @@ installed modules, Kubernetes context and credentials:
 
 ```sh
 bolt plan run nest::eyrie::test::infrastructure action=status
-bolt plan run nest::eyrie::test::infrastructure action=start
-# Run the intended test, upgrade, restore or build; verify its real result.
-bolt plan run nest::eyrie::test::infrastructure action=stop
 ```
 
-There is no timer or autosleep controller. A deliberate test remains awake until
-explicitly stopped. Never run conflicting lifecycle/deployment operations at the
-same time. `status` reports the recorded lifecycle phase, not a fresh health
-assessment. A failed operation is a refusal/partial transition, not success.
+`status` reads the recorded phase, not live health. The saved replica counts
+and backup settings predate the storage migration. **Do not replay them.**
+Bulk start and deployment are retired; the guard rejects callers before
+modifying the mirrors. Keep the `infrastructure-test-power-state` ConfigMap
+for recovery identity checks. Never replace it with guessed counts.
+
+For an explicitly scoped storage recovery only, first check production health,
+consumer identities, isolation and the shared CSI impact below. Do not run
+concurrent deployments. `action=inspect-storage` starts only the guarded
+monitors, tools, OSDs, managers and MDS. It preserves `noout`, reconciliation
+fences, hibernation and suspended schedules. It never starts RGW. End the
+inspection with `action=stop` and verify the parked state independently.
+An incomplete transition requires diagnosis, not an application wake.
 
 ## Scope and ordering
 
 Parked mirrors: GitLab (webservice, Sidekiq, Gitaly, shell, KAS, registry,
 Prometheus and toolbox), its Valkey and PostgreSQL; OpenVox/Puppet server,
 PuppetDB, Puppetboard and PostgreSQL; standalone test registry; test Bitwarden
-and MariaDB (the current CephFS consumer); duplicate test monitoring; and test
+and MariaDB; duplicate test monitoring; and test
 Ceph's RGW, managers, MDS, OSDs, monitors, exporters, crash collectors and toolbox.
 The PostgreSQL instances use CloudNativePG's supported hibernation annotation.
 
@@ -38,7 +44,7 @@ Stop first rejects active GitLab builds/queues, infrastructure Jobs, unknown
 PVC consumers, unsuspended infrastructure CronJobs, new HPA ownership and
 unhealthy/unreplicated test storage. Infrastructure restore/GC CronJobs must
 remain deliberately suspended; this helper never resumes them. It suspends
-only the two infrastructure databases' ScheduledBackups and remembers their
+only matching infrastructure ScheduledBackups and remembers their
 original policy. Application writers stop before databases. External CephFS
 sessions or RBD watchers prevent storage shutdown; Ceph's verified internal
 manager session is permitted and its manager stops before the MDS. Test Ceph
@@ -47,8 +53,7 @@ warnings are not bypassed integrity checks.
 
 The helper labels only the named test Ceph CRs and daemon workloads with Rook's
 `ceph.rook.io/do-not-reconcile` control. It never stops the shared Rook operator.
-It remembers whether `noout` was already set and removes only its own flag on
-wake. Prometheus CRs are paused before their workloads stop.
+It remembers whether `noout` was already set and keeps it during recovery. Prometheus CRs are paused before their workloads stop.
 
 ### Shared CSI native-client barrier
 
@@ -90,29 +95,15 @@ path. Kernel mounts and stored data require no rollback. The old parking behavio
 can reproduce the reconnect spin, so do not use it as a CPU mitigation.
 
 
-Wake restores monitors/tools, OSDs, managers, MDS/RGW and monitoring; verifies
-clean replicas; resumes PostgreSQL and the other databases; then starts
-applications. It checks GitLab, PuppetDB and Grafana HTTPS endpoints as well as
-workload readiness. Verify the particular test's data path separately; pod
-Ready is not proof of application/data correctness.
-
-The namespace-local ConfigMap `infrastructure-test-power-state` retains the
-original replicas, daemon labels, monitoring pause policy, backup suspension
-policy and PVC UID/PV bindings. Keep it until a successful wake. Repeating a
-completed start/stop is safe; a partially completed park must be diagnosed and
-resumed with `stop`, not blindly reversed with `start`. Never replace the ledger
-with guessed replica counts. If a new external consumer or unsuspended schedule
-is introduced, review that use before modifying the guard.
-
 ## Entry points
 
-Test GitLab/OpenVox/registry deployments, test Ceph/monitoring deployments,
-explicit Puppet code deployment to the test backend, and image-manifest
-mirroring wake and check dependencies first. Rendering and initialization paths
-remain non-mutating. Ordinary `nest::puppet::deploy` now defaults to production
-only; request `backend=test`, `kubernetes`, `both` or `all` explicitly when the
-test server is actually needed. Deployment does not automatically park mirrors
-at exit, because test/upgrade work may continue after its command returns.
+Render individual deployments with `render_to` where supported. The parked
+GitLab chart uses Roost and disables upgrade hooks. Legacy registry, OpenVox,
+monitoring and TEST Ceph activation remain fenced, including initialization.
+Use `nest::puppet::deploy backend=prod` for normal production publication.
+Combined backends and dual-registry manifest mirroring refuse before the
+first deployment or push. Re-enable each mirror separately only after its
+storage, schedules, ingress and external effects have been qualified.
 
 ## Memory policy and rollback
 
@@ -125,9 +116,7 @@ force restarts or flush caches to make a measurement look smaller. Verify the
 running daemon's effective target after source convergence; persistent config
 alone does not override every startup default on a newly started daemon.
 
-To return mirrors to continuous operation, run `action=start` and leave them
-awake. Revert the lifecycle entry-point/default changes only if the old behavior
-is wanted. To undo a memory-policy change, revert the corresponding Hiera entry,
+To undo a memory-policy change, revert the corresponding Hiera entry,
 redeploy the existing Ceph KubeCM plan, and verify effective daemon config;
 retain measured production/storage headroom rather than blindly restoring the
 old node-scale fallback.

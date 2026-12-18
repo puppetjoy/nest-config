@@ -38,11 +38,11 @@ parameters:
     default: ''
 
 steps:
-  - description: 'Wake and verify infrastructure test dependencies'
+  - description: 'Reject unqualified TEST mirror activation'
     plan: nest::eyrie::test::infrastructure
     parameters:
-      action: start
-      enabled: $namespace == 'test' and $deploy and $render_to == '' and !$init
+      action: guard
+      enabled: $namespace == 'test' and ($deploy or $init) and $render_to == ''
 
   - description: 'Deploy resources'
     plan: nest::kubernetes::deploy
