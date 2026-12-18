@@ -215,6 +215,16 @@ Kestrel still requires a new consumer admission and attachment UID after
 verified release. Never restart a failed series or reuse keys after losing
 its markers.
 
+For coordinated scheduler-mode rounds, supply the same private `sessions`
+count in `/run/eyrie-attach` on Kestrel. The controller holds the attacher
+lock across rounds and creates `started` exclusively before admission. Keep
+all inputs fixed. It rearms only after all grants close successfully, the
+ledger and LIO are idle and both the old pods and their attachment objects
+have disappeared. Allow 30 seconds for removal and 60 seconds for the next
+placement. A missing interval between pods can stop the series. This is a
+bounded batch, not automatic recovery. Discard the marker only after fencing
+and retiring all associated keys. Without a count the default is one round.
+
 The worker needs neither Kubernetes credentials nor a new network service.
 
 The broker takes the pod UUID from the validated kubelet path. Both ends

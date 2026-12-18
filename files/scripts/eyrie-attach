@@ -306,6 +306,47 @@ def supervise(api, state, jobs):
         raise RuntimeError('reconcile failed attachments')
 
 
+def idle(state, lio):
+    with ledger(state) as db:
+        require(not db.execute('SELECT 1 FROM attachments').fetchone())
+    root = lio.RTSRoot()
+    require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
+
+
+def series_templates(jobs):
+    templates = {}
+    for directory, entry, pin in jobs:
+        data = json.loads(private(directory, 'publication.json'), object_pairs_hook=unique)
+        require(Publication(**data) == replace(pin, node='scheduler', pod_uid='template'))
+        raw = private(directory, 'consumer.json')
+        expected = json.loads(raw, object_pairs_hook=unique)
+        candidates(directory, expected)
+        templates[directory] = pod_path(entry, expected['pod']), raw
+    return templates
+
+
+def rearm(api, jobs, templates):
+    # A replacement racing the fence needs explicit reconciliation. Never
+    # infer release from deletionTimestamp or from a different UID.
+    deadline = time.monotonic() + 30
+    for directory, _, pin in jobs:
+        pod, _ = templates[directory]
+        for path in (pod, Attachment.collection + '/' + attachment_name(pin)):
+            while time.monotonic() < deadline:
+                try:
+                    api(path)
+                except ApiError as error:
+                    if error.status != 404:
+                        raise
+                    break
+                time.sleep(1)
+            else:
+                raise TimeoutError('waiting for consumer and attachment removal')
+    for directory, (_, raw) in templates.items():
+        with (directory / 'consumer.json').open('xb') as stream:
+            stream.write(raw)
+
+
 def run(config, state, runtime):
     from eyrie_lio import lio
 
@@ -313,12 +354,30 @@ def run(config, state, runtime):
     with (state / 'attacher.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         api, entries = load_policy(config, state)
-        jobs = slots(entries, runtime, api)
-        with ledger(state) as db:
-            require(not db.execute('SELECT 1 FROM attachments').fetchone())
-        root = lio.RTSRoot()
-        require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
-        supervise(api, state, jobs)
+        count = 1
+        if os.path.lexists(runtime / 'sessions'):
+            raw = private(runtime, 'sessions')
+            require(re.fullmatch(rb'[1-9][0-9]?', raw) and int(raw) <= 64)
+            count = int(raw)
+            # Never replay a series after a restart, even before first publish.
+            with (runtime / 'started').open('xb'):
+                pass
+        else:
+            require(not os.path.lexists(runtime / 'started'))
+        seen = set()
+        for turn in range(count):
+            jobs = slots(entries, runtime, api)
+            for _, _, pin in jobs:
+                require(pin.pod_uid not in seen)
+                seen.add(pin.pod_uid)
+            if turn == 0 and count > 1:
+                templates = series_templates(jobs)
+            idle(state, lio)
+            supervise(api, state, jobs)
+            if turn + 1 < count:
+                idle(state, lio)
+                rearm(api, jobs, templates)
+                print('Rearmed after round', turn + 1, flush=True)
 
 
 def stop(*_):
