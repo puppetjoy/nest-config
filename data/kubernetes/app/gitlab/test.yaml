@@ -10,8 +10,42 @@ restore_suspended: true # Preserve the installed suspension during controlled up
 restore_job_ttl: 86400 # 24h; keep last restore job in history
 service_name: "%{nest::kubernetes::service}-%{nest::kubernetes::namespace}"
 
+resources:
+  roost-ca:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-roost-ca
+      namespace: test
+    data:
+      roost.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJtekNDQVVLZ0F3SUJBZ0lVWW85QVR2ajVtOThHSStkdlZrZms4SHNQTjlJd0NnWUlLb1pJemowRUF3SXcKR0RFV01CUUdBMVVFQXd3TmNtOXZjM1F0Y3pNdGRHVnpkREFlRncweU5qRXlNVFV4T0RBMk5EQmFGdzB5TnpFeQpNVFV4T0RBMk5EQmFNQmd4RmpBVUJnTlZCQU1NRFhKdmIzTjBMWE16TFhSbGMzUXdXVEFUQmdjcWhrak9QUUlCCkJnZ3Foa2pPUFFNQkJ3TkNBQVFOYWFvL2FPTFhaODRneEVpSlpqaDc0eHhqWnJvSGtmYmlSbVFEaE9vdG03WUYKcTlzRjR4QjFsUEZJNXYveG9BT2FmekJGdGpCZFUwdWtuRkFPMWRQOG8yb3dhREFkQmdOVkhRNEVGZ1FVdmVXTQprTDJhWGxSem9SMkFRZ1lzZThObmNmTXdId1lEVlIwakJCZ3dGb0FVdmVXTWtMMmFYbFJ6b1IyQVFnWXNlOE5uCmNmTXdEd1lEVlIwVEFRSC9CQVV3QXdFQi96QVZCZ05WSFJFRURqQU1od1NzRmdRRGh3Ui9BQUFCTUFvR0NDcUcKU000OUJBTUNBMGNBTUVRQ0lCVkNocGI2dktzOWZtQ2RTSTdNK2p0S2srTnhWaHRQcTcxa0JYbXVqUThzQWlCMgpTL0tBb0p1aTl5SW9iVGFINmdXQ0FQTElZNy9QSmJzRStpOHE1MnUwQXc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+  object-storage-secret:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-object-storage
+      namespace: test
+    data:
+      connection: "%{nest::service::gitlab::object_store_connection_base64}"
+      lfs: "%{nest::service::gitlab::lfs_bucket_config.connection}"
+      packages: "%{nest::service::gitlab::packages_bucket_config.connection}"
+      uploads: "%{nest::service::gitlab::uploads_bucket_config.connection}"
+
 values:
   global:
+    certificates:
+      customCAs:
+        - secret: gitlab-roost-ca
+    appConfig:
+      lfs:
+        connection:
+          key: lfs
+      packages:
+        connection:
+          key: packages
+      uploads:
+        connection:
+          key: uploads
     hosts:
       ssh: "ssh.%{nest::kubernetes::fqdn}"
     psql:

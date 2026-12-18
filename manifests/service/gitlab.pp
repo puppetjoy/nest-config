@@ -30,67 +30,133 @@ class nest::service::gitlab (
       }
       $cnpg_access = base64('encode', $s3['accessKeyID'])
       $cnpg_secret = base64('encode', $s3['accessSecretKey'])
-    } else {
+    } elsif $nest::kubernetes::namespace != 'test' or $nest::kubernetes::service != 'gitlab' {
       $cnpg_backups_bucket_config = nest::kubernetes::bucket_config("${nest::kubernetes::main_service}-cnpg-backups")
     }
 
     if $nest::kubernetes::service == $nest::kubernetes::main_service {
-      $bucket_user = nest::kubernetes::bucket_user(lookup('ceph_object_store'), $nest::kubernetes::service, lookup('ceph_namespace'))
-
-      $artifacts_bucket_config   = nest::kubernetes::bucket_config("${nest::kubernetes::service}-artifacts")
       $effective_backups_namespace = $backups_namespace ? {
         undef   => $nest::kubernetes::namespace,
         default => $backups_namespace,
       }
-      $backups_bucket_config      = nest::kubernetes::bucket_config("${nest::kubernetes::service}-backups", $effective_backups_namespace)
-      $backups_tmp_bucket_config  = nest::kubernetes::bucket_config("${nest::kubernetes::service}-backups-tmp")
-      $lfs_bucket_config         = nest::kubernetes::bucket_config("${nest::kubernetes::service}-lfs")
-      $packages_bucket_config    = nest::kubernetes::bucket_config("${nest::kubernetes::service}-packages")
-      $registry_bucket_config    = nest::kubernetes::bucket_config("${nest::kubernetes::service}-registry")
-      $uploads_bucket_config     = nest::kubernetes::bucket_config("${nest::kubernetes::service}-uploads")
+      if $nest::kubernetes::namespace == 'test' and $nest::kubernetes::service == 'gitlab' {
+        $backups_bucket_config = generate('/bin/sh', '-c', 'kubectl get configmap -n default gitlab-backups-bucket -o json').parsejson['data']
+        $expected = {
+          'artifacts'    => 'bucket-61f6a090-c940-4f8e-b74b-d709ba4dabdb',
+          'backups-tmp'  => 'bucket-ad0a20f8-8ba9-4a89-89cd-e5672f34c7f2',
+          'lfs'          => 'bucket-2afe9a08-c172-4fc4-809a-ec3a62483629',
+          'packages'     => 'bucket-821acbbf-6949-40f9-bd1c-fc513114835a',
+          'registry'     => 'bucket-4aeb14df-cd19-41df-801a-35be647cb3bc',
+          'uploads'      => 'bucket-f17221e1-0919-43ca-882c-ed7d867c699f',
+        }
+        $stores = Hash($expected.map |$name, $bucket| {
+          $secret = generate('/bin/sh', '-c', "kubectl get secret -n roost-s3-test gitlab-${name} -o json").parsejson
+          $spec = base64('decode', $secret['data']['BucketInfo']).parsejson['spec']
+          $client = $spec['secretS3']
+          if $spec['bucketName'] != $bucket or $client['endpoint'] != 'https://172.22.4.3:18443' or
+              empty($client['accessKeyID']) or empty($client['accessSecretKey']) {
+            fail("Invalid TEST GitLab ${name} BucketInfo")
+          }
+          [$name, {
+            'BUCKET_NAME' => $bucket,
+            'client'      => $client,
+            'connection'  => base64('encode', {
+              'provider'              => 'AWS',
+              'aws_access_key_id'     => $client['accessKeyID'],
+              'aws_secret_access_key' => $client['accessSecretKey'],
+              'endpoint'              => $client['endpoint'],
+              'region'                => 'us-east-1',
+              'path_style'            => true,
+            }.to_json),
+          }]
+        })
+        $artifacts_bucket_config    = $stores['artifacts']
+        $backups_tmp_bucket_config  = $stores['backups-tmp']
+        $lfs_bucket_config          = $stores['lfs']
+        $packages_bucket_config     = $stores['packages']
+        $registry_bucket_config     = $stores['registry']
+        $uploads_bucket_config      = $stores['uploads']
+        $object_store_connection_base64 = $stores['artifacts']['connection']
+        $registry = $registry_bucket_config['client']
+        # Registry indents this fragment alongside delete and redirect keys.
+        $driver = {
+          'accesskey'      => $registry['accessKeyID'],
+          'secretkey'      => $registry['accessSecretKey'],
+          'region'         => 'us-east-1',
+          'regionendpoint' => $registry['endpoint'],
+          'bucket'         => $registry_bucket_config['BUCKET_NAME'],
+          'chunksize'      => 67108864,
+          'secure'         => true,
+          'forcepathstyle' => true,
+        }
+        $registry_config_base64 = base64('encode', "s3: ${driver.to_json}")
 
-      $endpoint = $bucket_user['Endpoint']
-      $host_base = $endpoint.regsubst('^https?://', '')
+        # No production backup credential in TEST. Toolbox defaults to scratch only.
+        $scratch = $backups_tmp_bucket_config['client']
+        $scratch_config = @("S3CFG")
+          [default]
+          access_key = ${scratch['accessKeyID']}
+          secret_key = ${scratch['accessSecretKey']}
+          host_base = ${scratch['endpoint'].regsubst('^https://', '')}
+          host_bucket =
+          bucket_location = us-east-1
+          use_https = True
+          | S3CFG
+        $backups_config_base64 = base64('encode', $scratch_config)
+      } else {
+        $backups_bucket_config      = nest::kubernetes::bucket_config("${nest::kubernetes::service}-backups", $effective_backups_namespace)
+        $bucket_user = nest::kubernetes::bucket_user(lookup('ceph_object_store'), $nest::kubernetes::service, lookup('ceph_namespace'))
 
-      # Expects s3cmd config
-      # see: https://docs.gitlab.com/charts/backup-restore/#backups-to-s3
-      # example: https://docs.gitlab.com/charts/advanced/external-object-storage/#backups-storage-example
-      $backups_config = @("S3CFG")
-        [default]
-        access_key = ${backups_bucket_config['AWS_ACCESS_KEY_ID']}
-        secret_key = ${backups_bucket_config['AWS_SECRET_ACCESS_KEY']}
-        host_base = ${backups_bucket_config['BUCKET_HOST']}
-        host_bucket = %(bucket)s.${backups_bucket_config['BUCKET_HOST']}
-        use_https = False
-        | S3CFG
+        $artifacts_bucket_config   = nest::kubernetes::bucket_config("${nest::kubernetes::service}-artifacts")
+        $backups_tmp_bucket_config  = nest::kubernetes::bucket_config("${nest::kubernetes::service}-backups-tmp")
+        $lfs_bucket_config         = nest::kubernetes::bucket_config("${nest::kubernetes::service}-lfs")
+        $packages_bucket_config    = nest::kubernetes::bucket_config("${nest::kubernetes::service}-packages")
+        $registry_bucket_config    = nest::kubernetes::bucket_config("${nest::kubernetes::service}-registry")
+        $uploads_bucket_config     = nest::kubernetes::bucket_config("${nest::kubernetes::service}-uploads")
 
-      # Object Storage connection for GitLab Rails
-      # see: https://docs.gitlab.com/charts/charts/globals/#connection
-      # example: https://gitlab.com/gitlab-org/charts/gitlab/-/blob/master/examples/objectstorage/rails.s3.yaml
-      $object_store_connection = @("YAML")
-        provider: AWS
-        aws_access_key_id: ${bucket_user['AccessKey']}
-        aws_secret_access_key: ${bucket_user['SecretKey']}
-        endpoint: ${endpoint}
-        | YAML
+        $endpoint = $bucket_user['Endpoint']
+        $host_base = $endpoint.regsubst('^https?://', '')
 
-      # Registry object storage config
-      # see: https://docs.gitlab.com/charts/charts/registry/#storage
-      # example: https://gitlab.com/gitlab-org/charts/gitlab/-/blob/master/examples/objectstorage/registry.s3.yaml
-      $registry_config = @("YAML")
-        s3:
-          accesskey: ${bucket_user['AccessKey']}
-          secretkey: ${bucket_user['SecretKey']}
-          region: not-important
-          regionendpoint: ${endpoint}
-          bucket: ${registry_bucket_config['BUCKET_NAME']}
-          chunksize: 67108864 # 64 MiB
-          secure: false
-        | YAML
+        # Expects s3cmd config
+        # see: https://docs.gitlab.com/charts/backup-restore/#backups-to-s3
+        # example: https://docs.gitlab.com/charts/advanced/external-object-storage/#backups-storage-example
+        $backups_config = @("S3CFG")
+          [default]
+          access_key = ${backups_bucket_config['AWS_ACCESS_KEY_ID']}
+          secret_key = ${backups_bucket_config['AWS_SECRET_ACCESS_KEY']}
+          host_base = ${backups_bucket_config['BUCKET_HOST']}
+          host_bucket = %(bucket)s.${backups_bucket_config['BUCKET_HOST']}
+          use_https = False
+          | S3CFG
 
-      $backups_config_base64          = base64('encode', $backups_config)
-      $object_store_connection_base64 = base64('encode', $object_store_connection)
-      $registry_config_base64         = base64('encode', $registry_config)
+        # Object Storage connection for GitLab Rails
+        # see: https://docs.gitlab.com/charts/charts/globals/#connection
+        # example: https://gitlab.com/gitlab-org/charts/gitlab/-/blob/master/examples/objectstorage/rails.s3.yaml
+        $object_store_connection = @("YAML")
+          provider: AWS
+          aws_access_key_id: ${bucket_user['AccessKey']}
+          aws_secret_access_key: ${bucket_user['SecretKey']}
+          endpoint: ${endpoint}
+          | YAML
+
+        # Registry object storage config
+        # see: https://docs.gitlab.com/charts/charts/registry/#storage
+        # example: https://gitlab.com/gitlab-org/charts/gitlab/-/blob/master/examples/objectstorage/registry.s3.yaml
+        $registry_config = @("YAML")
+          s3:
+            accesskey: ${bucket_user['AccessKey']}
+            secretkey: ${bucket_user['SecretKey']}
+            region: not-important
+            regionendpoint: ${endpoint}
+            bucket: ${registry_bucket_config['BUCKET_NAME']}
+            chunksize: 67108864 # 64 MiB
+            secure: false
+          | YAML
+
+        $backups_config_base64          = base64('encode', $backups_config)
+        $object_store_connection_base64 = base64('encode', $object_store_connection)
+        $registry_config_base64         = base64('encode', $registry_config)
+      }
 
       if $gmail_password {
         $gmail_password_base64 = base64('encode', $gmail_password)
