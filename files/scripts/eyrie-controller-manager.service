@@ -1,0 +1,49 @@
+[Unit]
+Description=Eyrie standalone Kubernetes controller-manager
+ConditionHost=kestrel
+Wants=network-online.target eyrie-apiserver.service
+After=network-online.target eyrie-apiserver.service
+StartLimitIntervalSec=120
+StartLimitBurst=6
+
+[Service]
+DynamicUser=yes
+UMask=0077
+LoadCredential=ca.crt:/etc/eyrie-controller-manager/ca.crt
+LoadCredential=local.conf:/etc/eyrie-controller-manager/local.conf
+LoadCredential=controller-manager.crt:/etc/eyrie-controller-manager/controller-manager.crt
+LoadCredential=controller-manager.key:/etc/eyrie-controller-manager/controller-manager.key
+LoadCredential=sa.key:/etc/eyrie-controller-manager/sa.key
+LoadCredential=ca.key:/etc/eyrie-controller-manager/ca.key
+LoadCredential=front.crt:/etc/eyrie-controller-manager/front.crt
+ExecStart=/opt/eyrie-control/bin/kube-controller-manager --bind-address=127.0.0.1 \
+  --kubeconfig=%d/local.conf \
+  --authentication-kubeconfig=%d/local.conf \
+  --authorization-kubeconfig=%d/local.conf \
+  --leader-elect=true \
+  --allocate-node-cidrs=true \
+  --cluster-cidr=192.168.0.0/16 \
+  --cluster-name=eyrie \
+  --client-ca-file=%d/ca.crt \
+  --cluster-signing-cert-file=%d/ca.crt \
+  --cluster-signing-key-file=%d/ca.key \
+  --controllers=*,bootstrapsigner,tokencleaner \
+  --requestheader-client-ca-file=%d/front.crt \
+  --root-ca-file=%d/ca.crt \
+  --service-account-private-key-file=%d/sa.key \
+  --use-service-account-credentials=true \
+  --service-cluster-ip-range=10.96.0.0/12
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

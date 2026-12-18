@@ -1,0 +1,34 @@
+[Unit]
+Description=Eyrie standalone Kubernetes scheduler
+ConditionHost=kestrel
+Wants=network-online.target eyrie-apiserver.service
+After=network-online.target eyrie-apiserver.service
+StartLimitIntervalSec=120
+StartLimitBurst=6
+
+[Service]
+DynamicUser=yes
+UMask=0077
+LoadCredential=ca.crt:/etc/eyrie-scheduler/ca.crt
+LoadCredential=local.conf:/etc/eyrie-scheduler/local.conf
+LoadCredential=scheduler.crt:/etc/eyrie-scheduler/scheduler.crt
+LoadCredential=scheduler.key:/etc/eyrie-scheduler/scheduler.key
+ExecStart=/opt/eyrie-control/bin/kube-scheduler --bind-address=127.0.0.1 \
+  --kubeconfig=%d/local.conf \
+  --authentication-kubeconfig=%d/local.conf \
+  --authorization-kubeconfig=%d/local.conf \
+  --leader-elect=true
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
