@@ -1,0 +1,115 @@
+#!/bin/bash
+# Caller fences workload admission and verifies unmounts before stopping clients.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+[[ $EUID == 0 && $# == 6 && $(hostname -s) == "$1" && ! -e /etc/krb5.keytab && ! -L /etc/krb5.keytab ]]
+host=$1 action=$2 series=$3 uid=$4 guid=$5 expected=$6
+[[ $series =~ ^[a-f0-9]{32}$ && $uid =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ && $guid =~ ^[1-9][0-9]{0,19}$ ]]
+case $action in
+  start) [[ $expected == none ]] ;;
+  status|stop) [[ $expected =~ ^[a-f0-9]{32}(:[a-f0-9]{32})?$ || ( $action == status && $expected == none ) ]] ;;
+  *) exit 1 ;;
+esac
+field() { systemctl show -p "$2" --value "$1"; }
+inactive() { [[ $(field "$1" ActiveState) == inactive ]]; }
+identity() {
+  local id
+  id=$(field "$1" InvocationID)
+  [[ $id =~ ^[0-9a-f]{32}$ && $(field "$1" ActiveState) == active ]] || return 1
+  printf %s "$id"
+}
+listener() {
+  local sockets
+  sockets=$(ss -Hnlt sport = :"$1" | awk '{print $4}') || return 1
+  [[ $sockets == "172.22.4.3:$1" ]]
+}
+idle_worker() {
+  local opts
+  opts=$(findmnt -rn -o FSTYPE,OPTIONS)
+  awk '$1 ~ /^nfs4?$/ && $2 !~ /(^|,)sec=sys(,|$)/ {bad=1} END {exit bad}' <<<"$opts" || return 1
+  local sockets
+  sockets=$(ss -Hnt state established dst 172.22.4.3 dport = :2049)
+  [[ -z $sockets ]]
+}
+case $host in
+  kestrel)
+    exec 9>/run/lock/roost-2460.lock
+    flock -n 9
+    root=/etc/eyrie-controller
+    [[ $(</run/eyrie-attach/test-series) == "$series" && ! -e /run/eyrie-attach/drain ]]
+    systemctl is-active --quiet eyrie-attach
+    ds=roost/eyrie/test/block/pvc-$uid
+    [[ $(findmnt -nro SOURCE -M /var/lib/eyrie-controller/kdc) == "$ds[/kdc]" ]]
+    [[ $(zfs get -Hp -o value guid "$ds") == "$guid" ]]
+    jq -e --arg guid "$guid" '.recovery_guid == $guid and .test_file.namespace == "test" and .test_file.storage_class == "roost-test-files"' "$root/nfs.json" >/dev/null
+    if [[ $action == start ]]; then
+      inactive eyrie-kdc; inactive eyrie-nfs; inactive proc-fs-nfsd.mount
+      sockets=$(ss -Hlt 'sport = :2049 or sport = :10088')
+      [[ -z $sockets ]]
+      systemctl start eyrie-kdc
+      for i in {1..30}; do if listener 10088; then break; fi; sleep .5; done
+      listener 10088
+      systemctl start eyrie-nfs
+    fi
+    listener 10088; listener 2049
+    [[ $(</proc/fs/nfsd/threads) == 4 ]]
+    kdc=$(identity eyrie-kdc); nfs=$(identity eyrie-nfs)
+    receipt=$kdc:$nfs
+    [[ $expected == none || $expected == "$receipt" ]]
+    if [[ $action == stop ]]; then
+      sockets=$(ss -Hnt state established sport = :2049)
+      clients=$(ls -A /proc/fs/nfsd/clients)
+      [[ -z $sockets && -z $clients ]]
+      systemctl stop eyrie-nfs
+      inactive eyrie-nfs
+      systemctl stop eyrie-kdc
+      inactive eyrie-kdc
+      if mountpoint -q /proc/fs/nfsd; then
+        [[ $(</proc/fs/nfsd/threads) == 0 ]]
+        systemctl stop proc-fs-nfsd.mount
+      fi
+      inactive proc-fs-nfsd.mount
+      sockets=$(ss -Hlt 'sport = :2049 or sport = :10088')
+      [[ -z $sockets ]]
+    fi ;;
+  eagle|kite)
+    exec 9>/run/lock/eyrie-nfs-client.lock
+    flock -n 9
+    root=/run/eyrie-nfs-client
+    label=$(printf '%s' "$series:$host:$uid:$guid" | sha256sum | cut -d' ' -f1)
+    [[ ! -L $root && $(stat -c %u:%g:%a "$root") == 0:0:700 && $(<"$root/receipt") == "$label" ]]
+    [[ $(</run/eyrie-publish/test-series) == "$series" && ! -e /run/eyrie-publish/drain ]]
+    systemctl is-active --quiet eyrie-publish
+    unit=eyrie-nfs-client.service
+    pipe=var-lib-nfs-rpc_pipefs.mount
+    inactive rpc-gssd
+    if [[ $action == start ]]; then
+      inactive "$unit"; inactive "$pipe"; idle_worker
+      if pgrep -x rpc.gssd >/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+      systemctl start "$unit"
+    fi
+    receipt=$(identity "$unit")
+    [[ $expected == none || $expected == "$receipt" ]]
+    pid=$(field "$unit" MainPID)
+    [[ $pid =~ ^[1-9][0-9]*$ ]]
+    cache=/proc/$pid/root/tmp/krb5cc_1001
+    for i in {1..60}; do
+      if [[ -f $cache ]] && pgrep -P "$pid" -x rpc.gssd >/dev/null; then break; fi
+      sleep .5
+    done
+    [[ $(stat -c %u:%g:%a "$cache") == 1001:0:600 ]]
+    pgrep -P "$pid" -x rpc.gssd >/dev/null
+    current=$(identity "$unit")
+    [[ $current == "$receipt" ]]
+    if [[ $action == stop ]]; then
+      idle_worker
+      systemctl stop "$unit"
+      inactive "$unit"
+      if pgrep -x rpc.gssd >/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+      systemctl stop "$pipe"
+      inactive "$pipe"
+    fi ;;
+  *) exit 1 ;;
+esac
+printf '%s %s\n' "$action" "$receipt"
