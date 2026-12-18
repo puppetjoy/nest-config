@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""One inherited TEST listener; no host network, bridge or published admin ports."""
+"""One inherited listener; no host network, bridge or published admin ports."""
 import asyncio
 import http.client
 import json
@@ -9,10 +9,19 @@ import socket
 import ssl
 import sys
 
-ADDRESS = ('172.22.4.3', 18443)
+SCRIPT = os.path.basename(__file__)
+if SCRIPT == 'eyrie-s3-test.py':
+    SCOPE, PORT, VOLUME_MB, COUNT = 'test', 18443, 1024, 720
+    CLIENTS = {'172.22.4.2', '172.22.4.3', '172.22.4.4'}
+elif SCRIPT == 'eyrie-s3-production.py':
+    SCOPE, PORT, VOLUME_MB, COUNT = 'production', 19443, 4096, 576
+    CLIENTS = {'172.22.4.2', '172.22.4.3', '172.22.4.4', '172.22.4.10', '172.22.4.11'}
+else:
+    raise SystemExit(2)
+ADDRESS = ('172.22.4.3', PORT)
 # Protected riscv64 manifest cd894a6073e9a34973138b1cf84e0055bf44ef3eec08a58bff2549833b566463
 IMAGE = '37c2b6730eddc676a3ad1d7c035370563e227ac76a7eb8b05f4fa0c1d6fc831b'
-ROOT = '/srv/eyrie/s3-test'
+ROOT = '/srv/eyrie/s3-' + SCOPE
 
 
 def launch():
@@ -20,14 +29,14 @@ def launch():
     os.dup2(listener.fileno(), 3)
     os.set_inheritable(3, True)
     os.execv('/usr/bin/podman', [
-        'podman', 'run', '--name=eyrie-s3-test', '--rm', '--pull=never', '--preserve-fds=1',
+        'podman', 'run', '--name=eyrie-s3-' + SCOPE, '--rm', '--pull=never', '--preserve-fds=1',
         '--network=none', '--read-only', '--read-only-tmpfs=false', '--user=65534:65534',
         '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=128m,notmpcopyup', '--cap-drop=all',
         '--security-opt=no-new-privileges', '--memory=8g', '--memory-swap=8g', '--cpus=4',
         '--stop-timeout=60', '-e', 'HOME=/data', '-e', 'GOMEMLIMIT=5GiB', '-w', '/data',
         '-v', ROOT + '/private:/private:ro', '-v', ROOT + '/data:/data:rw',
-        '-v', '/usr/local/sbin/eyrie-s3-test.py:/serve.py:ro',
-        '--entrypoint=/usr/bin/python3', IMAGE, '-I', '/serve.py', 'serve'])
+        '-v', f'/usr/local/sbin/{SCRIPT}:/{SCRIPT}:ro',
+        '--entrypoint=/usr/bin/python3', IMAGE, '-I', '/' + SCRIPT, 'serve'])
 
 
 async def pipe(reader, writer):
@@ -40,8 +49,7 @@ async def pipe(reader, writer):
 async def relay(reader, writer):
     backend = None
     try:
-        # Falcon and Owl TEST clients, plus local Kestrel probes.
-        if writer.get_extra_info('peername')[0] not in {'172.22.4.2', '172.22.4.3', '172.22.4.4'}:
+        if writer.get_extra_info('peername')[0] not in CLIENTS:
             return
         async with asyncio.timeout(300):
             source, backend = await asyncio.open_connection('127.0.0.1', 8333)
@@ -80,7 +88,7 @@ async def serve():
     os.umask(0o077)
     weed = await asyncio.create_subprocess_exec(
         '/opt/eyrie-s3/bin/weed', 'server', '-dir=/data', '-ip=127.0.0.1', '-ip.bind=127.0.0.1',
-        '-master.volumeSizeLimitMB=1024', '-volume.max=720', '-s3', '-s3.cert.file=/private/server.crt',
+        f'-master.volumeSizeLimitMB={VOLUME_MB}', f'-volume.max={COUNT}', '-s3', '-s3.cert.file=/private/server.crt',
         '-s3.key.file=/private/server.key', '-s3.config=/private/iam.json')
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, weed.terminate)
     try:
@@ -91,7 +99,7 @@ async def serve():
                 async with await asyncio.start_server(relay, sock=listener):
                     raise SystemExit(await weed.wait())
             await asyncio.sleep(1)
-        raise RuntimeError('TEST TLS authorization gate failed')
+        raise RuntimeError('S3 TLS authorization gate failed')
     finally:
         if weed.returncode is None:
             weed.terminate()
