@@ -1,0 +1,486 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  backup: {}
+  restore: {}
+
+  roost-controller:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: roost-controller
+      namespace: roost-s3-production
+    automountServiceAccountToken: false
+  roost-controller-clusterrole:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: roost-s3-production-roost-controller
+    rules:
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclasses
+      verbs:
+      - get
+      resourceNames:
+      - roost-s3-production
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclaims
+      verbs:
+      - list
+      - watch
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - buckets
+      verbs:
+      - create
+      - get
+      - delete
+  roost-controller-clusterrole-binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: roost-s3-production-roost-controller
+    subjects:
+    - kind: ServiceAccount
+      name: roost-controller
+      namespace: roost-s3-production
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: roost-s3-production-roost-controller
+  roost-controller-role:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: roost-s3-production-roost-controller
+      namespace: roost-s3-production
+    rules:
+    - apiGroups:
+      - ''
+      resources:
+      - events
+      verbs:
+      - create
+      - patch
+    - apiGroups:
+      - coordination.k8s.io
+      resources:
+      - leases
+      verbs:
+      - get
+      - update
+      - create
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclaims
+      verbs:
+      - get
+      - update
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclaims/status
+      verbs:
+      - update
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+  roost-controller-role-binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: roost-s3-production-roost-controller
+      namespace: roost-s3-production
+    subjects:
+    - kind: ServiceAccount
+      name: roost-controller
+      namespace: roost-s3-production
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: roost-s3-production-roost-controller
+  roost-sidecar:
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: roost-sidecar
+      namespace: roost-s3-production
+    automountServiceAccountToken: false
+  roost-sidecar-clusterrole:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: roost-s3-production-roost-sidecar
+    rules:
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclasses
+      verbs:
+      - get
+      resourceNames:
+      - roost-s3-production
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketaccessclasses
+      verbs:
+      - get
+      resourceNames:
+      - roost-s3-production
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - buckets
+      verbs:
+      - get
+      - list
+      - watch
+      - update
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - buckets/status
+      verbs:
+      - update
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketaccesses
+      verbs:
+      - list
+      - watch
+  roost-sidecar-clusterrole-binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: roost-s3-production-roost-sidecar
+    subjects:
+    - kind: ServiceAccount
+      name: roost-sidecar
+      namespace: roost-s3-production
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: roost-s3-production-roost-sidecar
+  roost-sidecar-role:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: roost-s3-production-roost-sidecar
+      namespace: roost-s3-production
+    rules:
+    - apiGroups:
+      - ''
+      resources:
+      - events
+      verbs:
+      - create
+      - patch
+    - apiGroups:
+      - coordination.k8s.io
+      resources:
+      - leases
+      verbs:
+      - get
+      - update
+      - create
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclaims
+      verbs:
+      - get
+      - update
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketclaims/status
+      verbs:
+      - update
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketaccesses
+      verbs:
+      - get
+      - update
+      - delete
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+    - apiGroups:
+      - objectstorage.k8s.io
+      resources:
+      - bucketaccesses/status
+      verbs:
+      - update
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+    - apiGroups:
+      - ''
+      resources:
+      - secrets
+      verbs:
+      - get
+      - update
+      - delete
+      resourceNames:
+      - registry
+      - gitlab-artifacts
+      - gitlab-backups
+      - gitlab-backups-tmp
+      - gitlab-cnpg-backups
+      - gitlab-lfs
+      - gitlab-packages
+      - gitlab-registry
+      - gitlab-uploads
+    - apiGroups:
+      - ''
+      resources:
+      - secrets
+      verbs:
+      - create
+  roost-sidecar-role-binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: roost-s3-production-roost-sidecar
+      namespace: roost-s3-production
+    subjects:
+    - kind: ServiceAccount
+      name: roost-sidecar
+      namespace: roost-s3-production
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: roost-s3-production-roost-sidecar
+  credentials-policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: roost-s3-production-credentials
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+        - apiGroups:
+          - ''
+          apiVersions:
+          - v1
+          resources:
+          - secrets
+          operations:
+          - CREATE
+          - UPDATE
+      matchConditions:
+      - name: production-scope
+        expression: request.namespace == 'roost-s3-production' && (request.userInfo.username == 'system:serviceaccount:roost-s3-production:roost-sidecar'
+          || object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads'])
+      validations:
+      - expression: request.userInfo.username == 'system:serviceaccount:roost-s3-production:roost-sidecar' && object.metadata.name
+          in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads'] && object.type == 'Opaque' && has(object.data) && size(object.data)
+          == 1 && 'BucketInfo' in object.data
+        message: Restricted to the retained Roost production credentials contract.
+  credentials-binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: roost-s3-production-credentials
+    spec:
+      policyName: roost-s3-production-credentials
+      validationActions:
+      - Deny
+      matchResources:
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: roost-s3-production
+  access-policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: roost-s3-production-access
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+        - apiGroups:
+          - objectstorage.k8s.io
+          apiVersions:
+          - v1alpha1
+          resources:
+          - bucketaccesses
+          operations:
+          - CREATE
+          - UPDATE
+      matchConditions:
+      - name: production-scope
+        expression: request.namespace == 'roost-s3-production' || (has(object.spec.bucketAccessClassName) && object.spec.bucketAccessClassName
+          == 'roost-s3-production')
+      validations:
+      - expression: 'request.namespace == ''roost-s3-production'' && object.spec.bucketAccessClassName == ''roost-s3-production''
+          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads''] && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
+          == object.metadata.name && object.spec.protocol
+          == ''S3'' && !has(object.spec.serviceAccountName)'
+        message: Restricted to the retained Roost production access contract.
+  access-binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: roost-s3-production-access
+    spec:
+      policyName: roost-s3-production-access
+      validationActions:
+      - Deny
+  claim-policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: roost-s3-production-claim
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+        - apiGroups:
+          - objectstorage.k8s.io
+          apiVersions:
+          - v1alpha1
+          resources:
+          - bucketclaims
+          operations:
+          - CREATE
+          - UPDATE
+      matchConditions:
+      - name: production-scope
+        expression: request.namespace == 'roost-s3-production' || (has(object.spec.bucketClassName) && object.spec.bucketClassName
+          == 'roost-s3-production')
+      validations:
+      - expression: request.namespace == 'roost-s3-production' && object.spec.bucketClassName == 'roost-s3-production' && (oldObject
+          == null || oldObject.spec == object.spec) && object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads']
+          && !has(object.spec.existingBucketName) && object.spec.protocols == ['S3']
+        message: Restricted to the retained Roost production claim contract.
+  claim-binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: roost-s3-production-claim
+    spec:
+      policyName: roost-s3-production-claim
+      validationActions:
+      - Deny
+  bucket-policy:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: roost-s3-production-bucket
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+        - apiGroups:
+          - objectstorage.k8s.io
+          apiVersions:
+          - v1alpha1
+          resources:
+          - buckets
+          - buckets/status
+          operations:
+          - CREATE
+          - UPDATE
+          - DELETE
+      matchConditions:
+      - name: production-scope
+        expression: request.userInfo.username in ['system:serviceaccount:roost-s3-production:roost-sidecar', 'system:serviceaccount:roost-s3-production:roost-controller']
+          || (object != null && object.spec.driverName.lowerAscii() == 'roost-production.objectstorage.k8s.io') || (oldObject
+          != null && oldObject.spec.driverName.lowerAscii() == 'roost-production.objectstorage.k8s.io')
+      validations:
+      - expression: '[object, oldObject].all(b, b == null || (b.spec.driverName == ''roost-production.objectstorage.k8s.io''
+          && b.spec.bucketClassName == ''roost-s3-production'' && b.spec.deletionPolicy == ''Retain'' && b.spec.bucketClaim.namespace
+          == ''roost-s3-production'' && b.spec.bucketClaim.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads''] && b.metadata.name
+          == ''bucket-'' + b.spec.bucketClaim.uid && !has(b.spec.existingBucketID) && !has(b.spec.parameters) && b.spec.protocols
+          == [''S3''])) && (object == null || oldObject == null || object.spec == oldObject.spec)'
+        message: Restricted to the retained Roost production bucket contract.
+  bucket-binding:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: roost-s3-production-bucket
+    spec:
+      policyName: roost-s3-production-bucket
+      validationActions:
+      - Deny
+
+
+  bucket-class:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClass
+    metadata:
+      name: roost-s3-production
+    driverName: roost-production.objectstorage.k8s.io
+    deletionPolicy: Retain
+  access-class:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccessClass
+    metadata:
+      name: roost-s3-production
+    driverName: roost-production.objectstorage.k8s.io
+    authenticationType: Key
