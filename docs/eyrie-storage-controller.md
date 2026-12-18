@@ -861,11 +861,19 @@ actual application UIDs and avoid recursive fsGroup ownership changes.
 
 `bolt plan run nest::eyrie::test::series host=eagle` checks an inactive
 unit with no runtime inputs. Repeat for Kite and Kestrel. For one parked
-TEST claim, stage the private inputs described above on all three hosts,
-including a fresh common `test-series` value (32 lowercase hex digits,
-no newline, mode 0600). It identifies the staging operation, not a grant.
-Verify installed hashes, policy, mount identities and an empty ledger
-before startup. No credentials go into plan arguments.
+TEST claim, stage the controller inputs described above on Kestrel except
+for the peer keys. Include a fresh `test-series` value (32 lowercase hex
+digits, no newline, mode 0600). It identifies staging, not a grant. Verify
+installed hashes, policy, mount identities and an empty ledger first.
+
+Run `bolt plan run nest::eyrie::test::pair worker=eagle series=<id>` and
+repeat for Kite while all units are inactive. Kestrel generates a distinct
+peer key for each worker. Bolt carries the worker public key and the
+RSA-OAEP sealed publication, series and peer key, never the plaintext
+secret. The worker discards its private key after staging; an expiry timer
+also removes that series' private key after 15 minutes. On partial failure
+inspect both hosts before cleanup. Never reuse a series or overwrite peer
+keys. Pairing does not register the workers or start the controller.
 
 Use `action=start series=<id>` per worker. Save the returned invocation
 IDs and verify both CSINode registrations before starting Kestrel the same

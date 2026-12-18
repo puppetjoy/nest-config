@@ -1,0 +1,124 @@
+#!/usr/bin/python3 -IB
+"""Stage one TEST worker from an inactive controller. Only public and sealed bytes cross Bolt."""
+import base64
+import fcntl
+import json
+import os
+import re
+import resource
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+CONTROLLER = Path('/run/eyrie-attach')
+WORKER = Path('/run/eyrie-publish')
+PADDING = ['-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256', '-pkeyopt', 'rsa_mgf1_md:sha256']
+
+
+def check(ok):
+    if not ok:
+        raise RuntimeError('TEST pairing precondition failed')
+
+
+def run(*args, data=None):
+    return subprocess.check_output(args, input=data, timeout=45)
+
+
+def write(path, data):
+    with path.open('xb') as stream:
+        stream.write(data)
+
+
+def lock(path):
+    info = path.lstat()
+    check(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700)
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    check(os.path.samestat(info, os.fstat(fd)))
+    return fd
+
+
+def wrap(root, node, series, public):
+    key = os.urandom(32)
+    pin = json.loads(private(root, 'publication.json'), object_pairs_hook=unique)
+    check(pin['node'] == 'scheduler' and pin['pod_uid'] == 'template')
+    pin.update(node=node, pod_uid='receipt')
+    Publication(**pin).validate(worker=True)
+    packet = json.dumps([series, pin, key.hex()], separators=(',', ':')).encode('ascii')
+    with tempfile.NamedTemporaryFile(dir=root) as f:
+        f.write(public)
+        f.flush()
+        sealed = run('openssl', 'pkeyutl', '-encrypt', '-pubin', '-keyform', 'DER', '-inkey',
+                     f.name, *PADDING, data=packet)
+    check(len(sealed) == 512)
+    write(root / ('peer.' + node), key)
+    return sealed
+
+
+def unwrap(root, node, series, sealed):
+    path = root / f'private-{series}.pem'
+    check(len(sealed) == 512 and private(root, f'private-{series}.pem'))
+    data = run('openssl', 'pkeyutl', '-decrypt', '-inkey', path, *PADDING, data=sealed)
+    identity, pin, secret = json.loads(data, object_pairs_hook=unique)
+    check(identity == series and pin['node'] == node and pin['pod_uid'] == 'receipt')
+    Publication(**pin).validate(worker=True)
+    check(re.fullmatch('[a-f0-9]{64}', secret))
+    write(root / 'publication.json', json.dumps(pin).encode('ascii'))
+    write(root / 'peer', bytes.fromhex(secret))
+    write(root / 'sessions', b'until-drain')
+    path.unlink()
+    write(root / 'test-series', series.encode('ascii'))
+
+def main(action, node, series, value):
+    check(node in ('kite', 'eagle') and re.fullmatch('[a-f0-9]{32}', series))
+    host = socket.gethostname().split('.')[0]
+    controller = action == 'seal'
+    check(host == ('kestrel' if controller else node))
+    root = CONTROLLER if controller else WORKER
+    check(run('findmnt', '-nro', 'FSTYPE', '-T', '/run').strip() == b'tmpfs')
+    if not controller:
+        lock(Path('/usr/local/lib/eyrie-worker'))
+    if action == 'prepare':
+        check(value == 'none')
+        root.mkdir(mode=0o700)
+    lock(root)
+    check(run('systemctl', 'show', '-p', 'ActiveState', '--value', root.name + '.service').strip() == b'inactive')
+    check(not any(os.path.lexists(root / item) for item in ('start-requested', 'started', 'drain')))
+    if controller:
+        check(private(root, 'test-series') == series.encode('ascii'))
+        check(private(root, 'sessions') == b'until-drain' and private(root, 'independent') == b'1')
+        policy = json.loads(private(Path('/etc/eyrie-controller'), 'policy.json'), object_pairs_hook=unique)
+        claim, = policy['claims']
+        check(policy['environment'] == claim['namespace'] == 'test' and claim['storage_class'] == 'roost-test-block')
+        check(claim['uid'] == json.loads(private(root, 'publication.json'))['claim_uid'])
+        check(node in json.loads(private(root, 'consumer.json'))['workers'])
+        result = wrap(root, node, series, base64.b64decode(value, validate=True))
+    elif action == 'prepare':
+        write(root / 'pending', series.encode('ascii'))
+        key = root / f'private-{series}.pem'
+        run('systemd-run', '--quiet', '--unit=eyrie-wrap-' + series, '--on-active=15min',
+            '--timer-property=AccuracySec=1s', '/bin/rm', '-f', key)
+        write(key, run('openssl', 'genpkey', '-quiet', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:4096'))
+        result = run('openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER')
+    else:
+        check(action == 'stage' and private(root, 'pending') == series.encode('ascii'))
+        check({p.name for p in root.iterdir()} == {'pending', f'private-{series}.pem'})
+        unwrap(root, node, series, base64.b64decode(value, validate=True))
+        (root / 'pending').unlink()
+        print('staged')
+        return
+    print(base64.b64encode(result).decode('ascii'))
+
+
+if __name__ == '__main__':
+    check(os.geteuid() == 0 and len(sys.argv) == 5)
+    os.umask(0o077)
+    os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    sys.path.insert(0, '/usr/local/lib/eyrie-' + ('storage' if sys.argv[1] == 'seal' else 'worker'))
+    from eyrie_block import Publication, private, unique
+    main(*sys.argv[1:])
