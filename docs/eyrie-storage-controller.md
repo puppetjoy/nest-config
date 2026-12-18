@@ -152,8 +152,10 @@ sorted ASCII Python JSON of `[identity, spec]`; identity includes namespace,
 name, labels, annotations and ownerReferences (null if absent). Pin all
 API defaults and admission mutations. Use deterministic pod specs and a
 restricted namespace; the digest does not authenticate the creator or pin
-external Secret or ConfigMap contents. Start after pod creation. The
-controller resolves that exact name once, validates the UID, and rechecks
+external Secret or ConfigMap contents. Kestrel can start before the pods.
+It shares a 60-second discovery window across the batch, retrying only
+NotFound on each exact pod name. It accepts only the first object observed,
+opens no targets until all templates match, and rechecks
 both UID and digest before granting access. A replacement or a changed
 spec needs a new admission. No list permission is needed.
 The worker needs neither Kubernetes credentials nor a new network service.

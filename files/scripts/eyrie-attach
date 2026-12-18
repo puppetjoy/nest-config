@@ -41,7 +41,22 @@ def pod_digest(obj):
     return hashlib.sha256(payload.encode('ascii')).hexdigest()
 
 
-def resolve(api, directory, entry):
+def first_pod(api, path, deadline):
+    while time.monotonic() < deadline:
+        try:
+            obj = api(path)
+        except ApiError as error:
+            if error.status != 404:
+                raise
+            time.sleep(1)
+        else:
+            if time.monotonic() < deadline:
+                return obj
+            break
+    raise TimeoutError('waiting for named consumer')
+
+
+def resolve(api, directory, entry, deadline):
     # Resolve once, before opening any targets. Never follow a replacement
     # by name while waiting for registration or publishing the receipt.
     data = json.loads(private(directory, 'publication.json'), object_pairs_hook=unique)
@@ -50,7 +65,7 @@ def resolve(api, directory, entry):
     else:
         require(os.path.lexists(directory / 'peer'))
         expected = json.loads(private(directory, 'consumer.json'), object_pairs_hook=unique)
-        obj = api(pod_path(entry, expected['pod']))
+        obj = first_pod(api, pod_path(entry, expected['pod']), deadline)
         require(pod_digest(obj) == expected['pod_sha256'])
         data['pod_uid'] = obj['metadata']['uid']
         pin = Publication(**data)
@@ -190,11 +205,12 @@ def slots(entries, runtime, api=None):
     require(len({a.uid for a in entries}) == len(entries))
     require(len({(a.namespace, a.claim) for a in entries}) == len(entries))
     result = []
+    deadline = time.monotonic() + 60
     for entry in entries:
         entry.validate()
         require(entry.ext4 and entry.driver == DRIVER)
         directory = runtime if len(entries) == 1 else runtime / ('pvc-' + entry.uid)
-        pin = resolve(api, directory, entry)
+        pin = resolve(api, directory, entry, deadline)
         require(pin.claim_uid == entry.uid and pin.mib <= entry.ceiling_mib)
         pin.route(controller=True)
         result.append((directory, entry, pin))
