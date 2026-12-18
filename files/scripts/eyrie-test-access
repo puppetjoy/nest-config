@@ -1,0 +1,54 @@
+#!/usr/bin/python3 -IB
+"""Render ephemeral TEST controller permissions; never create or mint credentials."""
+import hashlib
+import json
+import re
+import sys
+import uuid
+
+DRIVER = 'block.roost.eyrie'
+STORAGE = 'storage.k8s.io'
+RBAC = 'rbac.authorization.k8s.io'
+
+
+def rule(group, resource, verbs, *names):
+    value = dict(apiGroups=[group], resources=[resource], verbs=verbs.split())
+    if names:
+        value['resourceNames'] = list(names)
+    return value
+
+
+def render(series, uid, claim, pod):
+    if not re.fullmatch('[a-f0-9]{32}', series) or str(uuid.UUID(uid)) != uid:
+        raise ValueError('invalid series or claim UID')
+    for name in (claim, pod):
+        if not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name):
+            raise ValueError('invalid TEST name')
+    name = 'roost-attach-' + series
+    workers = ('kite', 'eagle')
+    volume = 'pvc-' + uid
+    attachments = ['csi-' + hashlib.sha256((volume + DRIVER + node).encode()).hexdigest() for node in workers]
+    account = dict(name=name, namespace='test')
+    yield dict(apiVersion='v1', kind='ServiceAccount', metadata=account, automountServiceAccountToken=False)
+    local = [rule('', 'serviceaccounts/token', 'create', name),
+             rule('', 'pods', 'get', pod),
+             rule('', 'persistentvolumeclaims', 'get', claim)]
+    cluster = [rule('', 'nodes', 'get', *workers),
+               rule(STORAGE, 'csinodes', 'get', *workers),
+               rule(STORAGE, 'csidrivers', 'get', DRIVER),
+               rule('', 'persistentvolumes', 'get', volume),
+               # Detect competing attachments, including unexpected node names.
+               rule(STORAGE, 'volumeattachments', 'list'),
+               rule(STORAGE, 'volumeattachments', 'get patch', *attachments),
+               rule(STORAGE, 'volumeattachments/status', 'patch', *attachments),
+               rule('', 'namespaces', 'get', 'kube-system'),
+               rule(STORAGE, 'storageclasses', 'get', 'roost-test-block')]
+    for role, meta, rules in [('Role', account, local), ('ClusterRole', dict(name=name), cluster)]:
+        yield dict(apiVersion=RBAC + '/v1', kind=role, metadata=meta, rules=rules)
+        yield dict(apiVersion=RBAC + '/v1', kind=role + 'Binding', metadata=meta,
+                   subjects=[dict(kind='ServiceAccount', **account)],
+                   roleRef=dict(apiGroup=RBAC, kind=role, name=name))
+
+
+if __name__ == '__main__':
+    print(json.dumps(dict(apiVersion='v1', kind='List', items=list(render(*sys.argv[1:])))))
