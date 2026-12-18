@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -IB
-"""Render ephemeral TEST controller permissions; never create or mint credentials."""
+"""Manage ephemeral TEST controller permissions without minting credentials."""
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import uuid
 
@@ -50,5 +51,97 @@ def render(series, uid, claim, pod):
                    roleRef=dict(apiGroup=RBAC, kind=role, name=name))
 
 
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def kube(*args, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    return subprocess.check_output(['kubectl', '--request-timeout=15s', '-n', 'test', *args], input=data)
+
+
+def get(*args):
+    return json.loads(kube('get', *args, '-o', 'json'))
+
+
+def idle(cluster, uid, claim, pv_uid, pod):
+    require(get('namespace', 'kube-system')['metadata']['uid'] == cluster, 'wrong cluster')
+    volume = 'pvc-' + uid
+    pvc = get('pvc', claim)
+    pv = get('pv', volume)
+    for obj, key in [(pvc, uid), (pv, pv_uid)]:
+        require(obj['metadata']['uid'] == key and not obj['metadata'].get('deletionTimestamp') and
+                obj['status']['phase'] == 'Bound' and obj['spec']['storageClassName'] == 'roost-test-block', 'binding drift')
+    spec = pv['spec']
+    ref = spec['claimRef']
+    require(pvc['spec']['volumeName'] == volume and spec['persistentVolumeReclaimPolicy'] == 'Retain' and
+            (ref['namespace'], ref['name'], ref['uid']) == ('test', claim, uid) and
+            spec['csi']['driver'] == DRIVER and spec['csi']['volumeHandle'] == volume, 'wrong publication')
+    for item in get('pods')['items']:
+        require(item['metadata']['name'] != pod and not any(
+            v.get('persistentVolumeClaim', {}).get('claimName') == claim for v in item['spec'].get('volumes', [])), 'consumer present')
+    for node in get('csinodes')['items']:
+        require(not any(d['name'] == DRIVER for d in node['spec'].get('drivers') or []), 'driver registered')
+    for item in get('volumeattachments')['items']:
+        require(item['spec']['attacher'] != DRIVER and item['spec']['source'].get('persistentVolumeName') != volume, 'attachment present')
+
+
+def route(item):
+    base = '/api/v1' if item['apiVersion'] == 'v1' else '/apis/' + item['apiVersion']
+    if 'namespace' in item['metadata']:
+        base += '/namespaces/test'
+    return base + '/' + item['kind'].lower() + 's'
+
+
+def verify(item, actual):
+    meta = actual['metadata']
+    require(not meta.get('deletionTimestamp') and item['metadata'].items() <= meta.items() and
+            all(actual[k] == v for k, v in item.items() if k != 'metadata'), 'permission drift')
+    return meta['uid']
+
+
+def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod):
+    name = items[0]['metadata']['name']
+    paths = [route(item) + '/' + name for item in items]
+    idle(cluster, uid, claim, pv_uid, pod)
+    if action == 'retire':
+        ids = receipt.split(',')
+        require(len(set(ids)) == len(ids) == len(items), 'missing identities')
+        for item, path, key in zip(items, paths, ids):
+            require(verify(item, json.loads(kube('get', '--raw', path))) == key, 'identity changed')
+        for index in (4, 2, 3, 1, 0):
+            options = dict(apiVersion='v1', kind='DeleteOptions', preconditions=dict(uid=ids[index]))
+            kube('delete', '--raw', paths[index], '-f', '-', body=options)
+            require(not kube('get', items[index]['kind'], name, '--ignore-not-found', '-o', 'name').strip(), 'still present')
+        return 'retired'
+    require(action in ('preview', 'grant') and receipt == 'none', 'invalid action or receipt')
+    for item in items:
+        url = route(item) + '?fieldValidation=Strict&dryRun=All'
+        verify(item, json.loads(kube('create', '--raw', url, '-f', '-', body=item)))
+    if action == 'preview':
+        return 'preview'
+    ids = []
+    for item, path in zip(items, paths):
+        url = route(item) + '?fieldValidation=Strict'
+        actual = json.loads(kube('create', '--raw', url, '-f', '-', body=item))
+        print(item['kind'], actual['metadata']['uid'], file=sys.stderr, flush=True)
+        key = verify(item, actual)
+        require(verify(item, json.loads(kube('get', '--raw', path))) == key, 'identity changed')
+        ids.append(key)
+    for account, expected in [(name, (0, 'yes')), ('default', (1, 'no'))]:
+        result = subprocess.run(['kubectl', '--request-timeout=15s', '-n', 'test', 'auth', 'can-i', 'create',
+                                 'serviceaccounts/' + account, '--subresource=token', '--as=system:serviceaccount:test:' + name],
+                                stdout=subprocess.PIPE, text=True)
+        require((result.returncode, result.stdout.strip()) == expected, 'unexpected renewal permissions')
+    return ','.join(ids)
+
+
 if __name__ == '__main__':
-    print(json.dumps(dict(apiVersion='v1', kind='List', items=list(render(*sys.argv[1:])))))
+    series, uid, claim, pod, *operation = sys.argv[1:]
+    items = list(render(series, uid, claim, pod))
+    if operation:
+        action, cluster, pv_uid, receipt = operation
+        print(manage(items, action, cluster, pv_uid, receipt, uid, claim, pod))
+    else:
+        print(json.dumps(dict(apiVersion='v1', kind='List', items=items)))

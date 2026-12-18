@@ -868,12 +868,20 @@ and workers. The controller needs a cluster-wide attachment list to detect
 conflicts but can patch only those two names. Use only in a trusted TEST
 namespace where other writers cannot run pods as this service account.
 
-Strictly dry-run each creation, then create (never apply) and record each
-returned UID before continuing. Read back exact roles and subjects. Verify
-TokenRequest works only for the series account, not the default account.
+Use `bolt plan run nest::eyrie::test::permissions` with the same inputs
+plus `cluster_uid` (kube-system UID) and `pv_uid` from independent pins.
+Keep the workload parked and serialize with service start and drain. The
+plan checks the retained binding and refuses consumers, registered block
+workers or outstanding attachments. The default is a strict server preview.
+With `action=grant` it creates rather than applies, checks each UID and
+permission on readback and checks TokenRequest authorization for the
+series account versus default. Save the comma-separated receipt unchanged;
+the first UID identifies the service account. No token is issued here.
 Pin that account name and UID in `renew` and use a short-lived token in the
-private bundle. After drain remove bindings first, then roles and account,
-with UID preconditions. Reconcile partial creates before any further action.
+private bundle. After all services finish, use the same inputs with
+`action=retire` and `receipt=<saved value>`. All identities must match
+before the plan removes bindings, roles and account in that order with
+UID preconditions. Reconcile partial changes before any further action.
 
 `bolt plan run nest::eyrie::test::series host=eagle` checks an inactive
 unit with no runtime inputs. Repeat for Kite and Kestrel. For one parked
