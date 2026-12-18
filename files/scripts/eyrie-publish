@@ -15,7 +15,7 @@ from pathlib import Path
 
 LIB = Path('/usr/local/lib/eyrie-worker')
 sys.path.insert(0, str(LIB))
-from eyrie_block import DRIVER, Publication, load, material, private, session
+from eyrie_block import DRIVER, Publication, draining, load, material, private, session
 from eyrie_broker import require, serve_ext4
 from eyrie_frontend import _frontend, exclusive, finish_publication, router
 from eyrie_session import inventory
@@ -163,6 +163,8 @@ def choose(stack, pins, route, registrar):
         readable, _, _ = select.select(list(waiting), [], [], 1)
         require(route.poll() is None and registrar.poll() is None)
         require(all(child.poll() is None for _, child, _ in waiting.values()))
+        if draining(INPUT):
+            return None
         if readable:
             stream, = readable
             pin, child, _ = waiting.pop(stream)
@@ -189,7 +191,10 @@ def run():
             require(pins == [pin for _, pin in candidates()] and sessions(pins) == count)
             require(not any(DEVICE.iterdir()) and not os.path.lexists('grant.sock'))
             with ExitStack() as cycle:
-                pin, frontend = choose(cycle, pins, route, registrar)
+                selected = choose(cycle, pins, route, registrar)
+                if selected is None:
+                    return
+                pin, frontend = selected
                 pin.route(controller=False)
                 publish(cycle, pin, frontend)
             require(route.poll() is None and registrar.poll() is None)

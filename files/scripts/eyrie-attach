@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
 from eyrie_attachment import Attachment
-from eyrie_block import DRIVER, PEERS, Publication, material, private, session, unique
+from eyrie_block import DRIVER, PEERS, Publication, draining, material, private, session, unique
 from eyrie_controller import binding, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
@@ -356,7 +356,7 @@ def independent_slot(api, state, directory, entry, template, count, occupied, se
         deadline = time.monotonic() + 180
         uid = None
         while True:
-            if failed:
+            if failed or draining(directory.parent):
                 return
             require(time.monotonic() < deadline)
             try:
@@ -388,7 +388,7 @@ def independent_slot(api, state, directory, entry, template, count, occupied, se
             while not (deleting(api, ticket) and writer.disconnected()):
                 yield
         occupied.remove(node)
-        if turn + 1 < count and not failed:
+        if turn + 1 < count and not failed and not draining(directory.parent):
             rearm(api, [(directory, entry, pin)], {directory: (path, raw)})
             print('Rearmed', entry.uid, flush=True)
             yield
