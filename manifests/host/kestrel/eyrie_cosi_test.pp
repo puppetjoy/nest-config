@@ -1,4 +1,4 @@
-# Synthetic claims only; the storage service has no dependency on Kubernetes.
+# The storage service has no dependency on Kubernetes.
 class nest::host::kestrel::eyrie_cosi_test {
   tag('eyrie_cosi_test')
 
@@ -7,7 +7,7 @@ class nest::host::kestrel::eyrie_cosi_test {
     owner  => 'root',
     group  => 'root',
     mode   => '0700',
-    source => 'puppet:///modules/nest/scripts/eyrie-cosi-test.py',
+    source => 'puppet:///modules/nest/scripts/eyrie-cosi.py',
   }
 
   systemd::manage_unit { 'eyrie-cosi-test.service':

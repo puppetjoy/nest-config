@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Supervise the TEST COSI processes outside the worker network."""
+"""Supervise the COSI processes outside the worker network."""
 import base64
 import hashlib
 import json
@@ -11,7 +11,14 @@ import tempfile
 import threading
 import time
 
-NS = 'roost-s3-test'
+SCRIPT = Path(__file__).name
+if SCRIPT == 'eyrie-cosi-test.py':
+    SCOPE, PORT, UID = 'test', 18443, '15925e3e-bfdb-4316-b74c-351fd89295a9'
+elif SCRIPT == 'eyrie-cosi-production.py':
+    SCOPE, PORT, UID = 'production', 19443, 'a3d7f398-578f-4b06-a4da-aaf356c54cbf'
+else:
+    raise SystemExit(2)
+NS = 'roost-s3-' + SCOPE
 IMAGE = '37c2b6730eddc676a3ad1d7c035370563e227ac76a7eb8b05f4fa0c1d6fc831b'
 API = 'https://control-plane.eyrie:6443'
 SOCKET = 'unix:///socket/cosi.sock'
@@ -28,8 +35,8 @@ def kubectl(*args):
 def check_cluster():
     if kubectl('config', 'view', '--minify', '-o', 'jsonpath={.clusters[0].cluster.server}') != API:
         raise RuntimeError('unexpected API')
-    if kubectl('get', 'ns', NS, '-o', 'jsonpath={.metadata.uid}') != '15925e3e-bfdb-4316-b74c-351fd89295a9':
-        raise RuntimeError('unexpected TEST namespace')
+    if kubectl('get', 'ns', NS, '-o', 'jsonpath={.metadata.uid}') != UID:
+        raise RuntimeError('unexpected provisioning namespace')
     ca = kubectl('config', 'view', '--raw', '--minify', '--flatten', '-o',
                  'jsonpath={.clusters[0].cluster.certificate-authority-data}')
     if hashlib.sha256(base64.b64decode(ca)).hexdigest() != '9bae83360f5ce50cae5fde9c19f81310d88e3de7413493d5fdb559a9527f74fa':
@@ -59,15 +66,15 @@ def refresh(root):
 
 
 def storage():
-    info, = json.loads(sp.check_output(['podman', 'container', 'inspect', 'eyrie-s3-test'], timeout=10))
+    info, = json.loads(sp.check_output(['podman', 'container', 'inspect', 'eyrie-s3-' + SCOPE], timeout=10))
     if (info['Image'] != IMAGE or info['HostConfig']['NetworkMode'] != 'none' or
             not info['State']['Running'] or info['State']['Pid'] <= 1):
-        raise RuntimeError('TEST service not available')
+        raise RuntimeError('S3 service not available')
     return info['Id'], info['State']['Pid']
 
 
 def start(root, role, pid):
-    args = ['podman', 'run', '--rm', '--pull=never', '--name=eyrie-cosi-test-' + role,
+    args = ['podman', 'run', '--rm', '--pull=never', f'--name=eyrie-cosi-{SCOPE}-' + role,
             '--cidfile=' + str(root / (role + '.cid')), '--read-only', '--read-only-tmpfs=false',
             '--user=65534:65534', '--cap-drop=all', '--security-opt=no-new-privileges',
             '--memory=8g', '--memory-swap=8g', '--cpus=2', '--log-driver=none',
@@ -76,8 +83,8 @@ def start(root, role, pid):
     if role == 'driver':
         # Share only the isolated loopback, without blocking storage container removal.
         args += [f'--network=ns:/proc/{pid}/ns/net', '-v', f'{root}/socket:/socket:rw',
-                 '-e', 'COSI_ENDPOINT=' + SOCKET, '-e', 'DRIVERNAME=roost-test.objectstorage.k8s.io',
-                 '-e', 'SEAWEEDFS_FILER=127.0.0.1:18888', '-e', 'ENDPOINT=https://172.22.4.3:18443',
+                 '-e', 'COSI_ENDPOINT=' + SOCKET, '-e', f'DRIVERNAME=roost-{SCOPE}.objectstorage.k8s.io',
+                 '-e', 'SEAWEEDFS_FILER=127.0.0.1:18888', '-e', f'ENDPOINT=https://172.22.4.3:{PORT}',
                  '-e', 'REGION=us-east-1']
     else:
         args += ['--network=host', '-e', 'POD_NAMESPACE=' + NS, '-v', f'{root}/{role}:/auth:ro']
@@ -91,7 +98,7 @@ def start(root, role, pid):
 def main():
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
-    with tempfile.TemporaryDirectory(dir='/run', prefix='eyrie-cosi-test-') as work:
+    with tempfile.TemporaryDirectory(dir='/run', prefix=f'eyrie-cosi-{SCOPE}-') as work:
         root = Path(work)
         (root / 'socket').mkdir()
         os.chown(root / 'socket', 65534, 65534)
