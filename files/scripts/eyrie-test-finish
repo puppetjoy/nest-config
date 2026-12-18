@@ -1,0 +1,132 @@
+#!/usr/bin/python3 -IB
+"""Retire drained TEST inputs. Never stop services, disconnect clients or delete storage."""
+import fcntl
+import json
+import os
+import re
+import socket
+import stat
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+
+STATE = Path('/var/lib/eyrie-controller')
+CONFIG = Path('/etc/eyrie-controller')
+COMMON = {'publication.json', 'sessions', 'started', 'drain', 'drained-invocation', 'start-requested', 'test-series'}
+
+
+def check(ok):
+    if not ok:
+        raise RuntimeError('TEST retirement precondition failed')
+
+
+def run(*args):
+    return subprocess.check_output(args, timeout=30, text=True).strip()
+
+
+def inventory(root, expected):
+    check({p.name for p in root.iterdir()} == expected)
+    for name in expected:
+        info = (root / name).lstat()
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077)
+
+
+def clear(root, expected):
+    # Keep the replay fence until the publication and peer keys have gone.
+    for name in sorted(expected, key=lambda item: item in ('started', 'start-requested')):
+        (root / name).unlink()
+    root.rmdir()
+
+
+def worker(root, pin, host):
+    pin.validate(worker=True)
+    check(pin.node == host and pin.pod_uid == 'receipt')
+    check(not any(Path('/sys/class/iscsi_session').iterdir()))
+    for path in ('/run/eyrie-csi', '/dev/eyrie-granted', '/var/lib/kubelet/plugins/block.roost.eyrie'):
+        check(not os.path.lexists(path))
+    check('pvc-' + pin.claim_uid not in Path('/proc/self/mountinfo').read_text())
+    run('systemctl', 'is-active', 'kubelet', 'crio')
+    names = COMMON | {'peer'}
+    for item in root.glob('used-*'):
+        check(item.name == 'used-' + str(uuid.UUID(item.name[5:])))
+        names.add(item.name)
+    inventory(root, names)
+    clear(root, names)
+
+
+def controller(root, pin, series, uid, guid):
+    from eyrie_controller import ledger
+    from eyrie_lio import lio
+
+    check(str(uuid.UUID(uid)) == uid and re.fullmatch('[1-9][0-9]{0,19}', guid))
+    dataset = 'roost/eyrie/test/block/pvc-' + uid
+    check(run('findmnt', '-nro', 'SOURCE', '-M', STATE) == dataset)
+    check(run('zfs', 'get', '-Hp', '-o', 'value', 'guid', dataset) == guid)
+    check((STATE / 'claims.db').is_file() and Path('/proc/self/ns/mnt').samefile('/proc/1/ns/mnt'))
+    check(run('findmnt', '-nro', 'FSTYPE', '-M', CONFIG) == 'tmpfs')
+    cfg = Path(private(root, 'cfg').decode('ascii'))
+    check(re.fullmatch(r'/run/roost-config\.[A-Za-z0-9]{8}', str(cfg)))
+    check(not cfg.is_symlink() and cfg.samefile(CONFIG))
+    spec = json.loads(private(cfg, 'stage.json'), object_pairs_hook=unique)
+    check(spec['series'] == series and spec['cfg'] == str(cfg) and spec['publication'] == vars(pin))
+    policy = json.loads(private(cfg, 'policy.json'), object_pairs_hook=unique)
+    claim, = policy['claims']
+    check(policy['environment'] == claim['namespace'] == 'test' and claim['storage_class'] == 'roost-test-block')
+    check(claim['uid'] == pin.claim_uid and pin.node == 'scheduler' and pin.pod_uid == 'template')
+    names = COMMON | {'cfg', 'class', 'renew.json', 'idle-seconds', 'independent', 'peer.kite', 'peer.eagle'}
+    if os.path.lexists(root / 'consumer.json'):
+        names.add('consumer.json')
+    config = {'stage.json', 'policy.json', 'token', 'ca.crt'}
+    inventory(root, names)
+    inventory(cfg, config)
+    with (STATE / 'attacher.lock').open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with ledger(STATE) as db:
+            check(not db.execute('SELECT 1 FROM attachments').fetchone())
+            targets = lio.RTSRoot()
+            check(not list(targets.targets) and not list(targets.storage_objects) and not list(targets.sessions))
+            check(not run('ss', '-Hlt', 'sport = :42460'))
+            clear(root, names)
+            run('umount', CONFIG)
+            CONFIG.rmdir()
+            clear(cfg, config)
+    run('umount', STATE)
+    STATE.rmdir()
+    check(run('zfs', 'get', '-H', '-o', 'value', 'mounted', dataset) == 'no')
+
+
+def finish(host, series, invocation, uid, guid):
+    check(host == socket.gethostname().split('.')[0] and host in ('kestrel', 'eagle', 'kite'))
+    check(all(re.fullmatch('[a-f0-9]{32}', value) for value in (series, invocation)))
+    root = Path('/run/eyrie-attach' if host == 'kestrel' else '/run/eyrie-publish')
+    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check(os.path.samestat(root.lstat(), os.fstat(fd)))
+        for name, value in [('test-series', series), ('start-requested', series), ('drained-invocation', invocation),
+                            ('drain', '1'), ('sessions', 'until-drain')]:
+            check(private(root, name) == value.encode('ascii'))
+        for field, value in [('ActiveState', 'inactive'), ('Result', 'success'), ('ExecMainStatus', '0')]:
+            check(run('systemctl', 'show', '-p', field, '--value', root.name + '.service') == value)
+        pin = Publication(**json.loads(private(root, 'publication.json'), object_pairs_hook=unique))
+        if host == 'kestrel':
+            with open('/run/lock/roost-2460.lock', 'a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                controller(root, pin, series, uid, guid)
+        else:
+            check(uid == guid == 'none')
+            worker(root, pin, host)
+    finally:
+        os.close(fd)
+    print('retired', invocation)
+
+
+if __name__ == '__main__':
+    check(os.geteuid() == 0 and len(sys.argv) == 6)
+    os.umask(0o077)
+    os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+    sys.path.insert(0, '/usr/local/lib/eyrie-' + ('storage' if sys.argv[1] == 'kestrel' else 'worker'))
+    from eyrie_block import Publication, private, unique
+    finish(*sys.argv[1:])
