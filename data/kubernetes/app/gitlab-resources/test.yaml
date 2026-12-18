@@ -66,3 +66,46 @@ resources:
   # test Ceph namespace. Keep the tmp bucket: the GitLab restore utility uses it
   # as scratch space while restoring object-storage payloads such as uploads.
   backups-bucket: {}
+
+  cnpg-roost:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-cnpg-roost
+      namespace: test
+    type: Opaque
+    data:
+      AWS_ACCESS_KEY_ID: "%{nest::service::gitlab::cnpg_access}"
+      AWS_SECRET_ACCESS_KEY: "%{nest::service::gitlab::cnpg_secret}"
+      ca.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJtekNDQVVLZ0F3SUJBZ0lVWW85QVR2ajVtOThHSStkdlZrZms4SHNQTjlJd0NnWUlLb1pJemowRUF3SXcKR0RFV01CUUdBMVVFQXd3TmNtOXZjM1F0Y3pNdGRHVnpkREFlRncweU5qRXlNVFV4T0RBMk5EQmFGdzB5TnpFeQpNVFV4T0RBMk5EQmFNQmd4RmpBVUJnTlZCQU1NRFhKdmIzTjBMWE16TFhSbGMzUXdXVEFUQmdjcWhrak9QUUlCCkJnZ3Foa2pPUFFNQkJ3TkNBQVFOYWFvL2FPTFhaODRneEVpSlpqaDc0eHhqWnJvSGtmYmlSbVFEaE9vdG03WUYKcTlzRjR4QjFsUEZJNXYveG9BT2FmekJGdGpCZFUwdWtuRkFPMWRQOG8yb3dhREFkQmdOVkhRNEVGZ1FVdmVXTQprTDJhWGxSem9SMkFRZ1lzZThObmNmTXdId1lEVlIwakJCZ3dGb0FVdmVXTWtMMmFYbFJ6b1IyQVFnWXNlOE5uCmNmTXdEd1lEVlIwVEFRSC9CQVV3QXdFQi96QVZCZ05WSFJFRURqQU1od1NzRmdRRGh3Ui9BQUFCTUFvR0NDcUcKU000OUJBTUNBMGNBTUVRQ0lCVkNocGI2dktzOWZtQ2RTSTdNK2p0S2srTnhWaHRQcTcxa0JYbXVqUThzQWlCMgpTL0tBb0p1aTl5SW9iVGFINmdXQ0FQTElZNy9QSmJzRStpOHE1MnUwQXc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+
+patches:
+  50-roost:
+    # Keep the retained registry source free of automatic upload deletion.
+    - target:
+        kind: ObjectBucketClaim
+        name: gitlab-registry-bucket
+      patch:
+        - op: remove
+          path: /spec/additionalConfig/bucketLifecycle
+    - target:
+        kind: ObjectStore
+        name: gitlab-cnpg-backups
+      patch:
+        # Retain the recovery chain until replacement backups are proven.
+        - op: remove
+          path: /spec/retentionPolicy
+        - op: replace
+          path: /spec/configuration/endpointURL
+          value: "%{nest::service::gitlab::cnpg_backups_bucket_config.BUCKET_HOST}"
+        - op: add
+          path: /spec/configuration/endpointCA
+          value:
+            name: gitlab-cnpg-roost
+            key: ca.crt
+        - op: replace
+          path: /spec/configuration/s3Credentials/accessKeyId/name
+          value: gitlab-cnpg-roost
+        - op: replace
+          path: /spec/configuration/s3Credentials/secretAccessKey/name
+          value: gitlab-cnpg-roost
