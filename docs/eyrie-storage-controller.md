@@ -877,6 +877,11 @@ namespace where other writers cannot run pods as this service account.
 
 Use `bolt plan run nest::eyrie::test::permissions` with the same inputs
 plus `cluster_uid` (kube-system UID) and `pv_uid` from independent pins.
+For a paired NFS export include `file_claim`, `file_uid` and `file_pv_uid`
+in every operation. These add GET only on the named TEST claim, its PV and
+`roost-test-files`. Both bindings must be retained and unused. The block
+attachment names and write permissions do not change. Use the same series
+only for this pair; the grant neither starts services nor exports storage.
 Keep the workload parked and serialize with service start and drain. The
 plan checks the retained binding and refuses consumers, registered block
 workers or outstanding attachments. The default is a strict server preview.
