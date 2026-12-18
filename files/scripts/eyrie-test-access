@@ -99,6 +99,14 @@ def idle(cluster, uid, claim, pv_uid, pod, share=None):
         spec = binding(file_uid, file_claim, file_pv, 'roost-test-files', 'nfs.csi.k8s.io')
         require(spec['csi']['volumeAttributes']['server'] == 'kestrel.nest' and
                 spec['mountOptions'] == ['vers=4.2', 'sec=krb5i', 'hard', 'nosuid', 'nodev'], 'wrong NFS transport')
+        # Check for aliases here, not with cluster-wide list rights on Kestrel.
+        inventory = get('pv')
+        require(not inventory['metadata'].get('continue'), 'partial PV inventory')
+        matches = [v['metadata']['uid'] for v in inventory['items']
+                   if v['metadata']['name'] == 'pvc-' + file_uid
+                   or v['spec'].get('claimRef', {}).get('uid') == file_uid
+                   or v['spec'].get('csi', {}).get('volumeHandle') == 'pvc-' + file_uid]
+        require(matches == [file_pv], 'ambiguous NFS publication')
         claims.add(file_claim)
         volumes.add('pvc-' + file_uid)
     for item in get('pods')['items']:

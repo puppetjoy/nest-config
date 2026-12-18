@@ -58,7 +58,7 @@ def check_publication(spec, source):
     require(spec['csi'] == source['csi'] and spec.get('mountOptions', []) == source.get('mountOptions', []))
 
 
-def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None, ext4=False, class_uid=None):
+def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None, ext4=False, class_uid=None, named_only=False):
     """Pass (PV UID, backend GUID) for a bound claim; this disables creation."""
     require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid))
     require(type(mib) is int and mib >= 16)
@@ -87,11 +87,16 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
         require(spec['resources']['requests'] == capacity)
         require(not any(spec.get(key) for key in ('selector', 'dataSource', 'dataSourceRef', 'volumeAttributesClassName')))
         require(meta.get('annotations', {}).get('volume.kubernetes.io/storage-provisioner') == provisioner(driver, server))
-        result = api(volumes)
-        require(not result['metadata'].get('continue'))
-        matches = [pv for pv in result['items'] if pv['metadata']['name'] == name
-                   or pv['spec'].get('claimRef', {}).get('uid') == uid
-                   or pv['spec'].get('csi', {}).get('volumeHandle') == name]
+        if named_only:
+            # Paired export readers can only GET their already recorded PV.
+            require(binding is not None and server and driver == 'nfs.csi.k8s.io')
+            matches = [api(volumes + '/' + name)]
+        else:
+            result = api(volumes)
+            require(not result['metadata'].get('continue'))
+            matches = [pv for pv in result['items'] if pv['metadata']['name'] == name
+                       or pv['spec'].get('claimRef', {}).get('uid') == uid
+                       or pv['spec'].get('csi', {}).get('volumeHandle') == name]
         require(len(matches) <= 1)
         if binding is not None:
             require(matches and pvc['status']['phase'] == 'Bound' and spec.get('volumeName') == name)

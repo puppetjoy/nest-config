@@ -21,7 +21,7 @@ class Share:
     security: str
 
 
-def _share(db, api, entry, backend):
+def _share(db, api, entry, backend, named_only):
     entry.validate()
     require(entry.server and entry.driver == 'nfs.csi.k8s.io')
     fields = [entry.environment, entry.driver, entry.storage_class, entry.namespace, entry.claim, entry.server]
@@ -40,7 +40,7 @@ def _share(db, api, entry, backend):
 
     volume = provision(lambda path: api(path), verify, entry.driver, entry.storage_class, entry.namespace,
                        entry.claim, entry.uid, size, server=entry.server, wired_integrity=entry.wired_integrity,
-                       binding=(pv, guid))
+                       binding=(pv, guid), named_only=named_only)
     path = volume['spec']['csi']['volumeAttributes']['share']
     dataset = f'roost/eyrie/{entry.environment}/files/pvc-{entry.uid}'
     fsid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'urn:eyrie:{dataset}:{guid}'))
@@ -48,7 +48,7 @@ def _share(db, api, entry, backend):
 
 
 @contextmanager
-def export_plan(directory, api, admissions, workers, *, backend=allocator):
+def export_plan(directory, api, admissions, workers, *, backend=allocator, named_only=False):
     """Hold the controller lock through installation. Caller pins cluster,
     wired worker addresses and server, and checks each mounted dataset.
     Never replace an active export set with a partial or empty plan.
@@ -64,7 +64,7 @@ def export_plan(directory, api, admissions, workers, *, backend=allocator):
     require(len({a.uid for a in entries}) == len(entries))
     require(len({(a.namespace, a.claim) for a in entries}) == len(entries))
     with ledger(directory) as db:
-        shares = tuple(_share(db, api, a, backend) for a in sorted(entries, key=lambda a: a.uid))
+        shares = tuple(_share(db, api, a, backend, named_only) for a in sorted(entries, key=lambda a: a.uid))
         require(len({s.guid for s in shares}) == len(shares))
         require(len({s.fsid for s in shares}) == len(shares))
 
