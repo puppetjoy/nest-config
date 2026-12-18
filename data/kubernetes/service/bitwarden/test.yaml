@@ -79,10 +79,16 @@ patches:
         - op: add
           path: /spec/template/spec/nodeSelector
           value:
-            kubernetes.io/hostname: kite
+            node-role.kubernetes.io/worker: ''
+            kubernetes.io/arch: arm64
         - op: add
           path: /spec/template/spec/automountServiceAccountToken
           value: false
+        - op: add
+          path: /spec/template/spec/containers/0/resources/requests
+          value:
+            cpu: 100m
+            memory: 256Mi
         # Do not start the SSH sidecar or mount host credentials.
         - op: remove
           path: /spec/template/spec/containers/1
@@ -148,7 +154,8 @@ patches:
         - op: add
           path: /spec/template/spec/nodeSelector
           value:
-            kubernetes.io/hostname: kite
+            node-role.kubernetes.io/worker: ''
+            kubernetes.io/arch: arm64
         - op: add
           path: /spec/template/spec/volumes/-
           value:
