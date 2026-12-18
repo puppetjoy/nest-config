@@ -49,6 +49,7 @@ class nest::service::kubernetes (
       max_pods   => $max_pods,
       generation => $kubelet_serving_generation,
     }),
+    tag     => 'eyrie_kubelet_tls',
     notify  => Service['kubelet'],
   }
 
@@ -60,6 +61,7 @@ class nest::service::kubernetes (
   ->
   service { 'kubelet':
     enable => true,
+    tag    => 'eyrie_kubelet_tls',
   }
 
   # Install management tools

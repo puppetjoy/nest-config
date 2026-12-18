@@ -13,6 +13,8 @@ nest::classes:
   - 'nest::service::reverse_proxy'
   - 'nest::tool::bolt::deploy'
 
+nest::service::kubernetes::kubelet_serving_generation: '1071e8da3342ea335e3bbfa491c9f00f'
+
 nest::use: ['video_cards_nvidia']
 nest::gui::firefox::nvidia_vaapi_x11: true
 
