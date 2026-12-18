@@ -1,4 +1,167 @@
 ---
+# The original PVC stays in Helm's inventory for rollback. Override only
+# the consumer, not the chart's claim creation switch.
+resources:
+  vault_isolation:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: bitwarden-vaultwarden
+      namespace: test
+    spec:
+      podSelector: &vault
+        matchLabels:
+          app.kubernetes.io/instance: bitwarden
+          app.kubernetes.io/name: vaultwarden
+      policyTypes: [Ingress, Egress]
+      ingress: []
+      egress:
+        - to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: bitwarden-mariadb
+                  app.kubernetes.io/name: mariadb
+          ports:
+            - port: 3306
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - port: 53
+              protocol: UDP
+            - port: 53
+              protocol: TCP
+
+patches:
+  50-roost:
+    - target:
+        kind: NetworkPolicy
+        name: bitwarden-mariadb
+      patch:
+        - op: replace
+          path: /spec/egress
+          value: []
+        - op: replace
+          path: /spec/ingress
+          value:
+            - from:
+                - podSelector: *vault
+              ports:
+                - port: 3306
+    - target:
+        kind: CronJob
+        name: bitwarden-restore
+      patch:
+        - op: add
+          path: /spec/suspend
+          value: true
+    - target:
+        kind: Service
+        name: bitwarden-vaultwarden
+      patch:
+        - op: add
+          path: /spec/selector/eyrie.nest~1client-access
+          value: enabled
+    - target:
+        kind: Deployment
+        name: bitwarden-vaultwarden
+      patch:
+        - op: add
+          path: /spec/replicas
+          value: 0
+        - op: replace
+          path: /spec/template/spec/affinity
+          value: {}
+        - op: add
+          path: /spec/template/spec/nodeSelector
+          value:
+            kubernetes.io/hostname: kite
+        - op: add
+          path: /spec/template/spec/automountServiceAccountToken
+          value: false
+        # Do not start the SSH sidecar or mount host credentials.
+        - op: remove
+          path: /spec/template/spec/containers/1
+        - op: remove
+          path: /spec/template/spec/shareProcessNamespace
+        - op: replace
+          path: /spec/template/spec/volumes
+          value:
+            - name: vaultwarden-data
+              persistentVolumeClaim:
+                claimName: bitwarden-roost-data
+        - op: replace
+          path: /spec/template/spec/containers/0/image
+          value: docker.io/vaultwarden/server@sha256:e6443e3d5ed8fcee2204b89ec778d7f24d0173bcc42d1ea34f990304f5f63f51
+        - op: add
+          path: /spec/template/spec/containers/0/command
+          value: [/vaultwarden]
+        - op: add
+          path: /spec/template/spec/containers/0/securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+        - op: replace
+          path: /spec/template/spec/containers/0/env
+          value:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bitwarden-secrets
+                  key: database-url
+            - name: CONFIG_FILE
+              value: /run/disabled-config.json
+            - name: SMTP_HOST
+              value: ''
+            - name: SMTP_ENABLED
+              value: 'false'
+            - name: PUSH_ENABLED
+              value: 'false'
+            - name: DISABLE_ICON_DOWNLOAD
+              value: 'true'
+            - name: JOB_POLL_INTERVAL_MS
+              value: '0'
+    - target:
+        kind: StatefulSet
+        name: bitwarden-mariadb
+      patch:
+        - op: add
+          path: /spec/replicas
+          value: 0
+        - op: remove
+          path: /spec/volumeClaimTemplates
+        - op: remove
+          path: /spec/template/spec/securityContext/fsGroup
+        - op: remove
+          path: /spec/template/spec/securityContext/fsGroupChangePolicy
+        - op: replace
+          path: /spec/template/spec/affinity
+          value: {}
+        - op: add
+          path: /spec/template/spec/nodeSelector
+          value:
+            kubernetes.io/hostname: kite
+        - op: add
+          path: /spec/template/spec/volumes/-
+          value:
+            name: data
+            persistentVolumeClaim:
+              claimName: bitwarden-roost-db
+        - op: replace
+          path: /spec/template/spec/initContainers/0/image
+          value: &db_image docker.io/bitnami/mariadb@sha256:a1b946eaefe2da489f518daf6b00493b873b4593f3fe650658725a0a799f5e7b
+        - op: replace
+          path: /spec/template/spec/containers/0/image
+          value: *db_image
+
 values:
   domain: "https://%{nest::kubernetes::fqdn}"
   ipHeader: X-Forwarded-For
