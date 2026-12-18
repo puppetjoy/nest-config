@@ -1,0 +1,115 @@
+#!/usr/bin/python3 -IB
+"""Pair a retained TEST file claim with an offline controller. No service starts."""
+import fcntl
+import json
+import os
+import re
+import resource
+import socket
+import stat
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, '/usr/local/lib/eyrie-storage')
+from eyrie_block import private, unique
+from eyrie_controller import ledger
+from eyrie_provision import require
+from eyrie_share import export_plan
+from eyrie_supervisor import Admission, load_policy
+
+STATE = Path('/var/lib/eyrie-controller')
+CONFIG = Path('/etc/eyrie-controller')
+KDC = STATE / 'kdc'
+LIB = Path('/usr/local/lib/eyrie-storage')
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, timeout=30).strip()
+
+
+def settings(guid, claim, uid, ceiling):
+    share = dict(driver='nfs.csi.k8s.io', storage_class='roost-test-files', namespace='test', claim=claim,
+                 uid=uid, ceiling_mib=int(ceiling), server='kestrel.nest', wired_integrity=True)
+    entry = Admission(environment='test', **share)
+    entry.validate()
+    return entry, dict(workers=['172.22.4.10', '172.22.4.11'], principal='nfs/kestrel.nest@NFS.EYRIE',
+                       recovery_guid=guid, recovery_inode=3, test_file=share)
+
+
+def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceiling):
+    require(action in ('stage', 'retire') and re.fullmatch('[0-9a-f]{32}', series))
+    pins = {state_uid, uid, pv, storage_class}
+    require(len(pins) == 4 and all(str(uuid.UUID(pin)) == pin for pin in pins))
+    require(re.fullmatch('[1-9][0-9]{0,19}', guid))
+    require(socket.gethostname().split('.')[0] == 'kestrel' and Path('/proc/self/ns/mnt').samefile('/proc/1/ns/mnt'))
+    for unit in ('eyrie-attach', 'eyrie-kdc', 'eyrie-nfs', 'proc-fs-nfsd.mount'):
+        require(run('systemctl', 'show', '-p', 'ActiveState', '--value', unit) == 'inactive')
+    require(not run('ss', '-Hlt', 'sport = :2049 or sport = :10088 or sport = :42460'))
+    require(not os.path.lexists('/etc/krb5.keytab'))
+    dataset = 'roost/eyrie/test/block/pvc-' + state_uid
+    require(run('findmnt', '-nro', 'SOURCE', '-M', STATE) == dataset)
+    require(run('zfs', 'get', '-Hp', '-o', 'value', 'guid,encryptionroot,keystatus', dataset).splitlines() ==
+            [guid, 'roost/eyrie', 'available'])
+    require(run('findmnt', '-nro', 'FSTYPE', '-M', CONFIG) == 'tmpfs')
+    spec = json.loads(private(CONFIG, 'stage.json'), object_pairs_hook=unique)
+    require(spec['series'] == series and CONFIG.samefile(spec['cfg']))
+    policy = json.loads(private(CONFIG, 'policy.json'), object_pairs_hook=unique)
+    block, = policy['claims']
+    require(policy['environment'] == block['namespace'] == 'test' and block['storage_class'] == 'roost-test-block')
+    require(block['uid'] == spec['publication']['claim_uid'] and block['uid'] not in pins and block['claim'] != claim)
+    entry, config = settings(guid, claim, uid, ceiling)
+    for path, inode in ((KDC, 2), (STATE / 'recovery', 3)):
+        info = path.lstat()
+        require(info.st_ino == inode and info.st_uid == info.st_gid == 0 and info.st_mode == stat.S_IFDIR | 0o700)
+    with ledger(STATE) as db:
+        require(not db.execute('SELECT 1 FROM attachments').fetchone())
+        require(db.execute('SELECT pv FROM claims WHERE uid=?', (uid,)).fetchone() == (pv,))
+    values = {'nfs.keytab': private(KDC, 'kestrel.nest'), 'krb5.conf': private(LIB, 'krb5.conf'),
+              'idmapd.conf': Path('/etc/idmapd.conf').read_bytes(), 'nfs.json': json.dumps(config).encode()}
+    require(0 < len(values['idmapd.conf']) <= 65536)
+    if action == 'stage':
+        require(not any(os.path.lexists(CONFIG / name) for name in values))
+        require(run('findmnt', '-nro', 'TARGET', '-T', KDC) == str(STATE))
+        api, (admission,) = load_policy(CONFIG, STATE)
+        admission.validate()
+        require(admission.ext4)
+        meta = api('/apis/storage.k8s.io/v1/storageclasses/' + entry.storage_class)['metadata']
+        require(meta['uid'] == storage_class and not meta.get('deletionTimestamp'))
+        with export_plan(STATE, api, [entry], config['workers']) as (shares, _):
+            require(len(shares) == 1 and shares[0].security == 'krb5i')
+        run('mount', '--bind', KDC, KDC)
+        for name, value in values.items():
+            with (CONFIG / name).open('xb') as stream:
+                stream.write(value)
+    require(run('findmnt', '-nro', 'SOURCE', '-M', KDC) == dataset + '[/kdc]')
+    for name, value in values.items():
+        path = CONFIG / name
+        info = path.lstat()
+        require(info.st_mode == stat.S_IFREG | 0o600 and info.st_uid == 0 and info.st_nlink == 1)
+        require(info.st_size == len(value) and path.read_bytes() == value)
+    if action == 'retire':
+        (CONFIG / 'nfs.json').unlink()
+        run('umount', KDC)
+        for name in ('nfs.keytab', 'krb5.conf', 'idmapd.conf'):
+            (CONFIG / name).unlink()
+    print(action, 'verified')
+
+
+if __name__ == '__main__':
+    require(os.geteuid() == 0)
+    os.umask(0o077)
+    os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    with open('/run/lock/roost-2460.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd = os.open('/run/eyrie-attach', os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            root = Path('/run/eyrie-attach')
+            require(os.path.samestat(os.fstat(fd), root.lstat()))
+            require(private(root, 'test-series') == sys.argv[2].encode('ascii'))
+            manage(*sys.argv[1:])
+        finally:
+            os.close(fd)
