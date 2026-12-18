@@ -773,8 +773,22 @@ Alongside the controller inputs, supply private root-owned `idmapd.conf`,
 `workers` (explicit wired IPv4 addresses), `principal` (`nfs/<server>@REALM`),
 `recovery_guid` (decimal string for the encrypted roost dataset containing
 `/var/lib/eyrie-controller/recovery`) and `recovery_inode` (integer for that
-0700 directory). Pin the directory after independent verification. The unit
-only reopens existing tracker state. It never initializes a missing database
+0700 directory). Pin the directory after independent verification.
+
+For paired TEST operation only, stage both worker keytabs before opening the
+ledger. With the block admission prepared and all services stopped, run
+`nest::eyrie::test::nfs_server action=stage` with the same series, ledger
+UID and GUID, file claim name, PVC, PV and class UIDs and size ceiling in
+MiB. This adds `test_file` to `nfs.json`, not to the block admission list.
+The NFS server uses the same API token, cluster pin and ledger. The plan
+checks the export without serving it and bind-mounts the KDC directory.
+Do not start services until the staged inputs and endpoints are verified.
+Drain and unmount all clients before stopping the server. After stopping
+NFS, nfsd mount, KDC and the block controller, use `action=retire` with
+the identical arguments before finishing the controller. Inspect partial
+staging rather than replaying it.
+
+The NFS unit only reopens existing tracker state. It never initializes a missing database
 or changes dataset ownership. Before publication, the allocator privately
 mounts a freshly created file dataset, checks its identity and empty root,
 then sets 65534:65534 and mode 0700. A repeated create mounts read-only and

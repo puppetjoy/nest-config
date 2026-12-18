@@ -14,7 +14,7 @@ sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_nfs import generation
 from eyrie_provision import require
 from eyrie_share import _install, export_plan, verified_mounts
-from eyrie_supervisor import load_policy, unique
+from eyrie_supervisor import Admission, load_policy, unique
 
 CONFIG = Path('/etc/eyrie-controller')
 STATE = Path('/var/lib/eyrie-controller')
@@ -65,6 +65,20 @@ def serve(shares, workers, principal, stop, *, initialize=False):
                 require(child.poll() is None)
 
 
+def file_entries(entries, settings):
+    if 'test_file' not in settings:
+        return [entry for entry in entries if entry.server is not None]
+    block, = entries
+    block.validate()
+    require(block.environment == block.namespace == 'test' and block.ext4 and block.storage_class == 'roost-test-block')
+    share = Admission(environment='test', **settings['test_file'])
+    share.validate()
+    require(share.namespace == 'test' and share.storage_class == 'roost-test-files')
+    require(share.driver == 'nfs.csi.k8s.io' and share.server == 'kestrel.nest' and share.wired_integrity is True)
+    require(share.uid not in ('first', block.uid) and share.claim != block.claim)
+    return [share]
+
+
 def main():
     require(os.geteuid() == 0 and len(sys.argv) == 1)
     marker = Path(os.environ['RUNTIME_DIRECTORY']) / 'listener'
@@ -76,7 +90,8 @@ def main():
         require(info.st_uid == 0 and not info.st_mode & 0o077)
         require(stat.S_ISDIR(info.st_mode) if path == RECOVERY else stat.S_ISREG(info.st_mode))
     settings = json.loads((CONFIG / 'nfs.json').read_text(), object_pairs_hook=unique)
-    require(set(settings) == {'workers', 'principal', 'recovery_guid', 'recovery_inode'})
+    fields = {'workers', 'principal', 'recovery_guid', 'recovery_inode'}
+    require(set(settings) in (fields, fields | {'test_file'}))
     source = subprocess.check_output(['findmnt', '-nro', 'FSTYPE,SOURCE', '-T', RECOVERY], text=True, timeout=5)
     filesystem, dataset = source.split()
     require(filesystem == 'zfs' and dataset.startswith('roost/') and '[' not in dataset)
@@ -88,7 +103,7 @@ def main():
     require(type(workers) is list and all(host.startswith('172.22.4.') and host not in
             (ADDRESS, '172.22.4.0', '172.22.4.255') for host in workers))
     api, entries = load_policy(CONFIG, STATE)
-    files = [entry for entry in entries if entry.server is not None]
+    files = file_entries(entries, settings)
     principal = settings['principal']
     require(all(principal.split('@')[0] == 'nfs/' + entry.server for entry in files))
     os.environ.update(KRB5_CONFIG=str(CONFIG / 'krb5.conf'), KRB5_KTNAME='FILE:' + str(CONFIG / 'nfs.keytab'))
