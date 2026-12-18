@@ -1,0 +1,129 @@
+#!/usr/bin/python3 -IB
+"""Validate a local TEST admission against the offline ledger and live object identities."""
+import fcntl
+import json
+import os
+import re
+import resource
+import socket
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, '/usr/local/lib/eyrie-storage')
+from eyrie_api import ApiError
+from eyrie_block import DRIVER, PEERS, Publication, private, unique
+from eyrie_controller import ledger
+from eyrie_provision import require
+from eyrie_supervisor import load_policy
+
+CONFIG = Path('/etc/eyrie-controller')
+STATE = Path('/var/lib/eyrie-controller')
+ROOT = Path('/run/eyrie-attach')
+
+
+def validate(entry, spec, series, cluster):
+    entry.validate()
+    require(entry.namespace == entry.environment == 'test' and entry.storage_class == 'roost-test-block')
+    require(entry.ext4 and entry.driver == DRIVER)
+    require(set(spec) == {'publication', 'consumer', 'class', 'renew', 'series', 'cfg'})
+    require(spec['series'] == series and re.fullmatch('[a-f0-9]{32}', series))
+    require(re.fullmatch(r'/run/roost-config\.[A-Za-z0-9]{8}', spec['cfg']))
+    pin = Publication(**spec['publication'])
+    require(pin.node == 'scheduler' and pin.pod_uid == 'template')
+    require(pin.claim_uid == entry.uid and pin.mib <= entry.ceiling_mib)
+    consumer = spec['consumer']
+    require(set(consumer) == {'pod', 'workers', 'driver_uid'})
+    require(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', consumer['pod']))
+    require(consumer['workers'].keys() == PEERS.keys())
+    renewal = spec['renew']
+    require(set(renewal) == {'cluster_uid', 'name', 'uid'} and renewal['cluster_uid'] == cluster)
+    require(renewal['name'] != 'default' and re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', renewal['name']))
+    ids = [spec['class'], consumer['driver_uid'], renewal['uid'], cluster]
+    for node, peer in consumer['workers'].items():
+        require(set(peer) == {'node_uid', 'csinode_uid', 'pod_sha256'})
+        require(re.fullmatch('[a-f0-9]{64}', peer['pod_sha256']))
+        ids.extend([peer['node_uid'], peer['csinode_uid']])
+        Publication(**dict(spec['publication'], node=node, pod_uid='receipt')).validate(worker=True)
+    require(all(str(uuid.UUID(value)) == value for value in ids) and len(set(ids)) == len(ids))
+    return pin
+
+
+def parked(api, entry, spec, pin):
+    def named(path, uid):
+        obj = api(path)
+        require(obj['metadata']['uid'] == uid and not obj['metadata'].get('deletionTimestamp'))
+        return obj
+
+    storage = '/apis/storage.k8s.io/v1/'
+    scope = '/api/v1/namespaces/test/'
+    named(storage + 'storageclasses/' + entry.storage_class, spec['class'])
+    named(storage + 'csidrivers/' + DRIVER, spec['consumer']['driver_uid'])
+    claim = named(scope + 'persistentvolumeclaims/' + entry.claim, entry.uid)
+    require(claim['status']['phase'] == 'Bound' and claim['spec']['volumeName'] == pin.volume)
+    pv = named('/api/v1/persistentvolumes/' + pin.volume, pin.pv_uid)['spec']
+    require(pv['claimRef']['uid'] == entry.uid and pv['persistentVolumeReclaimPolicy'] == 'Retain')
+    require(pv['storageClassName'] == entry.storage_class and pv['csi']['driver'] == DRIVER)
+    require(pv['csi']['volumeAttributes']['guid'] == pin.guid)
+    for node, peer in spec['consumer']['workers'].items():
+        named('/api/v1/nodes/' + node, peer['node_uid'])
+        obj = named(storage + 'csinodes/' + node, peer['csinode_uid'])
+        require(not any(d['name'] == DRIVER for d in obj['spec']['drivers']))
+    try:
+        api(scope + 'pods/' + spec['consumer']['pod'])
+    except ApiError as error:
+        require(error.status == 404)
+    else:
+        raise RuntimeError('consumer still present')
+    attachments = api(storage + 'volumeattachments')
+    require(not attachments.get('metadata', {}).get('continue'))
+    require(not any(row['spec']['attacher'] == DRIVER for row in attachments['items']))
+
+
+def stage(spec):
+    ROOT.mkdir(mode=0o700)
+    values = {'independent': '1', 'idle-seconds': 'until-drain', 'sessions': 'until-drain',
+              'class': spec['class'], 'cfg': spec['cfg']}
+    for key in ('publication', 'consumer', 'renew'):
+        values[key + '.json'] = json.dumps(spec[key])
+    # Pairing requires the final marker. Never resume a partial write.
+    values['test-series'] = spec['series']
+    for name, value in values.items():
+        with (ROOT / name).open('x') as stream:
+            stream.write(value)
+
+
+def main(series):
+    require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
+    require(STATE.is_mount() and (STATE / 'claims.db').is_file() and not os.path.lexists(ROOT))
+    require(subprocess.check_output(['findmnt', '-nro', 'FSTYPE', '-T', CONFIG]).strip() == b'tmpfs')
+    require(subprocess.check_output(['systemctl', 'show', '-p', 'ActiveState', '--value', 'eyrie-attach.service']).strip() == b'inactive')
+    spec = json.loads(private(CONFIG, 'stage.json'), object_pairs_hook=unique)
+    policy = json.loads(private(CONFIG, 'policy.json'), object_pairs_hook=unique)
+    for attempt in range(3):
+        try:
+            api, (entry,) = load_policy(CONFIG, STATE)
+            pin = validate(entry, spec, series, policy['cluster_uid'])
+            require(os.path.samestat(CONFIG.lstat(), Path(spec['cfg']).lstat()))
+            parked(api, entry, spec, pin)
+            break
+        except (TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+    with ledger(STATE) as db:
+        require(not db.execute('SELECT 1 FROM attachments').fetchone())
+        identity, size, guid, pv, target = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (entry.uid,)).fetchone()
+        require(json.loads(identity) == ['test', DRIVER, entry.storage_class, 'test', entry.claim, None, 'ext4'])
+        require((size, guid, pv, target) == (pin.mib, pin.guid, pin.pv_uid, None))
+        stage(spec)
+    print('staged')
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    with (CONFIG / 'stage.json').open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        main(*sys.argv[1:])
