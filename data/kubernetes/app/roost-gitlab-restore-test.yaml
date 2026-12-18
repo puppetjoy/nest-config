@@ -1,0 +1,76 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  backup: {}
+  restore: {}
+
+  gitlab-restore-lfs-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-test
+      name: gitlab-restore-lfs
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-test
+      protocols:
+      - S3
+  gitlab-restore-lfs-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-test
+      name: gitlab-restore-lfs
+    spec:
+      bucketClaimName: gitlab-restore-lfs
+      bucketAccessClassName: roost-s3-test
+      credentialsSecretName: gitlab-restore-lfs
+      protocol: S3
+  gitlab-restore-packages-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-test
+      name: gitlab-restore-packages
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-test
+      protocols:
+      - S3
+  gitlab-restore-packages-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-test
+      name: gitlab-restore-packages
+    spec:
+      bucketClaimName: gitlab-restore-packages
+      bucketAccessClassName: roost-s3-test
+      credentialsSecretName: gitlab-restore-packages
+      protocol: S3
+  gitlab-restore-uploads-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-test
+      name: gitlab-restore-uploads
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-test
+      protocols:
+      - S3
+  gitlab-restore-uploads-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-test
+      name: gitlab-restore-uploads
+    spec:
+      bucketClaimName: gitlab-restore-uploads
+      bucketAccessClassName: roost-s3-test
+      credentialsSecretName: gitlab-restore-uploads
+      protocol: S3
