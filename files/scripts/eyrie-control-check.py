@@ -115,7 +115,7 @@ def main():
     for directory, name, issuer, subject in (
         (api, 'client', 'etcd', 'CN=kube-apiserver-etcd-client'),
         (api, 'proxy', 'front', 'CN=front-proxy-client'),
-        (api, 'kclient', 'ca', 'CN=kube-apiserver-kubelet-client,O=system:masters'),
+        (api, 'kclient', 'ca', 'CN=kube-apiserver-kubelet-client,O=kubeadm:cluster-admins'),
         (manager, roles[0], 'ca', 'CN=system:kube-controller-manager'),
         (scheduler, roles[1], 'ca', 'CN=system:kube-scheduler'),
     ):
