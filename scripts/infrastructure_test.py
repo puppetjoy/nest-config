@@ -138,7 +138,10 @@ def csi_quiet_inventory():
     classes = json.loads(kubectl('get', 'storageclass', '-o', 'json', namespace=CSI_NS))['items']
     classes = {x['metadata']['name'] for x in classes if x['provisioner'] in CSI_DRIVERS}
     claims = json.loads(kubectl('get', 'pvc', '-A', '-o', 'json', namespace=CSI_NS))['items']
-    claims = [x for x in claims if x['spec'].get('storageClassName') in classes]
+    # Retiring a class prevents provisioning, not access to its bound volumes.
+    volumes = json.loads(kubectl('get', 'pv', '-o', 'json', namespace=CSI_NS))['items']
+    ceph_pvs = {x['metadata']['name'] for x in volumes if x['spec'].get('csi', {}).get('driver') in CSI_DRIVERS}
+    claims = [x for x in claims if x['spec'].get('storageClassName') in classes or x['spec'].get('volumeName') in ceph_pvs]
     assert all(x['status']['phase'] == 'Bound' and not x['metadata'].get('deletionTimestamp')
                and not x['status'].get('conditions') and x['spec']['resources']['requests']['storage'] == x['status']['capacity']['storage']
                for x in claims), 'A CSI operation is provisioning, deleting or resizing a claim'

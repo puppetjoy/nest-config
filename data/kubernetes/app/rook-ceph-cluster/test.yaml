@@ -59,6 +59,18 @@ patches:
       kind: Ingress
       name: 'ceph-test-(dashboard|objectstore)'
 
+  # Retained PVs carry their own driver and secret references. Do not
+  # provision new volumes during recovery. Keep the OBC lookup class.
+  31-retained-volumes:
+    patch:
+      kind: StorageClass
+      metadata:
+        name: unused
+      $patch: delete
+    target:
+      kind: StorageClass
+      name: 'ceph-test-(block|filesystem)'
+
   20-pools:
     # Block
     - patch:
