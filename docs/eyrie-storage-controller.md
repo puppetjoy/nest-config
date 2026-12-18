@@ -262,12 +262,23 @@ consumers, drain Kestrel first, verify release and an empty ledger, then
 drain the idle workers. Never restart these units with the same inputs or
 remove markers to recover from an error. This mode does not survive reboot.
 
-For independent TEST sessions only, `renew.json` in the private attachment
-runtime opts into API token renewal. Pin `name` (a dedicated TEST service
-account), `uid` (its live UID) and `cluster_uid` (the policy cluster). Use a
-short-lived unbound TokenRequest seed for this account, a private writable
+For independent sessions, `renew.json` in the private attachment runtime
+opts into API token renewal. Pin `name` (a dedicated service account), `uid`
+(its live UID) and `cluster_uid` (the policy cluster). Those three fields
+alone select TEST in `test`. Production requires a fourth field, `namespace`
+set to `default`, and exact ext4 admissions using `roost-production-block`
+in that namespace. Do not reuse TEST accounts, keys or runtime state.
+
+To serve a paired production share, set `production_file` instead of
+`test_file` in `nfs.json`. Supply a separate exact claim in `default` with
+`roost-production-files`, `nfs.csi.k8s.io`, `kestrel.nest` and
+`wired_integrity: true`. As in TEST, the block policy holds just the block
+claim. Grant named reads for both claims and their PVs and classes.
+The server checks the bindings and allocation ledger before export.
+
+Use a short-lived unbound TokenRequest seed for this account, a private writable
 configuration directory and one token writer. Grant create only on the named
-`serviceaccounts/token` subresource in `test`. This permits continued access
+`serviceaccounts/token` subresource in the selected namespace. This permits continued access
 until revoked: remove the binding and account after draining. Never share a
 seed with a pod. No permission or runtime pin is installed by Puppet.
 

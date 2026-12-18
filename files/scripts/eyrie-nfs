@@ -66,14 +66,22 @@ def serve(shares, workers, principal, stop, *, initialize=False):
 
 
 def file_entries(entries, settings):
-    if 'test_file' not in settings:
+    if 'production_file' in settings:
+        require('test_file' not in settings)
+        environment, namespace = 'production', 'default'
+    elif 'test_file' in settings:
+        environment, namespace = 'test', 'test'
+    else:
         return [entry for entry in entries if entry.server is not None]
     block, = entries
     block.validate()
-    require(block.environment == block.namespace == 'test' and block.ext4 and block.storage_class == 'roost-test-block')
-    share = Admission(environment='test', **settings['test_file'])
+    require((block.environment, block.namespace) == (environment, namespace))
+    require(block.ext4 and block.storage_class == f'roost-{environment}-block')
+    if environment == 'production':
+        require(block.driver == 'block.roost.eyrie' and block.uid != 'first')
+    share = Admission(environment=environment, **settings[environment + '_file'])
     share.validate()
-    require(share.namespace == 'test' and share.storage_class == 'roost-test-files')
+    require(share.namespace == namespace and share.storage_class == f'roost-{environment}-files')
     require(share.driver == 'nfs.csi.k8s.io' and share.server == 'kestrel.nest' and share.wired_integrity is True)
     require(share.uid not in ('first', block.uid) and share.claim != block.claim)
     return [share]
@@ -91,7 +99,7 @@ def main():
         require(stat.S_ISDIR(info.st_mode) if path == RECOVERY else stat.S_ISREG(info.st_mode))
     settings = json.loads((CONFIG / 'nfs.json').read_text(), object_pairs_hook=unique)
     fields = {'workers', 'principal', 'recovery_guid', 'recovery_inode'}
-    require(set(settings) in (fields, fields | {'test_file'}))
+    require(set(settings) in (fields, fields | {'test_file'}, fields | {'production_file'}))
     source = subprocess.check_output(['findmnt', '-nro', 'FSTYPE,SOURCE', '-T', RECOVERY], text=True, timeout=5)
     filesystem, dataset = source.split()
     require(filesystem == 'zfs' and dataset.startswith('roost/') and '[' not in dataset)
@@ -110,7 +118,8 @@ def main():
     keys = subprocess.check_output(['klist', '-k', CONFIG / 'nfs.keytab'], text=True, timeout=5)
     require(principal in keys.split())
     # Verify against the API and allocator before hiding the host's /run locks.
-    serve(export_plan(STATE, api, files, workers, named_only='test_file' in settings), workers, principal, stop)
+    named = 'test_file' in settings or 'production_file' in settings
+    serve(export_plan(STATE, api, files, workers, named_only=named), workers, principal, stop)
 
 
 if __name__ == '__main__':
