@@ -123,6 +123,11 @@ func endpoint(root, handle, dataset string) string {
 	return root + "/" + handle + "." + dataset + ".sock"
 }
 func (m *router) NodeGetInfo(context.Context, *c.NodeGetInfoRequest) (*c.NodeGetInfoResponse, error) {
+	// Host routes are alternatives for the same exclusive iSCSI session.
+	// Only the isolated lab supervisor can serve every route concurrently.
+	if !strings.HasPrefix(m.name, "lab-") {
+		return &c.NodeGetInfoResponse{NodeId: m.name, MaxVolumesPerNode: 1}, nil
+	}
 	return &c.NodeGetInfoResponse{NodeId: m.name, MaxVolumesPerNode: int64(len(m.grants))}, nil
 }
 func (m *router) dial(handle string) (*grpc.ClientConn, error) {
