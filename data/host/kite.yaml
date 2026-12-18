@@ -1,5 +1,6 @@
 ---
 nest::classes:
+  - 'nest::service::eyrie_egress'
   - 'nest::service::kubernetes'
 
 nest::bird_role: worker

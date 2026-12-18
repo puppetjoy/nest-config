@@ -1,0 +1,26 @@
+[Unit]
+Description=Eyrie API cluster egress
+After=network-online.target
+ConditionPathExists=/etc/eyrie-egress/identity/local.key
+
+[Service]
+DynamicUser=yes
+Group=eyrie-egress-api
+RuntimeDirectory=eyrie-egress
+RuntimeDirectoryMode=0710
+UMask=0077
+LoadCredential=identity:/etc/eyrie-egress/identity
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/eyrie-egress/eyrie_egress.py /usr/local/lib/eyrie-egress/eyrie-egress.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+CapabilityBoundingSet=
+LimitCORE=0

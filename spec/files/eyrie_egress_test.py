@@ -50,3 +50,29 @@ class EgressTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ConnectionError):
                 await relay.dial(self.peers, self.header)
             self.assertEqual([call.args[0] for call in connect.await_args_list], [p[0] for p in self.peers])
+    def test_managed_policy(self):
+        config = relay.managed(self.inventory(), 'kestrel')
+        routes = relay.policy(config['destinations'])
+        self.assertIn(self.header, routes)
+        self.assertIn(relay.request(b'172.22.4.10:10250'), routes)
+        self.assertNotIn(relay.request(b'172.22.4.10:443'), routes)
+        for name in ['eagle', 'kite']:
+            worker = relay.managed(self.inventory(), name)
+            self.assertEqual(worker['destinations'], config['destinations'])
+            self.assertIn(worker['local'], config['workers'])
+        with self.assertRaises(ValueError):
+            relay.managed(self.inventory(), 'falcon')
+
+    @staticmethod
+    def inventory():
+        return {'control': '172.22.4.3', 'services': {'ns/service': '10.96.0.2'},
+                'nodes': {'eagle': '172.22.4.10', 'kite': '172.22.4.11'}}
+
+    def test_reject_cross_network_and_alias(self):
+        for field, key, address in [('services', 'ns/service', '172.22.4.10'),
+                                    ('nodes', 'eagle', '10.96.0.2'),
+                                    ('nodes', 'owl', '172.22.4.11')]:
+            inventory = self.inventory()
+            inventory[field][key] = address
+            with self.assertRaises(ValueError):
+                relay.managed(inventory, 'eagle')

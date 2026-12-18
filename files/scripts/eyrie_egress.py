@@ -36,13 +36,13 @@ def policy(destinations):
 
 
 def identity(peer, server):
-    pin = Path(peer + '.crt').read_text()
+    pin = Path('identity_' + peer + '.crt').read_text()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.verify_flags = ssl.VERIFY_X509_PARTIAL_CHAIN
     ctx.load_verify_locations(cadata=pin)
-    ctx.load_cert_chain('local.crt', 'local.key')
+    ctx.load_cert_chain('identity_local.crt', 'identity_local.key')
     return ctx, ssl.PEM_cert_to_DER_cert(pin)
 
 
@@ -140,9 +140,32 @@ async def listen(config):
     return await asyncio.start_server(handle, local, PORT, ssl=ctx, limit=4096, ssl_handshake_timeout=3)
 
 
+def managed(inventory, host):
+    control = inventory['control']
+    nodes = inventory['nodes']
+    services = inventory['services']
+    workers = [nodes['eagle'], nodes['kite']]
+    if host not in ('kestrel', 'eagle', 'kite') or not services:
+        raise ValueError('unexpected relay host or empty service map')
+    for addresses, subnet in [([control, *nodes.values()], '172.22.4.0/24'),
+                              (list(services.values()), '10.96.0.0/12')]:
+        network = ipaddress.IPv4Network(subnet)
+        if len(set(addresses)) != len(addresses) or any(
+                ipaddress.IPv4Address(ip) not in network or
+                ip in (str(network.network_address), str(network.broadcast_address)) for ip in addresses):
+            raise ValueError('duplicate or out-of-range address')
+    return {'control': control, 'workers': workers, 'local': control if host == 'kestrel' else nodes[host],
+            'socket': '/run/eyrie-egress/api.sock',
+            'destinations': [(ip, 443) for ip in services.values()] + [(ip, 10250) for ip in nodes.values()]}
+
+
 async def main():
     os.umask(0o077)
-    async with await listen(json.loads(Path(sys.argv[1]).read_text())) as server:
+    config = managed(json.loads(Path(sys.argv[1]).read_text()), os.uname().nodename.split('.')[0])
+    os.chdir(os.environ['CREDENTIALS_DIRECTORY'])
+    async with await listen(config) as server:
+        if config['local'] == config['control']:
+            os.chmod(config['socket'], 0o660)
         await server.serve_forever()
 
 
