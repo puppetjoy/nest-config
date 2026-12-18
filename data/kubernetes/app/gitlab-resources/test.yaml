@@ -81,6 +81,21 @@ resources:
 
 patches:
   50-roost:
+    # Preserve the source identities when detaching them from this release.
+    - target:
+        kind: ObjectBucketClaim
+      patch:
+        - op: add
+          path: /metadata/annotations
+          value:
+            helm.sh/resource-policy: keep
+    - target:
+        kind: CephObjectStoreUser
+      patch:
+        - op: add
+          path: /metadata/annotations
+          value:
+            helm.sh/resource-policy: keep
     # Keep the retained registry source free of automatic upload deletion.
     - target:
         kind: ObjectBucketClaim
