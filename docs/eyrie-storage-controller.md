@@ -889,6 +889,19 @@ all approved access to the share owner. Enforce pod isolation by controlling
 which shares are mounted, including access by privileged workloads. Check
 actual application UIDs and avoid recursive fsGroup ownership changes.
 
+## Production attachment permissions
+
+Use `nest::eyrie::production::permissions` with a fresh series and the
+independently verified production claim and PV identities. The arguments
+match the TEST permissions plan below, but the account lives in `default`,
+the cluster roles use a separate `roost-production-attach-` prefix and
+only `roost-production-block` and `roost-production-files` are accepted.
+The read-only preview permits the named Pod to exist on unrelated storage.
+Neither claim may be mounted. Park the Pod before granting or retiring
+access and retain all returned object UIDs for retirement. The plan does
+not issue credentials or start services. Use a separate production ledger,
+worker keys and account token; set `namespace` to `default` in `renew.json`.
+
 ## Controlling one staged TEST block series
 
 After verifying the parked consumer, cluster, worker identities and retained

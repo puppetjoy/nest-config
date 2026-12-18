@@ -12,8 +12,8 @@ plan nest::eyrie::test::permissions (
   String                               $file_uid    = 'none',
   String                               $file_pv_uid = 'none',
 ) {
-  return run_script('nest/scripts/eyrie-test-access', 'localhost', 'Manage parked TEST attachment access', {
-    'arguments' => [$series, $claim_uid, $claim, $pod, $action, $cluster_uid, $pv_uid, $receipt,
+  return run_script('nest/scripts/eyrie-access', 'localhost', 'Manage parked TEST attachment access', {
+    'arguments' => ['test', $series, $claim_uid, $claim, $pod, $action, $cluster_uid, $pv_uid, $receipt,
                     $file_claim, $file_uid, $file_pv_uid],
   }).first.value['stdout'].chomp
 }
