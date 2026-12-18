@@ -178,6 +178,18 @@ this does not automatically transfer a grant. Kestrel opens no targets
 until all templates match and rechecks
 both UID and digest before granting access. A replacement or a changed
 spec needs a new admission. No list permission is needed.
+
+For scheduler selection, set `node: scheduler` and `pod_uid: template` in
+Kestrel's publication only. Supply `pod`, `driver_uid` and a `workers` map
+in the single-use `consumer.json`. Both `eagle` and `kite` must have their
+own `node_uid`, `csinode_uid` and projected `pod_sha256`. Use distinct
+private `peer.eagle` and `peer.kite` keys instead of `peer` or `pair`.
+Only the bound worker's key derives credentials. Consuming the common
+admission closes both choices. Remove both keys after the session. Grant
+attachment permissions by the exact candidate names. The workers still
+need individual registration and only their own key as `peer`. This is
+not automatic failover or permission to reuse an admission.
+
 The worker needs neither Kubernetes credentials nor a new network service.
 
 The broker takes the pod UUID from the validated kubelet path. Both ends
