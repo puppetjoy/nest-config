@@ -861,10 +861,17 @@ actual application UIDs and avoid recursive fsGroup ownership changes.
 
 `bolt plan run nest::eyrie::test::series host=eagle` checks an inactive
 unit with no runtime inputs. Repeat for Kite and Kestrel. For one parked
-TEST claim, stage the controller inputs described above on Kestrel except
-for the peer keys. Include a fresh `test-series` value (32 lowercase hex
-digits, no newline, mode 0600). It identifies staging, not a grant. Verify
-installed hashes, policy, mount identities and an empty ledger first.
+TEST claim, verify installed hashes, policy, mount identities and an empty
+attachment ledger. On the private tmpfs config mount write `stage.json`
+(root, mode 0600) with the `publication`, `consumer` and `renew` objects
+above, `class` (StorageClass UID), `cfg` (the original `/run/roost-config.`
+directory with its eight-character suffix) and `series` (32 fresh lowercase
+hex digits). Keep the token separate. Run
+`bolt plan run nest::eyrie::test::stage series=<id>` to check the retained
+binding, worker identities, absent consumer and unregistered driver against
+the API and ledger before creating runtime inputs. The final `test-series`
+marker identifies staging, not a grant. Inspect partial state on failure;
+never overwrite it. Remove `stage.json` with the private config after drain.
 
 Run `bolt plan run nest::eyrie::test::pair worker=eagle series=<id>` and
 repeat for Kite while all units are inactive. Kestrel generates a distinct
