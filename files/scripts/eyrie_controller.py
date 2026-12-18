@@ -106,7 +106,7 @@ def allocator(environment, kind, operation, uid, size, guid):
 
 
 def reconcile(directory, api, environment, driver, storage_class, namespace, claim, uid, mib,
-              *, wired_integrity=False, server=None, restore=None, backend=allocator, ext4=False):
+              *, wired_integrity=False, server=None, restore=None, backend=allocator, ext4=False, class_uid=None):
     """Reconcile a policy-selected claim. restore is an independently pinned
     (PV UID, ZFS GUID) pair for verified import, never inferred from the API.
     All attachment changes must hold the same controller lock.
@@ -157,12 +157,13 @@ def reconcile(directory, api, environment, driver, storage_class, namespace, cla
                 save(size, guid, pv, mib)
                 return backend(environment, kind, 'grow', uid, amount, guid)
 
-            result = expand(api, grow, *args, pv, guid, size, mib, wired_integrity=wired_integrity, server=server)
+            result = expand(api, grow, *args, pv, guid, size, mib, wired_integrity=wired_integrity, server=server, class_uid=class_uid)
             save(mib, guid, pv)
             return result
 
         binding = (pv, guid) if pv else None
-        result = provision(api, allocate, *args, size, wired_integrity=wired_integrity, server=server, binding=binding, ext4=ext4)
+        result = provision(api, allocate, *args, size, wired_integrity=wired_integrity, server=server, binding=binding,
+                           ext4=ext4, class_uid=class_uid)
         if pv is None or row is None:
             save(size, result['spec']['csi']['volumeAttributes']['guid'], result['metadata']['uid'])
         return result

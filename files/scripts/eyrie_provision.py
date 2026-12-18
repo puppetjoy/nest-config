@@ -58,7 +58,7 @@ def check_publication(spec, source):
     require(spec['csi'] == source['csi'] and spec.get('mountOptions', []) == source.get('mountOptions', []))
 
 
-def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None, ext4=False):
+def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, *, wired_integrity=False, server=None, binding=None, ext4=False, class_uid=None):
     """Pass (PV UID, backend GUID) for a bound claim; this disables creation."""
     require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid))
     require(type(mib) is int and mib >= 16)
@@ -73,6 +73,8 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
 
     def inspect():
         sc = api('/apis/storage.k8s.io/v1/storageclasses/' + storage_class)
+        if class_uid is not None:
+            require(sc['metadata']['uid'] == class_uid and not sc['metadata'].get('deletionTimestamp'))
         require(sc['provisioner'] == provisioner(driver, server) and sc['reclaimPolicy'] == 'Retain')
         require(sc['volumeBindingMode'] == 'Immediate' and not sc.get('parameters') and not sc.get('mountOptions'))
         if ext4:
@@ -131,7 +133,7 @@ def provision(api, allocate, driver, storage_class, namespace, claim, uid, mib, 
     return current
 
 
-def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid, before, after, *, wired_integrity=False, server=None):
+def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid, before, after, *, wired_integrity=False, server=None, class_uid=None):
     """Under the controller's exclusive gate, resume a volume expansion.
 
     The backend independently excludes active leases and kernel holders.
@@ -149,6 +151,8 @@ def expand(api, grow, driver, storage_class, namespace, claim, uid, pv_uid, guid
 
     def state():
         sc = api('/apis/storage.k8s.io/v1/storageclasses/' + storage_class)
+        if class_uid is not None:
+            require(sc['metadata']['uid'] == class_uid and not sc['metadata'].get('deletionTimestamp'))
         require(sc['provisioner'] == provisioner(driver, server) and sc['reclaimPolicy'] == 'Retain' and sc['allowVolumeExpansion'] is True)
         require(sc['volumeBindingMode'] == 'Immediate' and not sc.get('parameters') and not sc.get('mountOptions'))
         pv, pvc = api(pp), api(cp)

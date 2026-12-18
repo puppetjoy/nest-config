@@ -6,9 +6,9 @@ import stat
 from pathlib import Path
 
 from eyrie_api import StorageAPI
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 
-from eyrie_controller import allocator, reconcile
+from eyrie_controller import allocator, ledger, reconcile
 from eyrie_provision import check_transport, require
 
 
@@ -24,6 +24,8 @@ class Admission:
     server: str | None = None
     wired_integrity: bool = False
     ext4: bool = False
+    namespace_uid: str | None = None
+    class_uid: str | None = None
 
     def validate(self):
         check_transport(self.server, self.wired_integrity)
@@ -32,38 +34,83 @@ class Admission:
         for value in (self.driver, self.storage_class, self.namespace, self.claim):
             require(len(value) <= 253 and all(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
                                              for label in value.split('.')))
-        require(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', self.uid))
+        if self.uid == 'first':
+            pins = (self.namespace_uid, self.class_uid)
+        else:
+            require(self.namespace_uid is None and self.class_uid is None)
+            pins = (self.uid,)
+        for pin in pins:
+            require(isinstance(pin, str) and re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', pin))
         if self.server is not None:
             require(re.fullmatch(r"[a-z0-9][a-z0-9.-]*[a-z0-9]", self.server))
         require(type(self.ceiling_mib) is int and 16 <= self.ceiling_mib < 2**43)
 
 
+def first_claim(directory, api, admission, pvc):
+    """Reserve a named slot before the first allocator effect, including across restarts."""
+    meta = pvc['metadata']
+    uid = meta['uid']
+    a = admission
+    require(not meta.get('deletionTimestamp'))
+    require((meta['namespace'], meta['name']) == (a.namespace, a.claim))
+    require(pvc['spec']['storageClassName'] == a.storage_class)
+    resolved = replace(a, uid=uid, namespace_uid=None, class_uid=None)
+    require(uid != 'first')
+    resolved.validate()
+    for path, expected in ((f'/api/v1/namespaces/{a.namespace}', a.namespace_uid),
+                           (f'/apis/storage.k8s.io/v1/storageclasses/{a.storage_class}', a.class_uid)):
+        obj = api(path)['metadata']
+        require(obj['uid'] == expected and not obj.get('deletionTimestamp'))
+    slot = json.dumps([a.namespace, a.claim])
+    policy = json.dumps(asdict(a), sort_keys=True)
+    with ledger(directory) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS admissions (slot TEXT PRIMARY KEY, policy TEXT NOT NULL, uid TEXT UNIQUE NOT NULL)')
+        row = db.execute('SELECT policy,uid FROM admissions WHERE slot=?', (slot,)).fetchone()
+        if row is None:
+            require(pvc['status']['phase'] == 'Pending' and not pvc['spec'].get('volumeName'))
+            require('pv.kubernetes.io/bind-completed' not in meta.get('annotations', {}))
+            for previous, identity in db.execute('SELECT uid,identity FROM claims'):
+                require(previous != uid and json.loads(identity)[3:5] != [a.namespace, a.claim])
+            db.execute('INSERT INTO admissions VALUES (?,?,?)', (slot, policy, uid))
+        else:
+            require(row == (policy, uid))
+    return resolved
+
+
 def sweep(directory, api, admissions, *, backend=allocator):
     """Validate the complete local policy before acting. Retry failures on the next pass."""
     entries = tuple(admissions)
-    require(entries and len({a.uid for a in entries}) == len(entries))
+    fixed = [a.uid for a in entries if a.uid != 'first']
+    require(entries and len(set(fixed)) == len(fixed))
     require(len({(a.namespace, a.claim) for a in entries}) == len(entries))
     for entry in entries:
         entry.validate()
     results = {}
     for a in entries:
+        key = a.uid if a.uid != 'first' else f'{a.namespace}/{a.claim}'
         try:
             pvc = api(f'/api/v1/namespaces/{a.namespace}/persistentvolumeclaims/{a.claim}')
-            meta = pvc['metadata']
-            require((meta['namespace'], meta['name'], meta['uid']) == (a.namespace, a.claim, a.uid))
             quantity = pvc['spec']['resources']['requests']['storage']
             match = re.fullmatch(r'([1-9][0-9]{0,12})(Mi|Gi|Ti|Pi|Ei)', quantity)
             if match is None:
                 raise ValueError('unsupported storage quantity')
             size = int(match[1]) << (10 * 'MGTPE'.index(match[2][0]))
             require(16 <= size <= a.ceiling_mib)
+            class_uid = a.class_uid
+            if a.uid == 'first':
+                require(pvc['metadata']['uid'] not in fixed)
+                a = first_claim(directory, api, a, pvc)
+            meta = pvc['metadata']
+            require((meta['namespace'], meta['name'], meta['uid']) == (a.namespace, a.claim, a.uid))
             volume = reconcile(directory, api, a.environment, a.driver, a.storage_class, a.namespace,
-                               a.claim, a.uid, size, server=a.server, wired_integrity=a.wired_integrity, backend=backend, ext4=a.ext4)
+                               a.claim, a.uid, size, server=a.server, wired_integrity=a.wired_integrity, backend=backend,
+                               ext4=a.ext4, class_uid=class_uid)
             results[a.uid] = {'pv': volume['metadata']['uid'], 'mib': size}
         except Exception as exc:
             # Avoid logging request headers, credentials or API response bodies.
-            results[a.uid] = {'error': type(exc).__name__}
+            results[key] = {'error': type(exc).__name__}
     return results
+
 
 def unique(pairs):
     require(len(dict(pairs)) == len(pairs))
