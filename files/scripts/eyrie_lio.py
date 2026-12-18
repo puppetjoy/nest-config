@@ -130,6 +130,14 @@ class Writer:
         self.failed = False
         return self.generation
 
+    def disconnected(self):
+        # Check this target only. A different volume may still be serving.
+        if self.failed or self.owner is None:
+            raise Conflict('no active grant')
+        require([item.path for item in self.group.node_acls] == [self.owner.path])
+        with open(self.owner.path + '/info', encoding='ascii') as info:
+            return info.read().strip() == 'No active iSCSI Session for Initiator Endpoint: ' + self.owner.node_wwn
+
     def revoke(self, generation, iqn):
         self._check(generation)
         if self.owner is None or self.owner.node_wwn != iqn:
