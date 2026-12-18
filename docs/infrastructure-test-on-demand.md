@@ -26,6 +26,13 @@ fences, hibernation and suspended schedules. It never starts RGW. End the
 inspection with `action=stop` and verify the parked state independently.
 An incomplete transition requires diagnosis, not an application wake.
 
+The recovery render omits the TEST dashboard and object-store ingress routes
+and the block and filesystem StorageClasses. Do not reinstall these classes to
+inspect existing volumes. The CSI quiet check tracks bound PVs by driver even
+without a class. Keep the bucket class for retained ObjectBucketClaim lookups;
+it is not a destination for new buckets. Do not uninstall the Ceph release or
+replay an old Helm revision to reconcile the retained resources.
+
 ## Scope and ordering
 
 Parked mirrors: GitLab (webservice, Sidekiq, Gitaly, shell, KAS, registry,

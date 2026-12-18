@@ -115,6 +115,22 @@ class InfrastructureTestSafety(unittest.TestCase):
         with patch.object(m, 'kubectl', side_effect=command):
             self.assertEqual(m.csi_quiet_inventory()['claims'], [['claim', 'pv']])
 
+    def test_csi_barrier_tracks_bound_volume_after_class_retirement(self):
+        claim = {'metadata': {'namespace': 'test', 'name': 'data', 'uid': 'claim'},
+                 'spec': {'storageClassName': 'retired', 'volumeName': 'pv',
+                          'resources': {'requests': {'storage': '1Gi'}}},
+                 'status': {'phase': 'Bound', 'capacity': {'storage': '1Gi'}}}
+        volume = {'metadata': {'name': 'pv'}, 'spec': {'csi': {'driver': m.CSI_DRIVERS[0]}}}
+
+        def command(*args, **kwargs):
+            return m.json.dumps({'items': {'pv': [volume], 'pvc': [claim]}.get(args[1], [])})
+
+        with patch.object(m, 'kubectl', side_effect=command):
+            self.assertEqual(m.csi_quiet_inventory()['claims'], [['claim', 'pv']])
+            claim['status']['conditions'] = [{'type': 'Resizing'}]
+            with self.assertRaisesRegex(AssertionError, 'CSI operation'):
+                m.csi_quiet_inventory()
+
     def test_csi_recycle_refuses_unattached_or_terminating_volume(self):
         for status, deleting in (({'attached': False}, False), ({'attached': True}, True)):
             attachment = {'spec': {'attacher': 'rook-ceph.rbd.csi.ceph.com'}, 'status': status,
