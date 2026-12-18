@@ -9,21 +9,21 @@ plan nest::eyrie::test::nfs_client (
   if $series !~ /\A[0-9a-f]{32}\z/ or $state_uid !~ /\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/ or $state_guid !~ /\A[1-9][0-9]{0,19}\z/ {
     fail_plan('Invalid TEST worker or state receipt', 'nest/test-nfs-client')
   }
-  $helper = 'nest/scripts/eyrie-test-nfs-client'
+  $helper = 'nest/scripts/eyrie-volume-nfs-client'
   if $action == 'stage' {
     $public = run_script($helper, $worker, 'Prepare a temporary NFS wrapping key', {
       '_run_as'   => 'root',
-      'arguments' => ['prepare', $worker, $series, $state_uid, $state_guid, 'none'],
+      'arguments' => ['test', 'prepare', $worker, $series, $state_uid, $state_guid, 'none'],
     }).first.value['stdout'].chomp
     $packet = run_script($helper, 'kestrel', 'Seal the worker principal from offline TEST state', {
       '_run_as'   => 'root',
-      'arguments' => ['seal', $worker, $series, $state_uid, $state_guid, $public],
+      'arguments' => ['test', 'seal', $worker, $series, $state_uid, $state_guid, $public],
     }).first.value['stdout'].chomp
   } else {
     $packet = 'none'
   }
   return run_script($helper, $worker, 'Reconcile the inactive TEST NFS client', {
     '_run_as'   => 'root',
-    'arguments' => [$action, $worker, $series, $state_uid, $state_guid, $packet],
+    'arguments' => ['test', $action, $worker, $series, $state_uid, $state_guid, $packet],
   }).first.value['stdout'].chomp
 }

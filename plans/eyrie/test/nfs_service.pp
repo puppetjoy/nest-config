@@ -10,8 +10,8 @@ plan nest::eyrie::test::nfs_service (
   String                                    $file_uid   = 'none',
   String                                    $file_guid  = 'none',
 ) {
-  return run_script('nest/scripts/eyrie-test-nfs-service', $host, 'Check or advance paired TEST NFS services', {
+  return run_script('nest/scripts/eyrie-volume-nfs-service', $host, 'Check or advance paired TEST NFS services', {
     '_run_as'   => 'root',
-    'arguments' => [$host, $action, $series, $state_uid, $state_guid, $invocation, $pod_uid, $file_uid, $file_guid],
+    'arguments' => ['test', $host, $action, $series, $state_uid, $state_guid, $invocation, $pod_uid, $file_uid, $file_guid],
   }).first.value['stdout'].chomp
 }

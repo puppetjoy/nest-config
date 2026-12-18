@@ -4,12 +4,21 @@ set -euo pipefail
 umask 077
 ulimit -c 0
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+scope=$1
+case $scope in
+  test) : ;;
+  production) : ;;
+  *) exit 1 ;;
+esac
+shift
 [[ $EUID == 0 && $# == 6 && $(findmnt -nro FSTYPE -T /run) == tmpfs ]]
 action=$1 worker=$2 series=$3 uid=$4 guid=$5 packet=$6
 [[ $worker == eagle || $worker == kite ]]
 [[ $series =~ ^[a-f0-9]{32}$ && $uid =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ && $guid =~ ^[1-9][0-9]{0,19}$ ]]
 principal=nfs/$worker@NFS.EYRIE
-label=$(printf '%s' "$series:$worker:$uid:$guid" | sha256sum | cut -d' ' -f1)
+prefix=''
+if [[ $scope == production ]]; then prefix=production:; fi
+label=$(printf '%s' "${prefix}$series:$worker:$uid:$guid" | sha256sum | cut -d' ' -f1)
 opts=(-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -pkeyopt "rsa_oaep_label:$label")
 keytab() {
   [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h' "$1") == 0:0:600:1 ]]
@@ -19,12 +28,12 @@ if [[ $action == seal ]]; then
   [[ $(hostname -s) == kestrel && $packet =~ ^[a-zA-Z0-9+/=]{736}$ ]]
   if [[ ${EYRIE_PRIVATE:-} != yes ]]; then
     export EYRIE_PRIVATE=yes
-    exec unshare --mount --propagation private /bin/bash "$0" "$@"
+    exec unshare --mount --propagation private /bin/bash "$0" "$scope" "$@"
   fi
   exec 9>/run/lock/roost-2460.lock
   flock -n 9
-  ds=roost/eyrie/test/block/pvc-$uid
-  /usr/local/sbin/eyrie-allocate verify test block "$uid" 134217728 "$guid" >/dev/null
+  ds=roost/eyrie/$scope/block/pvc-$uid
+  /usr/local/sbin/eyrie-allocate verify "$scope" block "$uid" 134217728 "$guid" >/dev/null
   [[ $(zfs get -Ho value mounted "$ds") == no && $(zpool list -Ho health roost) == ONLINE ]]
   [[ $(zfs get -Ho value encryptionroot,keystatus "$ds") == $'roost/eyrie\navailable' ]]
   [[ $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]

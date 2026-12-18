@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Pair a retained TEST file claim with an offline controller. No service starts."""
+"""Pair a retained file claim with an offline controller. No service starts."""
 import fcntl
 import json
 import os
@@ -11,6 +11,9 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+
+SCOPE = sys.argv.pop(1)
+NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
 
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_block import private, unique
@@ -30,12 +33,12 @@ def run(*args):
 
 
 def settings(guid, claim, uid, ceiling):
-    share = dict(driver='nfs.csi.k8s.io', storage_class='roost-test-files', namespace='test', claim=claim,
+    share = dict(driver='nfs.csi.k8s.io', storage_class=f'roost-{SCOPE}-files', namespace=NAMESPACE, claim=claim,
                  uid=uid, ceiling_mib=int(ceiling), server='kestrel.nest', wired_integrity=True)
-    entry = Admission(environment='test', **share)
+    entry = Admission(environment=SCOPE, **share)
     entry.validate()
     return entry, dict(workers=['172.22.4.10', '172.22.4.11'], principal='nfs/kestrel.nest@NFS.EYRIE',
-                       recovery_guid=guid, recovery_inode=3, test_file=share)
+                       recovery_guid=guid, recovery_inode=3, **{SCOPE + '_file': share})
 
 
 def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceiling):
@@ -48,7 +51,7 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
         require(run('systemctl', 'show', '-p', 'ActiveState', '--value', unit) == 'inactive')
     require(not run('ss', '-Hlt', 'sport = :2049 or sport = :10088 or sport = :42460'))
     require(not os.path.lexists('/etc/krb5.keytab'))
-    dataset = 'roost/eyrie/test/block/pvc-' + state_uid
+    dataset = f'roost/eyrie/{SCOPE}/block/pvc-' + state_uid
     require(run('findmnt', '-nro', 'SOURCE', '-M', STATE) == dataset)
     require(run('zfs', 'get', '-Hp', '-o', 'value', 'guid,encryptionroot,keystatus', dataset).splitlines() ==
             [guid, 'roost/eyrie', 'available'])
@@ -57,7 +60,7 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
     require(spec['series'] == series and CONFIG.samefile(spec['cfg']))
     policy = json.loads(private(CONFIG, 'policy.json'), object_pairs_hook=unique)
     block, = policy['claims']
-    require(policy['environment'] == block['namespace'] == 'test' and block['storage_class'] == 'roost-test-block')
+    require((policy['environment'], block['namespace']) == (SCOPE, NAMESPACE) and block['storage_class'] == f'roost-{SCOPE}-block')
     require(block['uid'] == spec['publication']['claim_uid'] and block['uid'] not in pins and block['claim'] != claim)
     entry, config = settings(guid, claim, uid, ceiling)
     for path, inode in ((KDC, 2), (STATE / 'recovery', 3)):
@@ -109,7 +112,7 @@ if __name__ == '__main__':
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             root = Path('/run/eyrie-attach')
             require(os.path.samestat(os.fstat(fd), root.lstat()))
-            require(private(root, 'test-series') == sys.argv[2].encode('ascii'))
+            require(private(root, SCOPE + '-series') == sys.argv[2].encode('ascii'))
             manage(*sys.argv[1:])
         finally:
             os.close(fd)
