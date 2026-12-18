@@ -859,6 +859,22 @@ actual application UIDs and avoid recursive fsGroup ownership changes.
 
 ## Controlling one staged TEST block series
 
+After verifying the parked consumer, cluster, worker identities and retained
+PV binding, render `bolt plan run nest::eyrie::test::access series=<id>
+claim_uid=<PVC UID> claim=<PVC name> pod=<pod name>`. The result is a JSON
+string containing a Kubernetes List, not a grant. Verify the volume name is
+`pvc-<PVC UID>`. Check the two attachment names against that volume, driver
+and workers. The controller needs a cluster-wide attachment list to detect
+conflicts but can patch only those two names. Use only in a trusted TEST
+namespace where other writers cannot run pods as this service account.
+
+Strictly dry-run each creation, then create (never apply) and record each
+returned UID before continuing. Read back exact roles and subjects. Verify
+TokenRequest works only for the series account, not the default account.
+Pin that account name and UID in `renew` and use a short-lived token in the
+private bundle. After drain remove bindings first, then roles and account,
+with UID preconditions. Reconcile partial creates before any further action.
+
 `bolt plan run nest::eyrie::test::series host=eagle` checks an inactive
 unit with no runtime inputs. Repeat for Kite and Kestrel. For one parked
 TEST claim, verify installed hashes, policy, mount identities and an empty
