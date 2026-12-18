@@ -40,8 +40,8 @@ async def pipe(reader, writer):
 async def relay(reader, writer):
     backend = None
     try:
-        # Only the synthetic client on Owl and local Kestrel probes.
-        if writer.get_extra_info('peername')[0] not in {'172.22.4.4', '172.22.4.3'}:
+        # Falcon and Owl TEST clients, plus local Kestrel probes.
+        if writer.get_extra_info('peername')[0] not in {'172.22.4.2', '172.22.4.3', '172.22.4.4'}:
             return
         async with asyncio.timeout(300):
             source, backend = await asyncio.open_connection('127.0.0.1', 8333)
