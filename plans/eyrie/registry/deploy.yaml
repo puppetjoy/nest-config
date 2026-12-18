@@ -42,7 +42,8 @@ steps:
     plan: nest::eyrie::test::infrastructure
     parameters:
       action: guard
-      enabled: $namespace == 'test' and ($deploy or $init) and $render_to == ''
+      # Only the standalone registry's resources can converge while parked.
+      enabled: $namespace == 'test' and ($deploy or $init) and $render_to == '' and ($service != 'registry' or $registry or $init)
 
   - description: 'Deploy resources'
     plan: nest::kubernetes::deploy
