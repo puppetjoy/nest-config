@@ -522,7 +522,7 @@ resources:
                 readOnlyRootFilesystem: true
                 runAsNonRoot: true
                 runAsUser: 1000
-              command: [python3, /opt/patternkit/oauth_proxy.py]
+              command: [python3, -u, /opt/patternkit/oauth_proxy.py]
               env:
                 - name: OAUTH_PROXY_UPSTREAM_PORT
                   value: '6901'

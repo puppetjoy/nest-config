@@ -68,6 +68,75 @@ class UpstreamCookieTest(unittest.TestCase):
         self.assertGreater(PROXY.MAX_PENDING_STATES, 0)
 
 
+class CallbackTest(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock, patch
+        self.handler = object.__new__(PROXY.ProxyHandler)
+        self.handler.headers = {}
+        self.handler._redirect = Mock()
+        self.handler._send = Mock()
+        self.addCleanup(PROXY._pending.clear)
+        self.addCleanup(PROXY._sessions.clear)
+        self.exchange = self.enterContext(patch.object(PROXY, '_json_request', return_value={'access_token': 'fixture'}))
+        lookup = self.enterContext(patch.object(PROXY, 'urlopen'))
+        lookup.return_value.__enter__.return_value.read.return_value = b'{"username":"fixture"}'
+
+    def start(self, path):
+        from urllib.parse import parse_qs, urlsplit
+        self.handler.path = path
+        self.handler._login()
+        args, kwargs = self.handler._redirect.call_args
+        cookie = kwargs['cookies'][0]
+        for flag in ('Secure', 'HttpOnly', 'SameSite=Lax', 'Path=/'):
+            self.assertIn(flag, cookie)
+        return parse_qs(urlsplit(args[0]).query)['state'][0], cookie.split(';')[0]
+
+    def finish(self, state, cookies):
+        self.handler.path = '/_oauth/callback?code=fixture&state=' + state
+        self.handler.headers = {'Cookie': cookies}
+        self.handler._redirect.reset_mock()
+        self.handler._send.reset_mock()
+        self.handler._callback()
+
+    def test_background_requests_do_not_start_logins(self):
+        for path, dest in (('/favicon.ico', 'document'), ('/asset', 'image'), ('/api', 'empty')):
+            self.handler.path = path
+            self.handler.headers = {'Sec-Fetch-Dest': dest}
+            self.handler._dispatch()
+            self.assertEqual(self.handler._send.call_args.args[0], 401)
+        self.handler._redirect.assert_not_called()
+        self.assertFalse(PROXY._pending)
+
+    def test_overlapping_logins_keep_independent_browser_bindings(self):
+        first, a = self.start('/')
+        second, b = self.start('/studio/')
+        jar = dict(pair.split('=', 1) for pair in (a, b))
+        cookies = '; '.join(f'{k}={v}' for k, v in jar.items())
+        self.finish(first, cookies)
+        self.handler._redirect.assert_called_once()
+        self.assertEqual(self.handler._redirect.call_args.args[0], '/')
+        self.assertEqual(PROXY._upstream_cookie(cookies), '')
+        clear = self.handler._redirect.call_args.kwargs['cookies'][1]
+        self.assertEqual(clear.split('=')[0], a.split('=')[0])
+        self.assertIn('Max-Age=0', clear)
+        self.finish(second, b)
+        self.assertEqual(self.handler._redirect.call_args.args[0], '/studio/')
+        self.finish(first, a)
+        self.assertEqual(self.handler._send.call_args.args[0], 400)
+        self.assertEqual(self.exchange.call_count, 2)
+
+    def test_wrong_browser_does_not_consume_login_and_expiry_still_applies(self):
+        state, cookie = self.start('/')
+        for bad in ('', cookie + 'wrong'):
+            self.finish(state, bad)
+            self.assertEqual(self.handler._send.call_args.args[0], 400)
+            self.assertIn(state, PROXY._pending)
+        PROXY._pending[state]['expires_at'] = 0
+        self.finish(state, cookie)
+        self.assertEqual(self.handler._send.call_args.args[0], 400)
+        self.exchange.assert_not_called()
+
+
 class ProxyBehaviorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.previous = (PROXY.UPSTREAM_HOST, PROXY.UPSTREAM_PORT, PROXY.UPSTREAM_TLS, PROXY.SMOKE_TOKEN)

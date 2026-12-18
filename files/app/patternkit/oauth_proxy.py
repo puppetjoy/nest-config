@@ -67,11 +67,16 @@ def _cookie(headers) -> str | None:
     return None
 
 
+def _state_cookie_name(state: str) -> str:
+    # Concurrent navigations must not overwrite each other's browser proof.
+    return STATE_COOKIE_NAME + "_" + hashlib.sha256(state.encode()).hexdigest()[:24]
+
+
 def _upstream_cookie(raw: str) -> str:
     values = []
     for item in raw.split(";"):
         name, separator, _value = item.strip().partition("=")
-        if separator and name not in {COOKIE_NAME, STATE_COOKIE_NAME}:
+        if separator and name not in {COOKIE_NAME, STATE_COOKIE_NAME} and not name.startswith(STATE_COOKIE_NAME + "_"):
             values.append(item.strip())
     return "; ".join(values)
 
@@ -88,7 +93,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         # Do not log query strings, OAuth codes, cookies, or user content.
-        print(f'oauth-proxy {self.client_address[0]} {self.command} {urlsplit(self.path).path} {args[1] if len(args) > 1 else "-"}')
+        path = urlsplit(getattr(self, "path", "")).path
+        route = path if path in {"/", "/_oauth/health", "/_oauth/callback"} else "other"
+        status = args[1] if len(args) > 1 and str(args[1]).isdigit() else "-"
+        print(f"oauth-proxy {route} {status}")
 
     def _send(self, status: int, body: bytes = b"", *, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
@@ -111,6 +119,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     def _login(self) -> None:
         _prune()
+        cookies = self.headers.get("Cookie", "").split(";")
+        if sum(item.strip().startswith(STATE_COOKIE_NAME + "_") for item in cookies) >= 12:
+            self._send(HTTPStatus.TOO_MANY_REQUESTS, b"Too many sign-ins in progress. Try again in ten minutes.\n")
+            return
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         challenge = _b64url(hashlib.sha256(verifier.encode()).digest())
@@ -135,23 +147,33 @@ class ProxyHandler(BaseHTTPRequestHandler):
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         })
-        state_cookie = f"{STATE_COOKIE_NAME}={state}; Path=/; Max-Age={PENDING_TTL}; Secure; HttpOnly; SameSite=Lax"
+        state_cookie = f"{_state_cookie_name(state)}={state}; Path=/; Max-Age={PENDING_TTL}; Secure; HttpOnly; SameSite=Lax"
         self._redirect(f"{GITLAB_ORIGIN}/oauth/authorize?{query}", cookies=(state_cookie,))
 
     def _callback(self) -> None:
         query = parse_qs(urlsplit(self.path).query)
         state = (query.get("state") or [""])[0]
         code = (query.get("code") or [""])[0]
+        cookie_name = _state_cookie_name(state)
         cookie_state = None
         for item in self.headers.get("Cookie", "").split(";"):
             name, separator, value = item.strip().partition("=")
-            if separator and name == STATE_COOKIE_NAME:
+            if separator and name == cookie_name:
                 cookie_state = value
                 break
-        with _lock:
-            pending = _pending.pop(state, None)
-        if not pending or not code or not cookie_state or not secrets.compare_digest(cookie_state, state) or float(pending["expires_at"]) <= time.time():
-            self._send(HTTPStatus.BAD_REQUEST, b"Invalid or expired OAuth callback\n")
+        pending = None
+        if code and cookie_state and cookie_state.isascii() and state.isascii() and secrets.compare_digest(cookie_state, state):
+            with _lock:
+                pending = _pending.pop(state, None)
+        if not pending or float(pending["expires_at"]) <= time.time():
+            reason = "missing-code" if not code else "missing-cookie" if not cookie_state else "invalid-or-expired"
+            print(f"oauth-proxy callback rejected: {reason}")
+            self._send(HTTPStatus.BAD_REQUEST, (
+                b'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+                b'<title>Pattern Kit sign-in</title><p>Invalid or expired OAuth callback.</p>'
+                b'<p>Keep GitLab and Pattern Kit in the same browser with cookies enabled.</p>'
+                b'<a href="/">Start a fresh sign-in</a>'
+            ), headers={"Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "no-referrer"})
             return
         try:
             token = _json_request(
@@ -181,7 +203,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         with _lock:
             _sessions[session] = {"username": username, "expires_at": time.time() + SESSION_TTL}
         cookie = f"{COOKIE_NAME}={session}; Path=/; Max-Age={SESSION_TTL}; Secure; HttpOnly; SameSite=Lax"
-        clear_state = f"{STATE_COOKIE_NAME}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+        clear_state = f"{_state_cookie_name(state)}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
         self._redirect(str(pending["requested"]), cookies=(cookie, clear_state))
 
     def _identity(self) -> str | None:
@@ -352,6 +374,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
             return
         identity = self._identity()
         if identity is None:
+            if path == "/favicon.ico" or self.headers.get("Sec-Fetch-Dest", "document") not in {"document", "iframe"}:
+                self._send(HTTPStatus.UNAUTHORIZED)
+                return
             self._login()
             return
         if path == "/__patternkit/status":
