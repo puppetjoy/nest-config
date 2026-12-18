@@ -1,7 +1,4 @@
 ---
-bucket_storage_class: "ceph-%{nest::kubernetes::namespace}-bucket"
-ceph_namespace: "%{nest::kubernetes::namespace}"
-ceph_object_store: "ceph-%{nest::kubernetes::namespace}-objectstore"
 postgres_storage_class: data-crypt
 postgres_storage_size: 16Gi
 postgres_image: ghcr.io/cloudnative-pg/postgresql:17.6
@@ -61,11 +58,17 @@ resources:
       name: registry
       owner: registry
       databaseReclaimPolicy: retain
-  # gitlab-test restores from the production backup bucket directly, so do not
-  # keep a separate durable backup ObjectBucketClaim in the storage-constrained
-  # test Ceph namespace. Keep the tmp bucket: the GitLab restore utility uses it
-  # as scratch space while restoring object-storage payloads such as uploads.
+
+  # Roost supplies object storage. Leave retained Ceph sources outside Helm.
+  object-store-user: {}
+  artifacts-bucket: {}
   backups-bucket: {}
+  backups-tmp-bucket: {}
+  cnpg-backups-bucket: {}
+  lfs-bucket: {}
+  packages-bucket: {}
+  registry-bucket: {}
+  uploads-bucket: {}
 
   cnpg-roost:
     apiVersion: v1
@@ -81,28 +84,6 @@ resources:
 
 patches:
   50-roost:
-    # Preserve the source identities when detaching them from this release.
-    - target:
-        kind: ObjectBucketClaim
-      patch:
-        - op: add
-          path: /metadata/annotations
-          value:
-            helm.sh/resource-policy: keep
-    - target:
-        kind: CephObjectStoreUser
-      patch:
-        - op: add
-          path: /metadata/annotations
-          value:
-            helm.sh/resource-policy: keep
-    # Keep the retained registry source free of automatic upload deletion.
-    - target:
-        kind: ObjectBucketClaim
-        name: gitlab-registry-bucket
-      patch:
-        - op: remove
-          path: /spec/additionalConfig/bucketLifecycle
     - target:
         kind: ObjectStore
         name: gitlab-cnpg-backups
