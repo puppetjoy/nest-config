@@ -12,6 +12,10 @@ plan nest::eyrie::gitlab::backup (
   String           $service      = 'gitlab',
   Optional[String] $service_name = undef, # unused
 ) {
+  if $namespace == 'test' and $service == 'gitlab' {
+    fail('TEST GitLab has a scratch bucket only; the backup directory belongs to production')
+  }
+
   $backup_target = get_targets($targets)[0]
   $bucket_config = nest::kubernetes::bucket_config("${service}-backups", $namespace)
 

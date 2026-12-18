@@ -52,7 +52,8 @@ steps:
     plan: nest::eyrie::test::infrastructure
     parameters:
       action: start
-      enabled: $namespace == 'test' and $deploy and $render_to == '' and !$init
+      # The parked GitLab mirror uses Roost. Do not wake Ceph or peer apps.
+      enabled: $namespace == 'test' and $service != 'gitlab' and $deploy and $render_to == '' and !$init
 
   - description: 'Deploy resources'
     plan: nest::kubernetes::deploy
@@ -80,7 +81,8 @@ steps:
           repo_url: 'https://valkey.io/valkey-helm/'
           version: '0.9.4'
       deploy: $deploy and $gitlab
-      hooks: $hooks
+      # Keep pre-upgrade Jobs off while the TEST storage overlay is parked.
+      hooks: $hooks and !($namespace == 'test' and $service == 'gitlab')
       init: $init
       wait: $init
       render_to: $render_to
