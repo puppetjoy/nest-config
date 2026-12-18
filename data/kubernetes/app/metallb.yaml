@@ -3,6 +3,21 @@ resources:
   registry_auths: {}
   backup: {}
 
+# The chart shares affinity with the routing DaemonSet. Only move the webhook.
+patches:
+  20-worker-webhook:
+    patch:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: metallb-frr-k8s-statuscleaner
+        namespace: metallb-system
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              node-role.kubernetes.io/worker: ''
+
 values:
   speaker:
     tolerations:

@@ -1,0 +1,22 @@
+{
+  "control": "172.22.4.3",
+  "nodes": {
+    "eagle": "172.22.4.10",
+    "kite": "172.22.4.11",
+    "owl": "172.22.4.4",
+    "falcon": "172.22.4.2"
+  },
+  "services": {
+    "calico-system/calico-api": "10.108.187.193",
+    "cert-manager/cert-manager-webhook": "10.100.107.135",
+    "cnpg-system/cnpg-webhook-service": "10.106.5.231",
+    "kube-system/metrics-server": "10.103.254.226",
+    "metallb-system/frr-k8s-webhook-service": "10.101.111.157",
+    "metallb-system/metallb-webhook-service": "10.99.89.178",
+    "monitoring/kube-prometheus-stack-operator": "10.106.30.219",
+    "rook-ceph/ceph-monitoring-operator": "10.102.212.82",
+    "test/ceph-monitoring-test-operator": "10.106.178.105",
+    "test/cert-manager-test-webhook": "10.103.134.106",
+    "test/kube-prometheus-stack-test-operator": "10.99.177.43"
+  }
+}

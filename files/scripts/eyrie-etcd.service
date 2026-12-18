@@ -1,0 +1,44 @@
+[Unit]
+Description=Eyrie standalone etcd on Kestrel
+RequiresMountsFor=/var/lib/eyrie-etcd
+ConditionHost=kestrel
+AssertPathIsMountPoint=/var/lib/eyrie-etcd
+AssertFileNotEmpty=/var/lib/eyrie-etcd/member/snap/db
+AssertPathExistsGlob=/var/lib/eyrie-etcd/member/wal/*.wal
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=notify
+User=eyrie-etcd
+Group=eyrie-etcd
+UMask=0077
+Environment=ETCD_UNSUPPORTED_ARCH=riscv64
+LoadCredential=ca.crt:/etc/eyrie-etcd/ca.crt
+LoadCredential=server.crt:/etc/eyrie-etcd/server.crt
+LoadCredential=server.key:/etc/eyrie-etcd/server.key
+LoadCredential=peer-ca.crt:/etc/eyrie-etcd/peer-ca.crt
+LoadCredential=peer.crt:/etc/eyrie-etcd/peer.crt
+LoadCredential=peer.key:/etc/eyrie-etcd/peer.key
+ExecStart=/opt/eyrie-control/bin/etcd --name=kestrel --data-dir=/var/lib/eyrie-etcd \
+  --initial-cluster-state=existing --initial-cluster=kestrel=https://127.0.0.1:2380 \
+  --listen-peer-urls=https://127.0.0.1:2380 --initial-advertise-peer-urls=https://127.0.0.1:2380 \
+  --peer-client-cert-auth --peer-trusted-ca-file=%d/peer-ca.crt --peer-cert-file=%d/peer.crt --peer-key-file=%d/peer.key \
+  --listen-client-urls=https://127.0.0.1:2379 --advertise-client-urls=https://127.0.0.1:2379 \
+  --client-cert-auth --trusted-ca-file=%d/ca.crt --cert-file=%d/server.crt --key-file=%d/server.key
+Restart=on-failure
+RestartSec=4
+TimeoutStartSec=90
+TimeoutStopSec=90
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/eyrie-etcd
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET

@@ -1,0 +1,11 @@
+# Standalone Eyrie etcd on Kestrel
+
+The Puppet class installs the service account, binary checklist and a static unit. It does not download code, create data, enable a service or start it. Keep the unit inactive until an authorized cutover. The static unit will need a boot dependency from the standalone control stack.
+
+Use the native `nest/tools/eyrie-control` Stage1 image at `sha256:7d58d1acd7738c22ecfd03a0a416314b78e2048aa418531f2997c3d3fcbc8e8d`. Before isolation, stage the six executables from `/opt/eyrie-control/bin` as immutable-to-service, root-owned files at the same path. Verify `sha256sum --strict --check /etc/eyrie-control.sha256` locally, including after offline recovery. Keep a verified offline copy independent of GitLab, Puppet and cluster DNS.
+
+Use dedicated etcd credentials under root-only `/etc/eyrie-etcd`. The server certificate must cover `127.0.0.1` with server authentication. Issue the API and supervised recovery clients with client authentication under `ca.crt`. Use a separate peer issuer `peer-ca.crt` and a peer certificate with the loopback SAN and both usages. Keep signing keys outside the service. Check the exact credentials, chains, expiry and private key permissions before starting.
+
+Restore only a verified, fenced snapshot to a **new** private directory on the approved encrypted local dataset. Use the matched `etcdutl`, name `kestrel`, initial cluster `kestrel=https://127.0.0.1:2380`, initial advertise peer URL `https://127.0.0.1:2380`, an explicit revision bump beyond any observed revision and `--mark-compacted`. Verify the restored database and WAL, owner `eyrie-etcd`, directory mode `0700` and actual mount at `/var/lib/eyrie-etcd` before starting. Never initialize on a missing mount, force a new cluster on live data, or add or remove members during recovery.
+
+Require authenticated endpoint health, a single expected member and leader, no alarms, retained sentinel data, and a committed write before connecting the isolated API. Verify unauthenticated and peer-only client rejection. Before opening the API to workers, verify the preserved cluster identities, encryption configuration, API readiness, egress policy and admission. Keep old writers fenced. Do not infer cutover authorization from a successful recovery drill.

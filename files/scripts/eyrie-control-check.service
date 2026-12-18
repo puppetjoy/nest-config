@@ -1,0 +1,23 @@
+[Unit]
+Description=Verify Eyrie offline control payload before Kubernetes startup
+AssertHost=kestrel
+RequiresMountsFor=/var/lib/eyrie-etcd
+AssertPathIsMountPoint=/var/lib/eyrie-etcd
+AssertFileNotEmpty=/var/lib/eyrie-etcd/member/snap/db
+AssertPathExistsGlob=/var/lib/eyrie-etcd/member/wal/*.wal
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/eyrie-control-check
+TimeoutStartSec=90
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX

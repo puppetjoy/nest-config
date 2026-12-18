@@ -3,6 +3,14 @@ resources:
   backup: {}
 
 values:
+  # Leave global placement alone: Typha needs more hosts than the worker pair.
+  apiServer:
+    apiServerDeployment:
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              node-role.kubernetes.io/worker: ''
   installation:
     calicoNetwork:
       ipPools:
