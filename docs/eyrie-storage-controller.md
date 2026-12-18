@@ -169,8 +169,13 @@ API defaults and admission mutations. Use deterministic pod specs and a
 restricted namespace; the digest does not authenticate the creator or pin
 external Secret or ConfigMap contents. Kestrel can start before the pods.
 It shares a 60-second discovery window across the batch, retrying only
-NotFound on each exact pod name. It accepts only the first object observed,
-opens no targets until all templates match, and rechecks
+NotFound until first sight of each exact pod name. For an unscheduled pod,
+compute the expected digest with the admitted worker in `spec.nodeName`
+on a copy of the dry run, not in the submitted pod. The controller waits
+for that same UID to bind and rejects a different placement, disappearance
+or any other digest change. A different worker needs its own admission;
+this does not automatically transfer a grant. Kestrel opens no targets
+until all templates match and rechecks
 both UID and digest before granting access. A replacement or a changed
 spec needs a new admission. No list permission is needed.
 The worker needs neither Kubernetes credentials nor a new network service.

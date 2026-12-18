@@ -56,6 +56,25 @@ def first_pod(api, path, deadline):
     raise TimeoutError('waiting for named consumer')
 
 
+def bound_pod(api, path, deadline, node, digest):
+    """Allow only scheduler assignment between first sight and template admission."""
+    obj = first_pod(api, path, deadline)
+    uid = obj['metadata']['uid']
+    while time.monotonic() < deadline:
+        meta = obj['metadata']
+        require(meta['uid'] == uid and not meta.get('deletionTimestamp'))
+        if obj['spec'].get('nodeName'):
+            require(obj['spec']['nodeName'] == node and pod_digest(obj) == digest)
+            return obj
+        projected = dict(obj, spec=dict(obj['spec'], nodeName=node))
+        require(pod_digest(projected) == digest)
+        time.sleep(1)
+        if time.monotonic() >= deadline:
+            break
+        obj = api(path)
+    raise TimeoutError('waiting for scheduler assignment')
+
+
 def resolve(api, directory, entry, deadline):
     # Resolve once, before opening any targets. Never follow a replacement
     # by name while waiting for registration or publishing the receipt.
@@ -65,8 +84,7 @@ def resolve(api, directory, entry, deadline):
     else:
         require(os.path.lexists(directory / 'peer'))
         expected = json.loads(private(directory, 'consumer.json'), object_pairs_hook=unique)
-        obj = first_pod(api, pod_path(entry, expected['pod']), deadline)
-        require(pod_digest(obj) == expected['pod_sha256'])
+        obj = bound_pod(api, pod_path(entry, expected['pod']), deadline, data['node'], expected['pod_sha256'])
         data['pod_uid'] = obj['metadata']['uid']
         pin = Publication(**data)
     pin.validate()
