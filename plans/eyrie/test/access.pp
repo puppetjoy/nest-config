@@ -5,7 +5,7 @@ plan nest::eyrie::test::access (
   String $claim,
   String $pod,
 ) {
-  return run_script('nest/scripts/eyrie-test-access', 'localhost', 'Render TEST attachment access', {
-    'arguments' => [$series, $claim_uid, $claim, $pod],
+  return run_script('nest/scripts/eyrie-access', 'localhost', 'Render TEST attachment access', {
+    'arguments' => ['test', $series, $claim_uid, $claim, $pod],
   }).first.value['stdout'].chomp
 }

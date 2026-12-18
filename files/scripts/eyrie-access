@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Manage ephemeral TEST controller permissions without minting credentials."""
+"""Manage scoped controller permissions without minting credentials."""
 import hashlib
 import json
 import re
@@ -24,12 +24,12 @@ def render(series, uid, claim, pod, share=None):
         raise ValueError('invalid series or claim UID')
     for name in (claim, pod):
         if not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name):
-            raise ValueError('invalid TEST name')
-    name = 'roost-attach-' + series
+            raise ValueError('invalid workload name')
+    name = ('roost-attach-' if NAMESPACE == 'test' else 'roost-production-attach-') + series
     workers = ('kite', 'eagle')
     volume = 'pvc-' + uid
     attachments = ['csi-' + hashlib.sha256((volume + DRIVER + node).encode()).hexdigest() for node in workers]
-    account = dict(name=name, namespace='test')
+    account = dict(name=name, namespace=NAMESPACE)
     yield dict(apiVersion='v1', kind='ServiceAccount', metadata=account, automountServiceAccountToken=False)
     local = [rule('', 'serviceaccounts/token', 'create', name),
              rule('', 'pods', 'get', pod),
@@ -43,7 +43,7 @@ def render(series, uid, claim, pod, share=None):
                rule(STORAGE, 'volumeattachments', 'get patch', *attachments),
                rule(STORAGE, 'volumeattachments/status', 'patch', *attachments),
                rule('', 'namespaces', 'get', 'kube-system'),
-               rule(STORAGE, 'storageclasses', 'get', 'roost-test-block')]
+               rule(STORAGE, 'storageclasses', 'get', BLOCK_CLASS)]
     if share:
         file_claim, file_uid, file_pv = share
         require(re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', file_claim) and file_claim != claim,
@@ -52,7 +52,7 @@ def render(series, uid, claim, pod, share=None):
                 len({file_uid, file_pv, uid}) == 3, 'invalid file identities')
         local.append(rule('', 'persistentvolumeclaims', 'get', file_claim))
         cluster.extend([rule('', 'persistentvolumes', 'get', 'pvc-' + file_uid),
-                        rule(STORAGE, 'storageclasses', 'get', 'roost-test-files')])
+                        rule(STORAGE, 'storageclasses', 'get', FILE_CLASS)])
     for role, meta, rules in [('Role', account, local), ('ClusterRole', dict(name=name), cluster)]:
         yield dict(apiVersion=RBAC + '/v1', kind=role, metadata=meta, rules=rules)
         yield dict(apiVersion=RBAC + '/v1', kind=role + 'Binding', metadata=meta,
@@ -67,7 +67,7 @@ def require(condition, reason):
 
 def kube(*args, body=None):
     data = None if body is None else json.dumps(body).encode()
-    return subprocess.check_output(['kubectl', '--request-timeout=15s', '-n', 'test', *args], input=data)
+    return subprocess.check_output(['kubectl', '--request-timeout=15s', '-n', NAMESPACE, *args], input=data)
 
 
 def get(*args):
@@ -84,19 +84,19 @@ def binding(uid, claim, pv_uid, storage_class, driver):
     spec = pv['spec']
     ref = spec['claimRef']
     require(pvc['spec']['volumeName'] == volume and spec['persistentVolumeReclaimPolicy'] == 'Retain' and
-            (ref['namespace'], ref['name'], ref['uid']) == ('test', claim, uid) and
+            (ref['namespace'], ref['name'], ref['uid']) == (NAMESPACE, claim, uid) and
             spec['csi']['driver'] == driver and spec['csi']['volumeHandle'] == volume, 'wrong publication')
     return spec
 
 
-def idle(cluster, uid, claim, pv_uid, pod, share=None):
+def idle(cluster, uid, claim, pv_uid, pod, share, *, preview):
     require(get('namespace', 'kube-system')['metadata']['uid'] == cluster, 'wrong cluster')
-    binding(uid, claim, pv_uid, 'roost-test-block', DRIVER)
+    binding(uid, claim, pv_uid, BLOCK_CLASS, DRIVER)
     claims = {claim}
     volumes = {'pvc-' + uid}
     if share:
         file_claim, file_uid, file_pv = share
-        spec = binding(file_uid, file_claim, file_pv, 'roost-test-files', 'nfs.csi.k8s.io')
+        spec = binding(file_uid, file_claim, file_pv, FILE_CLASS, 'nfs.csi.k8s.io')
         require(spec['csi']['volumeAttributes']['server'] == 'kestrel.nest' and
                 spec['mountOptions'] == ['vers=4.2', 'sec=krb5i', 'hard', 'nosuid', 'nodev'], 'wrong NFS transport')
         # Check for aliases here, not with cluster-wide list rights on Kestrel.
@@ -110,7 +110,7 @@ def idle(cluster, uid, claim, pv_uid, pod, share=None):
         claims.add(file_claim)
         volumes.add('pvc-' + file_uid)
     for item in get('pods')['items']:
-        require(item['metadata']['name'] != pod and not any(
+        require((preview or item['metadata']['name'] != pod) and not any(
             v.get('persistentVolumeClaim', {}).get('claimName') in claims for v in item['spec'].get('volumes', [])), 'consumer present')
     for node in get('csinodes')['items']:
         require(not any(d['name'] == DRIVER for d in node['spec'].get('drivers') or []), 'driver registered')
@@ -121,7 +121,7 @@ def idle(cluster, uid, claim, pv_uid, pod, share=None):
 def route(item):
     base = '/api/v1' if item['apiVersion'] == 'v1' else '/apis/' + item['apiVersion']
     if 'namespace' in item['metadata']:
-        base += '/namespaces/test'
+        base += '/namespaces/' + NAMESPACE
     return base + '/' + item['kind'].lower() + 's'
 
 
@@ -135,7 +135,7 @@ def verify(item, actual):
 def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod, share=None):
     name = items[0]['metadata']['name']
     paths = [route(item) + '/' + name for item in items]
-    idle(cluster, uid, claim, pv_uid, pod, share)
+    idle(cluster, uid, claim, pv_uid, pod, share, preview=action == 'preview' and NAMESPACE == 'default')
     if action == 'retire':
         ids = receipt.split(',')
         require(len(set(ids)) == len(ids) == len(items), 'missing identities')
@@ -161,15 +161,18 @@ def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod, share=None)
         require(verify(item, json.loads(kube('get', '--raw', path))) == key, 'identity changed')
         ids.append(key)
     for account, expected in [(name, (0, 'yes')), ('default', (1, 'no'))]:
-        result = subprocess.run(['kubectl', '--request-timeout=15s', '-n', 'test', 'auth', 'can-i', 'create',
-                                 'serviceaccounts/' + account, '--subresource=token', '--as=system:serviceaccount:test:' + name],
+        result = subprocess.run(['kubectl', '--request-timeout=15s', '-n', NAMESPACE, 'auth', 'can-i', 'create',
+                                 'serviceaccounts/' + account, '--subresource=token', f'--as=system:serviceaccount:{NAMESPACE}:' + name],
                                 stdout=subprocess.PIPE, text=True)
         require((result.returncode, result.stdout.strip()) == expected, 'unexpected renewal permissions')
     return ','.join(ids)
 
 
 if __name__ == '__main__':
-    series, uid, claim, pod, *operation = sys.argv[1:]
+    environment, series, uid, claim, pod, *operation = sys.argv[1:]
+    NAMESPACE = {'test': 'test', 'production': 'default'}[environment]
+    BLOCK_CLASS = f'roost-{environment}-block'
+    FILE_CLASS = f'roost-{environment}-files'
     share = None
     if len(operation) == 7:
         operation, pins = operation[:4], operation[4:]
