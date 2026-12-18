@@ -92,6 +92,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -107,6 +110,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
   roost-controller-role-binding:
     apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
@@ -223,6 +229,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -238,6 +247,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -255,6 +267,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -270,6 +285,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
     - apiGroups:
       - ''
       resources:
@@ -287,6 +305,9 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - gitlab-restore-lfs
+      - gitlab-restore-packages
+      - gitlab-restore-uploads
     - apiGroups:
       - ''
       resources:
@@ -328,10 +349,10 @@ resources:
       matchConditions:
       - name: test-scope
         expression: request.namespace == 'roost-s3-test' && (request.userInfo.username == 'system:serviceaccount:roost-s3-test:roost-sidecar'
-          || object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads'])
+          || object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads', 'gitlab-restore-lfs', 'gitlab-restore-packages', 'gitlab-restore-uploads'])
       validations:
       - expression: request.userInfo.username == 'system:serviceaccount:roost-s3-test:roost-sidecar' && object.metadata.name
-          in ['registry', 'gitlab-artifacts', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads'] && object.type == 'Opaque' && has(object.data) && size(object.data)
+          in ['registry', 'gitlab-artifacts', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads', 'gitlab-restore-lfs', 'gitlab-restore-packages', 'gitlab-restore-uploads'] && object.type == 'Opaque' && has(object.data) && size(object.data)
           == 1 && 'BucketInfo' in object.data
         message: Restricted to the retained Roost TEST credentials contract.
   credentials-binding:
@@ -371,7 +392,7 @@ resources:
           == 'roost-s3-test')
       validations:
       - expression: 'request.namespace == ''roost-s3-test'' && object.spec.bucketAccessClassName == ''roost-s3-test''
-          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads''] && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
+          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads'', ''gitlab-restore-lfs'', ''gitlab-restore-packages'', ''gitlab-restore-uploads''] && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
           == object.metadata.name && object.spec.protocol
           == ''S3'' && !has(object.spec.serviceAccountName)'
         message: Restricted to the retained Roost TEST access contract.
@@ -408,7 +429,7 @@ resources:
           == 'roost-s3-test')
       validations:
       - expression: request.namespace == 'roost-s3-test' && object.spec.bucketClassName == 'roost-s3-test' && (oldObject
-          == null || oldObject.spec == object.spec) && object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads']
+          == null || oldObject.spec == object.spec) && object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads', 'gitlab-restore-lfs', 'gitlab-restore-packages', 'gitlab-restore-uploads']
           && !has(object.spec.existingBucketName) && object.spec.protocols == ['S3']
         message: Restricted to the retained Roost TEST claim contract.
   claim-binding:
@@ -448,7 +469,7 @@ resources:
       validations:
       - expression: '[object, oldObject].all(b, b == null || (b.spec.driverName == ''roost-test.objectstorage.k8s.io''
           && b.spec.bucketClassName == ''roost-s3-test'' && b.spec.deletionPolicy == ''Retain'' && b.spec.bucketClaim.namespace
-          == ''roost-s3-test'' && b.spec.bucketClaim.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads''] && b.metadata.name
+          == ''roost-s3-test'' && b.spec.bucketClaim.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads'', ''gitlab-restore-lfs'', ''gitlab-restore-packages'', ''gitlab-restore-uploads''] && b.metadata.name
           == ''bucket-'' + b.spec.bucketClaim.uid && !has(b.spec.existingBucketID) && !has(b.spec.parameters) && b.spec.protocols
           == [''S3''])) && (object == null || oldObject == null || object.spec == oldObject.spec)'
         message: Restricted to the retained Roost TEST bucket contract.
