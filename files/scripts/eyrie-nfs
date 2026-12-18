@@ -110,7 +110,7 @@ def main():
     keys = subprocess.check_output(['klist', '-k', CONFIG / 'nfs.keytab'], text=True, timeout=5)
     require(principal in keys.split())
     # Verify against the API and allocator before hiding the host's /run locks.
-    serve(export_plan(STATE, api, files, workers), workers, principal, stop)
+    serve(export_plan(STATE, api, files, workers, named_only='test_file' in settings), workers, principal, stop)
 
 
 if __name__ == '__main__':

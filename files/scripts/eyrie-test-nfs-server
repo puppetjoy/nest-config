@@ -77,7 +77,7 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
         require(admission.ext4)
         meta = api('/apis/storage.k8s.io/v1/storageclasses/' + entry.storage_class)['metadata']
         require(meta['uid'] == storage_class and not meta.get('deletionTimestamp'))
-        with export_plan(STATE, api, [entry], config['workers']) as (shares, _):
+        with export_plan(STATE, api, [entry], config['workers'], named_only=True) as (shares, _):
             require(len(shares) == 1 and shares[0].security == 'krb5i')
         run('mount', '--bind', KDC, KDC)
         for name, value in values.items():
