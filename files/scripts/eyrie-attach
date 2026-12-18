@@ -4,6 +4,7 @@ import base64
 import fcntl
 import hashlib
 import http.client
+import itertools
 import json
 import os
 import re
@@ -354,7 +355,7 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
     expected = json.loads(raw, object_pairs_hook=unique)
     workers, _ = candidates(directory, expected)
     path = pod_path(entry, expected['pod'])
-    for turn in range(count):
+    for turn in itertools.count() if count is None else range(count):
         deadline = time.monotonic() + (180 if idle_seconds is None else idle_seconds)
         uid = None
         while True:
@@ -403,7 +404,7 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
             while not (deleting(api, ticket) and writer.disconnected()):
                 yield
         occupied.remove(node)
-        if turn + 1 < count and not failed and not draining(runtime):
+        if (count is None or turn + 1 < count) and not failed and not draining(runtime):
             rearm(api, [(directory, entry, pin)], {directory: (path, raw)})
             print('Rearmed', entry.uid, flush=True)
             yield
@@ -488,6 +489,8 @@ def independent(api, state, runtime, entries, count, tick=None):
         else:
             require(re.fullmatch(rb'[1-9][0-9]{2,3}', raw) and 180 <= int(raw) <= 3600)
             idle_seconds = int(raw)
+    if count is None:
+        require(idle_seconds is None and tick is not None)
     require(1 <= len(entries) <= 2 and len({entry.uid for entry in entries}) == len(entries))
     require(len({(entry.namespace, entry.claim) for entry in entries}) == len(entries))
     active, failed = {}, []
@@ -541,8 +544,11 @@ def run(config, state, runtime):
         count = 1
         if os.path.lexists(runtime / 'sessions'):
             raw = private(runtime, 'sessions')
-            require(re.fullmatch(rb'[1-9][0-9]?', raw) and int(raw) <= 64)
-            count = int(raw)
+            if raw == b'until-drain':
+                count = None
+            else:
+                require(re.fullmatch(rb'[1-9][0-9]?', raw) and int(raw) <= 64)
+                count = int(raw)
             # Never replay a series after a restart, even before first publish.
             with (runtime / 'started').open('xb'):
                 pass
@@ -554,7 +560,7 @@ def run(config, state, runtime):
             independent(api, state, runtime, entries, count, renewal(config, runtime, api, entries))
             idle(state, lio)
             return
-        require(not os.path.lexists(runtime / 'renew.json'))
+        require(count is not None and not os.path.lexists(runtime / 'renew.json'))
         seen = set()
         for turn in range(count):
             jobs = slots(entries, runtime, api)

@@ -251,6 +251,17 @@ The session budget, drain marker and restart protection still apply.
 Allow for the full series when issuing credentials. No deadline evicts an
 active writer or renews credentials.
 
+For repeated TEST starts without a predetermined count, set `sessions` to
+exactly `until-drain` on Kestrel and every eligible worker. This requires
+independent mode, `idle-seconds` set to `until-drain` and TEST renewal on
+Kestrel, and receipt mode on the workers. Each worker now also creates an
+exclusive `started` marker before registration. Budget one replay marker
+per attachment on its worker and one remembered pod UID per controller
+admission. Retire the series before exhausting runtime storage. Park the
+consumers, drain Kestrel first, verify release and an empty ledger, then
+drain the idle workers. Never restart these units with the same inputs or
+remove markers to recover from an error. This mode does not survive reboot.
+
 For independent TEST sessions only, `renew.json` in the private attachment
 runtime opts into API token renewal. Pin `name` (a dedicated TEST service
 account), `uid` (its live UID) and `cluster_uid` (the policy cluster). Use a
