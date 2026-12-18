@@ -190,6 +190,18 @@ attachment permissions by the exact candidate names. The workers still
 need individual registration and only their own key as `peer`. This is
 not automatic failover or permission to reuse an admission.
 
+For two eligible volumes with required anti-affinity, prepare each worker
+before creating either pod. Under `/run/eyrie-publish` place one worker
+publication and its `peer` as usual, and another independent pair of files
+under `alternate/` with the same permissions. Both must use `receipt`, name
+this worker and have distinct claim, PV and dataset identities. Supply a
+separate key for every worker and volume combination. Confirm registration
+on both CSINodes before admitting consumers. The router waits for a publish
+request, closes the unselected backend and starts one private broker. Two
+simultaneous requests fail closed. Bound the registration lifetime externally
+and clear both inputs after fencing. This is one session per worker, not a
+queue or a multi-volume login.
+
 The worker needs neither Kubernetes credentials nor a new network service.
 
 The broker takes the pod UUID from the validated kubelet path. Both ends
