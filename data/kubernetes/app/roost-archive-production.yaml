@@ -1,0 +1,30 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  backup: {}
+  restore: {}
+
+  multipart-archive-claim:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketClaim
+    metadata:
+      namespace: roost-s3-production
+      name: multipart-archive
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      bucketClassName: roost-s3-production
+      protocols:
+      - S3
+  multipart-archive-access:
+    apiVersion: objectstorage.k8s.io/v1alpha1
+    kind: BucketAccess
+    metadata:
+      namespace: roost-s3-production
+      name: multipart-archive
+    spec:
+      bucketClaimName: multipart-archive
+      bucketAccessClassName: roost-s3-production
+      credentialsSecretName: multipart-archive
+      protocol: S3

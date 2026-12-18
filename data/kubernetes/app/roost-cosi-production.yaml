@@ -93,6 +93,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -109,6 +110,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
   roost-controller-role-binding:
     apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
@@ -226,6 +228,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -242,6 +245,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -260,6 +264,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
     - apiGroups:
       - objectstorage.k8s.io
       resources:
@@ -276,6 +281,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
     - apiGroups:
       - ''
       resources:
@@ -294,6 +300,7 @@ resources:
       - gitlab-packages
       - gitlab-registry
       - gitlab-uploads
+      - multipart-archive
     - apiGroups:
       - ''
       resources:
@@ -335,10 +342,10 @@ resources:
       matchConditions:
       - name: production-scope
         expression: request.namespace == 'roost-s3-production' && (request.userInfo.username == 'system:serviceaccount:roost-s3-production:roost-sidecar'
-          || object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads'])
+          || object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads', 'multipart-archive'])
       validations:
       - expression: request.userInfo.username == 'system:serviceaccount:roost-s3-production:roost-sidecar' && object.metadata.name
-          in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads'] && object.type == 'Opaque' && has(object.data) && size(object.data)
+          in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads', 'multipart-archive'] && object.type == 'Opaque' && has(object.data) && size(object.data)
           == 1 && 'BucketInfo' in object.data
         message: Restricted to the retained Roost production credentials contract.
   credentials-binding:
@@ -378,7 +385,7 @@ resources:
           == 'roost-s3-production')
       validations:
       - expression: 'request.namespace == ''roost-s3-production'' && object.spec.bucketAccessClassName == ''roost-s3-production''
-          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads''] && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
+          && (oldObject == null || oldObject.spec == object.spec) && object.metadata.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads'', ''multipart-archive''] && object.spec.credentialsSecretName == object.metadata.name && object.spec.bucketClaimName
           == object.metadata.name && object.spec.protocol
           == ''S3'' && !has(object.spec.serviceAccountName)'
         message: Restricted to the retained Roost production access contract.
@@ -415,7 +422,7 @@ resources:
           == 'roost-s3-production')
       validations:
       - expression: request.namespace == 'roost-s3-production' && object.spec.bucketClassName == 'roost-s3-production' && (oldObject
-          == null || oldObject.spec == object.spec) && object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads']
+          == null || oldObject.spec == object.spec) && object.metadata.name in ['registry', 'gitlab-artifacts', 'gitlab-backups', 'gitlab-backups-tmp', 'gitlab-cnpg-backups', 'gitlab-lfs', 'gitlab-packages', 'gitlab-registry', 'gitlab-uploads', 'multipart-archive']
           && !has(object.spec.existingBucketName) && object.spec.protocols == ['S3']
         message: Restricted to the retained Roost production claim contract.
   claim-binding:
@@ -455,7 +462,7 @@ resources:
       validations:
       - expression: '[object, oldObject].all(b, b == null || (b.spec.driverName == ''roost-production.objectstorage.k8s.io''
           && b.spec.bucketClassName == ''roost-s3-production'' && b.spec.deletionPolicy == ''Retain'' && b.spec.bucketClaim.namespace
-          == ''roost-s3-production'' && b.spec.bucketClaim.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads''] && b.metadata.name
+          == ''roost-s3-production'' && b.spec.bucketClaim.name in [''registry'', ''gitlab-artifacts'', ''gitlab-backups'', ''gitlab-backups-tmp'', ''gitlab-cnpg-backups'', ''gitlab-lfs'', ''gitlab-packages'', ''gitlab-registry'', ''gitlab-uploads'', ''multipart-archive''] && b.metadata.name
           == ''bucket-'' + b.spec.bucketClaim.uid && !has(b.spec.existingBucketID) && !has(b.spec.parameters) && b.spec.protocols
           == [''S3''])) && (object == null || oldObject == null || object.spec == oldObject.spec)'
         message: Restricted to the retained Roost production bucket contract.
