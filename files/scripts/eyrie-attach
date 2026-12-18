@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError
 from eyrie_attachment import Attachment
-from eyrie_block import DRIVER, Publication, material, private, session, unique
+from eyrie_block import DRIVER, PEERS, Publication, material, private, session, unique
 from eyrie_controller import binding, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
@@ -56,23 +56,36 @@ def first_pod(api, path, deadline):
     raise TimeoutError('waiting for named consumer')
 
 
-def bound_pod(api, path, deadline, node, digest):
+def scheduled_pod(api, path, deadline, digests):
     """Allow only scheduler assignment between first sight and template admission."""
     obj = first_pod(api, path, deadline)
     uid = obj['metadata']['uid']
     while time.monotonic() < deadline:
         meta = obj['metadata']
         require(meta['uid'] == uid and not meta.get('deletionTimestamp'))
+        for node, digest in digests.items():
+            projected = dict(obj, spec=dict(obj['spec'], nodeName=node))
+            require(pod_digest(projected) == digest)
         if obj['spec'].get('nodeName'):
-            require(obj['spec']['nodeName'] == node and pod_digest(obj) == digest)
+            require(obj['spec']['nodeName'] in digests)
             return obj
-        projected = dict(obj, spec=dict(obj['spec'], nodeName=node))
-        require(pod_digest(projected) == digest)
         time.sleep(1)
         if time.monotonic() >= deadline:
             break
         obj = api(path)
     raise TimeoutError('waiting for scheduler assignment')
+
+
+def candidates(directory, expected):
+    require(set(expected) == {'pod', 'driver_uid', 'workers'})
+    workers = expected['workers']
+    require(type(workers) is dict and workers.keys() == PEERS.keys())
+    for worker in workers.values():
+        require(set(worker) == {'node_uid', 'csinode_uid', 'pod_sha256'})
+    require(not any(os.path.lexists(directory / name) for name in ('peer', 'pair')))
+    keys = {node: private(directory, 'peer.' + node) for node in workers}
+    require(all(len(key) == 32 for key in keys.values()) and len(set(keys.values())) == len(keys))
+    return workers, keys
 
 
 def resolve(api, directory, entry, deadline):
@@ -82,9 +95,15 @@ def resolve(api, directory, entry, deadline):
     if data['pod_uid'] != 'template':
         pin = Publication(**data)
     else:
-        require(os.path.lexists(directory / 'peer'))
         expected = json.loads(private(directory, 'consumer.json'), object_pairs_hook=unique)
-        obj = bound_pod(api, pod_path(entry, expected['pod']), deadline, data['node'], expected['pod_sha256'])
+        if data['node'] == 'scheduler':
+            workers, _ = candidates(directory, expected)
+            digests = {name: fields['pod_sha256'] for name, fields in workers.items()}
+        else:
+            require(os.path.lexists(directory / 'peer') and 'workers' not in expected)
+            digests = {data['node']: expected['pod_sha256']}
+        obj = scheduled_pod(api, pod_path(entry, expected['pod']), deadline, digests)
+        data['node'] = obj['spec']['nodeName']
         data['pod_uid'] = obj['metadata']['uid']
         pin = Publication(**data)
     pin.validate()
@@ -186,9 +205,17 @@ def deleting(api, ticket):
 def publication(api, state, runtime, entry, pin):
     from eyrie_lio import backstore, serve_writer, target
 
-    derived = os.path.lexists(runtime / 'peer')
-    key = material(runtime, derived)
     expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
+    if 'workers' in expected:
+        original = json.loads(private(runtime, 'publication.json'), object_pairs_hook=unique)
+        require(Publication(**original) == replace(pin, node='scheduler', pod_uid='template'))
+        workers, keys = candidates(runtime, expected)
+        expected = dict(workers[pin.node], pod=expected['pod'], driver_uid=expected['driver_uid'])
+        derived, key = True, keys[pin.node]
+        del keys
+    else:
+        derived = os.path.lexists(runtime / 'peer')
+        key = material(runtime, derived)
     registered = partial(consumer, api, pin, entry, **expected)
     uid = pending(api, pin, registered)
     grant, secret = session(pin, key, uid) if derived else pin.grant(key)
