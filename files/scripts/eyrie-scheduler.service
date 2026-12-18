@@ -1,6 +1,8 @@
 [Unit]
 Description=Eyrie standalone Kubernetes scheduler
 ConditionHost=kestrel
+Requires=eyrie-control-check.service
+After=eyrie-control-check.service
 Wants=network-online.target eyrie-apiserver.service
 After=network-online.target eyrie-apiserver.service
 StartLimitIntervalSec=120

@@ -11,7 +11,7 @@ class nest::service::eyrie_control {
     source => 'puppet:///modules/nest/scripts/eyrie-control-check.py',
   }
 
-  ['apiserver', 'controller-manager', 'scheduler'].each |String $role| {
+  ['control-check', 'apiserver', 'controller-manager', 'scheduler'].each |String $role| {
     systemd::unit_file { "eyrie-${role}.service":
       source => "puppet:///modules/nest/scripts/eyrie-${role}.service",
     }

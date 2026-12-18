@@ -1,6 +1,8 @@
 [Unit]
 Description=Eyrie standalone Kubernetes apiserver
 ConditionHost=kestrel
+Requires=eyrie-control-check.service
+After=eyrie-control-check.service
 Wants=network-online.target eyrie-etcd.service eyrie-egress.service
 After=network-online.target eyrie-etcd.service eyrie-egress.service
 StartLimitIntervalSec=120

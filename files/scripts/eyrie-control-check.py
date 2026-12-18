@@ -65,7 +65,11 @@ def main():
         check_path(directory, directory=True, private=False)
     manifest = etc / 'eyrie-control.sha256'
     check_path(manifest, private=False)
-    for line in manifest.read_text().splitlines():
+    lines = manifest.read_text().splitlines()
+    expected_bins = {'etcd', 'etcdctl', 'etcdutl', 'kube-apiserver', 'kube-controller-manager', 'kube-scheduler'}
+    require(len(lines) == len(expected_bins) and all(len(line.split()) == 2 for line in lines), manifest)
+    require({Path(line.split()[1]).name for line in lines} == expected_bins, manifest)
+    for line in lines:
         path = Path(line.split()[1])
         require(path.parent == root and path.stat().st_mode & 0o001, path)
         check_path(path, private=False)
