@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+lib=/usr/local/lib/eyrie-worker
+[[ $EUID == 0 && $2 =~ ^(kite|eagle)$ && $(hostname -s) == "$2" && $(uname -m) == aarch64 ]]
+cd "$lib"
+[[ $PWD == "$(pwd -P)" && $(stat -c %u:%g:%a .) == 0:0:700 ]]
+exec 9< .
+flock -n 9
+systemctl is-active --quiet kubelet
+systemctl is-active --quiet crio
+[[ $(systemctl show -p ActiveState --value eyrie-publish.service) == inactive ]]
+for path in /run/eyrie-{csi,publish} /dev/eyrie-granted /var/lib/kubelet/plugins/block.roost.eyrie \
+            /var/lib/kubelet/plugins_registry/block.roost.eyrie-reg.sock; do
+  [[ ! -e $path && ! -L $path ]]
+done
+[[ -z $(ls -A /sys/class/iscsi_session) && -z $(pgrep -x iscsid || :) ]]
+declare -A digest=(
+  [node]=bc8a3a037a44305c95713ce1f800cc9a7cbbbcc249b44d8040a578c4bb76f545
+  [registrar]=5c79d259b79a03a0335e028b10900a54e262c46a4ceb8b039ad62793b6e8db37
+)
+check() {
+  [[ -f $1 && ! -L $1 && $(stat -c %u:%g:%h "$1") == 0:0:1 ]]
+  sha256sum --check --status <<<"${digest[${1##*/}]}  $1"
+}
+for file in node registrar; do
+  if [[ -e $file || -L $file || $1 == verify ]]; then
+    check "$file"
+    [[ $(stat -c %a "$file") == 700 ]]
+  fi
+done
+case $1 in
+  prepare) mktemp -d "$lib/.stage.XXXXXXXXXX" ;;
+  install)
+    [[ $3 == "$lib/"* && ${3#"$lib/"} =~ ^\.stage\.[a-zA-Z0-9]{10}$ && ! -L $3 && $(stat -c %u:%g:%a "$3") == 0:0:700 ]]
+    for file in node registrar; do check "$3/$file"; done
+    for file in node registrar; do
+      chmod 700 "$3/$file"
+      if [[ ! -e $file ]]; then ln -T "$3/$file" "$file"; fi
+      rm "$3/$file"
+      check "$file"
+    done
+    rmdir "$3" ;;
+  verify) sha256sum node registrar ;;
+  *) exit 2 ;;
+esac

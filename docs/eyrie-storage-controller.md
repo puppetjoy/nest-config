@@ -106,7 +106,17 @@ serve one admitted pod and one retained volume at a time. Neither starts at
 boot or retries a grant. Installation supplies no admission, credentials or
 Go executables. Before starting, verify the Stage1 `node` (ext4 endpoint)
 and `registrar` binaries in `/usr/local/lib/eyrie-worker` against the build
-receipt. Use the host mount namespace for the frontend. Only the broker
+receipt. For TEST, stage the qualified ARM64 files as `node` and `registrar`
+under `build/eyrie-arm64/` in the Nest Bolt project. Run
+`bolt plan run nest::eyrie::test::worker_binaries worker=eagle install=true`
+and repeat for Kite with `worker=kite`. Omit `install` for verification only.
+The plan checks both pinned hashes before installing either file, refuses
+an existing mismatch and never starts registration. If upload fails, inspect
+the exact private `.stage.*` directory before cleanup. Keep both original
+Stage1 outputs offline for cold bootstrap. A rebuild with different bytes
+needs fresh qualification and reviewed pins, not a local checksum override.
+
+Use the host mount namespace for the frontend. Only the broker
 unshares mount and network namespaces and creates tmpfs initiator databases.
 Do not use a systemd mount sandbox for the entire worker service.
 
