@@ -80,12 +80,14 @@ if [[ $1 != kestrel ]]; then
   sessions=$(ls -A /sys/class/iscsi_session)
   [[ -z $sessions && ! -e /run/eyrie-csi/grant.sock ]]
 fi
-if [[ $1 != kestrel && ( -e retained || -e /var/lib/eyrie-publish ) ]]; then
-  [[ $scope == production ]]
+store=/var/lib/eyrie-publish
+if [[ $1 == kestrel ]]; then store=/srv/eyrie/keys/controller; fi
+if [[ -e retained || -L retained || -e $store || -L $store ]]; then
+  [[ $scope == production && -d $store && ! -L $store ]]
   exact retained "$3"
-  exact /var/lib/eyrie-publish/production-series "$3"
-  (set -C; printf %s "$3" >/var/lib/eyrie-publish/disabled)
-  sync -f /var/lib/eyrie-publish
+  exact "$store/production-series" "$3"
+  (set -C; printf %s "$3" >"$store/disabled")
+  sync -f "$store"
 fi
 (set -C; printf 1 >drain-pending)
 [[ $(field InvocationID) == "$inv" && $(field ActiveState) == active ]]

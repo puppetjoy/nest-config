@@ -101,9 +101,69 @@ def stage(spec):
             stream.write(value)
 
 
-def main(series):
+def snapshot(spec, policy, uid, guid, receipt):
+    from eyrie_controller import boot_id
+
+    series = spec['series'].encode('ascii')
+    expected = {'production-series': series, 'class': spec['class'].encode('ascii'),
+                'cfg': spec['cfg'].encode('ascii'), 'sessions': b'until-drain',
+                'idle-seconds': b'until-drain', 'independent': b'1'}
+    for key in ('publication', 'consumer', 'renew'):
+        expected[key + '.json'] = json.dumps(spec[key]).encode('ascii')
+    keys = {'peer.' + node: private(ROOT, 'peer.' + node) for node in PEERS}
+    require(len(set(keys.values())) == len(PEERS) and all(len(key) == 32 for key in keys.values()))
+    require({item.name for item in ROOT.iterdir()} == expected.keys() | keys.keys())
+    require(all(private(ROOT, name) == raw for name, raw in expected.items()))
+    stage_data = dict(spec)
+    del stage_data['cfg']
+    bundle = dict(stage=stage_data, policy=policy, state_uid=uid, state_guid=guid, bootstrap_receipt=receipt)
+    return dict(keys, **{'production-series': series, 'boot': boot_id().encode('ascii'),
+                         'bundle': json.dumps(bundle, separators=(',', ':')).encode('ascii')})
+
+
+def persist(store, files):
+    require(not os.path.lexists(store))
+    pending = store.with_suffix('.new')
+    pending.mkdir(mode=0o700)
+    for name, raw in files.items():
+        with (pending / name).open('xb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        require(private(pending, name) == raw)
+    with (ROOT / 'retained').open('xb') as marker:
+        marker.write(files['production-series'])
+    pending.rename(store)
+    subprocess.run(['sync', '-f', store], check=True)
+    require(all(private(store, name) == raw for name, raw in files.items()))
+
+
+def enroll(spec, policy, action, uid, guid, receipt):
+    import eyrie_bootstrap as bootstrap
+
+    require(action in ('preview', 'retain') and str(uuid.UUID(uid)) == uid)
+    require(re.fullmatch('[1-9][0-9]{0,19}', guid))
+    dataset = 'roost/eyrie/production/block/pvc-' + uid
+    require(subprocess.check_output(['findmnt', '-nro', 'SOURCE', '-M', STATE]).strip() == dataset.encode())
+    require(subprocess.check_output(['zfs', 'get', '-Hp', '-o', 'value', 'guid', dataset]).strip() == guid.encode())
+    bootstrap.load(bootstrap.identity(spec['series'], spec['renew']['uid'], receipt))
+    store = bootstrap.ROOT / 'controller'
+    require(not os.path.lexists(store) and not os.path.lexists(store.with_suffix('.new')))
+    files = snapshot(spec, policy, uid, guid, receipt)
+    require(len(files['bundle']) <= 4096)
+    if action == 'retain':
+        persist(store, files)
+
+
+def main(series, *args):
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
-    require(STATE.is_mount() and (STATE / 'claims.db').is_file() and not os.path.lexists(ROOT))
+    require(STATE.is_mount() and (STATE / 'claims.db').is_file())
+    if args:
+        require(SCOPE == 'production')
+        fd = os.open(ROOT, os.O_DIRECTORY | os.O_NOFOLLOW)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        require(not os.path.lexists(ROOT))
     require(subprocess.check_output(['findmnt', '-nro', 'FSTYPE', '-T', CONFIG]).strip() == b'tmpfs')
     require(subprocess.check_output(['systemctl', 'show', '-p', 'ActiveState', '--value', 'eyrie-attach.service']).strip() == b'inactive')
     spec = json.loads(private(CONFIG, 'stage.json'), object_pairs_hook=unique)
@@ -123,8 +183,11 @@ def main(series):
         identity, size, guid, pv, target = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (entry.uid,)).fetchone()
         require(json.loads(identity) == [SCOPE, DRIVER, entry.storage_class, NAMESPACE, entry.claim, None, 'ext4'])
         require((size, guid, pv, target) == (pin.mib, pin.guid, pin.pv_uid, None))
-        stage(spec)
-    print('staged')
+        if args:
+            enroll(spec, policy, *args)
+        else:
+            stage(spec)
+    print(args[0] if args else 'staged')
 
 
 if __name__ == '__main__':
