@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 
 sys.dont_write_bytecode = True
@@ -17,6 +18,40 @@ SPEC = importlib.util.spec_from_file_location("patternkit_workbench_bridge", BRI
 assert SPEC and SPEC.loader
 BRIDGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BRIDGE)
+
+
+class FirefoxSessionTest(unittest.TestCase):
+    def test_session_reused_but_subscriptions_and_events_are_scoped(self):
+        session = Mock(subscriptions=[], events=[])
+        with patch.object(BRIDGE, "_connection", None), patch.object(BRIDGE, "_Bidi", return_value=session) as create:
+            with BRIDGE._browser_session() as first:
+                first.subscriptions.append("sub")
+                first.events.append({"method": "log.entryAdded"})
+            session.call.assert_called_once_with("session.unsubscribe", {"subscriptions": ["sub"]})
+            with BRIDGE._browser_session() as second:
+                self.assertIs(first, second)
+                self.assertFalse(second.subscriptions or second.events)
+            create.assert_called_once_with()
+            with self.assertRaises(OSError), BRIDGE._browser_session():
+                raise OSError("disconnected")
+            session.close.assert_called_once_with()
+            self.assertIsNone(BRIDGE._connection)
+
+    def test_focused_landing_page_is_recognized_without_querying_external_tabs(self):
+        session = Mock()
+        landing = f"http://127.0.0.1:{BRIDGE.PORT}/"
+        contexts = [{"context": "landing", "url": landing}]
+        session.call.return_value = {"contexts": contexts}
+        title = "Pattern Kit workbench"
+        with patch.object(BRIDGE, "_evaluate", return_value=title) as evaluate, patch.object(
+            BRIDGE.subprocess, "check_output", side_effect=["12", "firefox", title + " — Mozilla Firefox"] * 2
+        ) as output:
+            self.assertEqual(BRIDGE._active_context(session), {"id": "landing", "url": landing})
+            self.assertEqual(output.call_args_list[0].args[0], ["xdotool", "getwindowfocus"])
+            self.assertIn("document.hasFocus()", evaluate.call_args.args[2])
+            contexts.append({"context": "other", "url": "https://example.invalid/"})
+            self.assertIsNone(BRIDGE._active_context(session))
+            self.assertEqual([call.args[1] for call in evaluate.call_args_list], ["landing", "landing"])
 
 
 class BindingIdentityTest(unittest.TestCase):
@@ -487,10 +522,10 @@ class BindingIdentityTest(unittest.TestCase):
             def __exit__(self, *_args):
                 return None
 
-        previous_bidi = BRIDGE._Bidi
+        browser = patch.object(BRIDGE, "_browser_session", FakeBidi)
         previous_contexts = BRIDGE._browser_contexts
         previous_generation = BRIDGE._browser_start_identity
-        BRIDGE._Bidi = FakeBidi
+        browser.start()
         BRIDGE._browser_contexts = lambda _bidi=None: [
             {"id": "private-tab-id", "url": "https://patternkit.eyrie/?session=atelier", "title": "Pattern Kit"},
             {"id": "other-private-tab-id", "url": "about:blank", "title": ""},
@@ -499,7 +534,7 @@ class BindingIdentityTest(unittest.TestCase):
         try:
             result = BRIDGE._agent_runtime_canary()
         finally:
-            BRIDGE._Bidi = previous_bidi
+            browser.stop()
             BRIDGE._browser_contexts = previous_contexts
             BRIDGE._browser_start_identity = previous_generation
 
@@ -575,10 +610,10 @@ class BindingIdentityTest(unittest.TestCase):
             def event(_timeout):
                 return None
 
-        previous_bidi = BRIDGE._Bidi
+        browser = patch.object(BRIDGE, "_browser_session", FakeBidi)
         previous_context = BRIDGE._studio_bidi_context
         previous_evaluate = BRIDGE._evaluate
-        BRIDGE._Bidi = FakeBidi
+        browser.start()
         BRIDGE._studio_bidi_context = lambda *_args: {"id": "studio-frame"}
         BRIDGE._evaluate = lambda _bidi, _context, expression: "safeControl" if "activeElement" in expression else {"ok": True}
         try:
@@ -593,7 +628,7 @@ class BindingIdentityTest(unittest.TestCase):
                     revision=12,
                 )
         finally:
-            BRIDGE._Bidi = previous_bidi
+            browser.stop()
             BRIDGE._studio_bidi_context = previous_context
             BRIDGE._evaluate = previous_evaluate
 

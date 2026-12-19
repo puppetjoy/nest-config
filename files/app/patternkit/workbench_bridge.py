@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -177,6 +178,7 @@ class _Bidi:
         self.ws = _WebSocket(BIDI_HOST, BIDI_PORT)
         self.next_id = 1
         self.events: list[dict[str, Any]] = []
+        self.subscriptions: list[str] = []
         self.call("session.new", {"capabilities": {"alwaysMatch": {}}})
 
     def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -192,6 +194,8 @@ class _Bidi:
             if result.get("type") == "error" or result.get("error"):
                 raise RuntimeError(f"Firefox BiDi {method} failed: {result.get('message') or result.get('error')}")
             value = result.get("result") or {}
+            if method == "session.subscribe":
+                self.subscriptions.append(value["subscription"])
             return value if isinstance(value, dict) else {}
 
     def event(self, timeout: float) -> dict[str, Any] | None:
@@ -214,11 +218,34 @@ class _Bidi:
             pass
         self.ws.close()
 
-    def __enter__(self) -> "_Bidi":
-        return self
 
-    def __exit__(self, *_exc: object) -> None:
-        self.close()
+# Firefox assigns new context IDs on every session.new. Never translate a
+# saved ID by URL/title when the connection is lost: require a fresh share.
+_browser_lock = threading.Lock()
+_connection: _Bidi | None = None
+
+
+@contextmanager
+def _browser_session():
+    global _connection
+    with _browser_lock:
+        if _connection is None:
+            _connection = _Bidi()
+        session = _connection
+        try:
+            try:
+                yield session
+            finally:
+                if session.subscriptions:
+                    session.call("session.unsubscribe", {"subscriptions": session.subscriptions})
+                    session.subscriptions = []
+                session.events.clear()
+        except AgentRequestError:
+            raise
+        except Exception:
+            _connection = None
+            session.close()
+            raise
 
 
 def _bidi_value(value: dict[str, Any]) -> Any:
@@ -244,7 +271,7 @@ def _is_loopback(address: str) -> bool:
 
 def _browser_start_identity() -> str | None:
     try:
-        output = subprocess.check_output(["pgrep", "-o", "firefox"], text=True, timeout=2).strip()
+        output = subprocess.check_output(["pgrep", "-xo", "firefox"], text=True, timeout=2).strip()
         fields = Path(f"/proc/{int(output)}/stat").read_text().split()
         return f"{output}:{fields[21]}"
     except (OSError, ValueError, subprocess.SubprocessError, IndexError):
@@ -271,39 +298,33 @@ def _contexts_are_isolated(contexts: list[dict[str, str]]) -> bool:
 
 
 def _browser_contexts(bidi: _Bidi | None = None) -> list[dict[str, str]]:
-    own = bidi is None
-    session = bidi or _Bidi()
-    try:
-        contexts = session.call("browsingContext.getTree").get("contexts") or []
-        result = []
-        for context in contexts:
-            if not isinstance(context, dict) or not context.get("context"):
-                continue
-            context_id = str(context["context"])
-            raw_url = str(context.get("url") or "")
-            title = ""
-            if _is_target_url(raw_url):
-                title_result = session.call(
-                    "script.evaluate",
-                    {
-                        "expression": "document.title",
-                        "target": {"context": context_id},
-                        "awaitPromise": False,
-                        "resultOwnership": "none",
-                    },
-                )
-                title = str(_bidi_value(title_result.get("result") or {}) or "")
-            result.append({"id": context_id, "url": raw_url, "title": title})
-        return result
-    finally:
-        if own:
-            session.close()
+    if bidi is None:
+        with _browser_session() as session:
+            return _browser_contexts(session)
+    result = []
+    for context in bidi.call("browsingContext.getTree").get("contexts") or []:
+        if not isinstance(context, dict) or not context.get("context"):
+            continue
+        context_id = str(context["context"])
+        raw_url = str(context.get("url") or "")
+        title = ""
+        if _is_target_url(raw_url) or raw_url == f"http://127.0.0.1:{PORT}/":
+            # A background tab with the same title must never stand in for
+            # the focused document. Check the URL again inside that document.
+            expression = (
+                "document.hasFocus() && document.visibilityState === 'visible' && "
+                f"location.href === {json.dumps(raw_url)} ? document.title : null"
+            )
+            title = str(_evaluate(bidi, context_id, expression) or "")
+        result.append({"id": context_id, "url": raw_url, "title": title})
+    return result
 
 
-def _active_context(bidi: _Bidi | None = None, *, require_isolated: bool = True) -> dict[str, str] | None:
+def _active_context(bidi: _Bidi | None = None) -> dict[str, str] | None:
     env = {**os.environ, "DISPLAY": DISPLAY}
     try:
-        window = subprocess.check_output(["xdotool", "getactivewindow"], env=env, text=True, timeout=3).strip()
+        # XMonad does not publish _NET_ACTIVE_WINDOW; use X input focus.
+        window = subprocess.check_output(["xdotool", "getwindowfocus"], env=env, text=True, timeout=3).strip()
         window_class = subprocess.check_output(["xdotool", "getwindowclassname", window], env=env, text=True, timeout=3).strip().lower()
         if "firefox" not in window_class:
             return None
@@ -314,9 +335,9 @@ def _active_context(bidi: _Bidi | None = None, *, require_isolated: bool = True)
                 browser_title = browser_title[:-len(suffix)]
                 break
         contexts = _browser_contexts(bidi)
-        if require_isolated and not _contexts_are_isolated(contexts):
+        if not _contexts_are_isolated(contexts):
             return None
-        matches = [item for item in contexts if item.get("title") == browser_title]
+        matches = [item for item in contexts if browser_title and item.get("title") == browser_title]
         if len(matches) != 1:
             return None
         value = str(matches[0].get("url", ""))
@@ -720,7 +741,7 @@ def _browser_input(
     session: str,
     revision: int,
 ) -> dict[str, object]:
-    with _Bidi() as bidi:
+    with _browser_session() as bidi:
         context = _studio_bidi_context(bidi, binding)
         context_id = context["id"]
         if selector:
@@ -943,7 +964,7 @@ def _agent_status(session: str) -> dict[str, object]:
 def _agent_runtime_canary() -> dict[str, object]:
     """Exercise the live Firefox BiDi session and return only safe counts."""
     try:
-        with _Bidi() as bidi:
+        with _browser_session() as bidi:
             contexts = _browser_contexts(bidi)
     except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
         raise AgentRequestError(HTTPStatus.BAD_GATEWAY, "Firefox BiDi runtime is unavailable") from exc
@@ -980,7 +1001,7 @@ def _agent_snapshot(session: str) -> dict[str, object]:
 def _agent_visual(session: str) -> dict[str, object]:
     binding = _require_exact_binding(session=session)
     studio = _studio_request("GET", _studio_api_path("session", session))
-    with _Bidi() as bidi:
+    with _browser_session() as bidi:
         context = _studio_bidi_context(bidi, binding)
         context_id = context["id"]
         bounds = _evaluate(bidi, context_id, "(() => { const el=document.querySelector('#svgMount > svg'); if(!el) return null; const r=el.getBoundingClientRect(); const left=Math.max(0,r.left), top=Math.max(0,r.top), right=Math.min(innerWidth,r.right), bottom=Math.min(innerHeight,r.bottom); if(right-left < 1 || bottom-top < 1) return null; return {x:left,y:top,width:right-left,height:bottom-top}; })()")
@@ -1040,7 +1061,7 @@ def _agent_diagnostics(session: str, observe_seconds: float, slow_ms: int) -> di
     events: list[dict[str, object]] = []
     started: dict[str, float] = {}
     if observe_seconds > 0:
-        with _Bidi() as bidi:
+        with _browser_session() as bidi:
             context = _studio_bidi_context(bidi, binding)
             bidi.call(
                 "session.subscribe",
@@ -1169,10 +1190,19 @@ class Handler(BaseHTTPRequestHandler):
             if not _is_loopback(self.client_address[0]):
                 self._send(HTTPStatus.NOT_FOUND, b"not found\n", "text/plain")
                 return
+            if (
+                self.command != "GET"
+                or self.path != "/share"
+                or self.headers.get("Sec-Fetch-Site") != "same-origin"
+                or self.headers.get("Sec-Fetch-Mode") != "navigate"
+                or self.headers.get("Sec-Fetch-Dest") != "document"
+                or self.headers.get("Sec-Fetch-User") != "?1"
+            ):
+                self._send(HTTPStatus.FORBIDDEN, b"Choose Share from the Workbench landing page\n", "text/plain")
+                return
             process = _browser_start_identity()
-            active_context = _active_context(require_isolated=False)
-            active_url = urlsplit(active_context.get("url", "")) if active_context else None
-            if process is None or active_context is None or active_url is None or active_url.scheme != "http" or active_url.hostname != "127.0.0.1" or active_url.port != PORT:
+            active_context = _active_context()
+            if process is None or not active_context or active_context["url"] != f"http://127.0.0.1:{PORT}/":
                 self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"Firefox is not ready\n", "text/plain")
                 return
             binding = secrets.token_urlsafe(18)

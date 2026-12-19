@@ -406,6 +406,7 @@ resources:
           annotations:
             joyfullee.me/default-origin: "https://%{lookup('fqdn')}"
             joyfullee.me/tab-binding: explicit-visible-browser-generation-checked
+            joyfullee.me/tab-identity: focused-bidi-session
         spec:
           automountServiceAccountToken: false
           affinity: *affinity
