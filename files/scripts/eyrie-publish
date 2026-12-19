@@ -22,6 +22,7 @@ from eyrie_frontend import _frontend, exclusive, finish_publication, router
 from eyrie_session import inventory
 
 INPUT = Path('/run/eyrie-publish')
+RETAINED = Path('/var/lib/eyrie-publish')
 ROOT = Path('/run/eyrie-csi')
 DEVICE = Path('/dev/eyrie-granted')
 PLUGIN = Path('/var/lib/kubelet/plugins') / DRIVER
@@ -88,6 +89,34 @@ def window(volume, fd, disk):
         path.unlink()
 
 
+def retained():
+    if not os.path.lexists(RETAINED):
+        require(not os.path.lexists(INPUT / 'retained'))
+        return False
+    require(private(INPUT, 'retained') == private(INPUT, 'production-series'))
+    require(not os.path.lexists(INPUT / 'alternate'))
+    require(private(INPUT, 'sessions') == b'until-drain')
+    for name in ('production-series', 'publication.json', 'sessions', 'peer'):
+        require(private(INPUT, name) == private(RETAINED, name))
+    require(not os.path.lexists(RETAINED / 'disabled'))
+    return True
+
+
+def consume(uid):
+    name = 'used-' + uid
+    (INPUT / name).touch(mode=0o600, exist_ok=False)
+    if retained():
+        # The broker runs in a private mount namespace. Do not acknowledge
+        # a grant until the marker and its directory entry are durable.
+        directory = os.open(RETAINED, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with open(RETAINED / name, 'xb') as marker:
+                os.fsync(marker.fileno())
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
 def resolve(conn, pin, key):
     if pin.pod_uid != 'receipt':
         return pin.grant(key)
@@ -102,7 +131,7 @@ def resolve(conn, pin, key):
     # session validates the canonical UUID. Burn it before any login attempt,
     # even when receipt authentication or the subsequent mount fails.
     if os.path.lexists(INPUT / 'sessions'):
-        (INPUT / ('used-' + uid)).touch(mode=0o600, exist_ok=False)
+        consume(uid)
     return result
 
 
@@ -177,6 +206,7 @@ def choose(stack, pins, route, registrar):
 
 
 def run():
+    retained()
     pins = [pin for _, pin in candidates()]
     for pin in pins:
         pin.route(controller=False)

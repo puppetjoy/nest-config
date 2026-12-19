@@ -1,0 +1,134 @@
+#!/usr/bin/python3 -IB
+"""Enroll an inactive production worker or restore its admission once per boot."""
+import fcntl
+import os
+import re
+import socket
+import stat
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+LIB = Path('/usr/local/lib/eyrie-worker')
+sys.path.insert(0, str(LIB))
+from eyrie_block import DRIVER, load, material, private, require
+
+LIVE = Path('/run/eyrie-publish')
+STORE = Path('/var/lib/eyrie-publish')
+FILES = {'production-series', 'sessions', 'peer', 'publication.json'}
+BOOT = Path('/proc/sys/kernel/random/boot_id')
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, timeout=15).strip()
+
+
+def check(root, host, saved):
+    require(root.lstat().st_dev == root.parent.stat().st_dev)
+    pin = load(root, worker=True)
+    require(pin.pod_uid == 'receipt' and pin.node == host)
+    material(root, True)
+    require(private(root, 'sessions') == b'until-drain')
+    series = private(root, 'production-series')
+    require(re.fullmatch(b'[0-9a-f]{32}', series))
+    extra = {p.name for p in root.iterdir()} - FILES
+    if saved:
+        extra.remove('boot')
+        for name in extra:
+            require(name == 'used-' + str(uuid.UUID(name[5:])))
+            info = (root / name).lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == info.st_uid == 0)
+    else:
+        require(not extra)
+    return series
+
+
+def put(path, data):
+    with path.open('xb') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def stale():
+    # Only remove the registrar's exact dead two-name socket after reboot.
+    plugin = Path('/var/lib/kubelet/plugins') / DRIVER
+    registry = plugin.parent.parent / 'plugins_registry'
+    name = DRIVER + '-reg.sock'
+    source, link = plugin / name, registry / name
+    if not os.path.lexists(plugin) and not os.path.lexists(link):
+        return
+    for directory in (registry, plugin, plugin.parent, plugin.parent.parent):
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    require(list(plugin.iterdir()) == [source])
+    info = source.lstat()
+    require(stat.S_ISSOCK(info.st_mode) and info.st_nlink == 2 and info.st_uid == 0 and not info.st_mode & 0o077)
+    require(os.path.samestat(info, link.lstat()))
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(str(source))
+        except ConnectionRefusedError:
+            pass
+        else:
+            raise RuntimeError('registrar active')
+    for path in (link, source):
+        require(os.path.samestat(info, path.lstat()))
+        path.unlink()
+    plugin.rmdir()
+
+
+def main(action, *args):
+    host = socket.gethostname().split('.')[0]
+    require(os.geteuid() == 0 and host in ('eagle', 'kite'))
+    require(run('findmnt', '-nro', 'FSTYPE', '-T', '/run') == 'tmpfs')
+    dataset = run('findmnt', '-nro', 'SOURCE', '-t', 'zfs', '-T', '/var/lib')
+    require(run('zfs', 'get', '-Ho', 'value', 'encryptionroot,keystatus', dataset) == host + '/crypt\navailable')
+    lock = os.open(LIB, os.O_DIRECTORY | os.O_NOFOLLOW)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    require(run('systemctl', 'show', '-p', 'ActiveState', '--value', 'eyrie-publish') == 'inactive')
+    boot = BOOT.read_bytes().strip()
+    require(str(uuid.UUID(boot.decode())).encode() == boot)
+    if action == 'retain':
+        series, = args
+        fd = os.open(LIVE, os.O_DIRECTORY | os.O_NOFOLLOW)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(check(LIVE, host, False) == series.encode())
+        require(not os.path.lexists(STORE))
+        stage = STORE.with_suffix('.new')
+        stage.mkdir(mode=0o700)
+        for name in FILES:
+            put(stage / name, private(LIVE, name))
+        put(stage / 'boot', boot)
+        require(check(stage, host, True) == series.encode())
+        put(LIVE / 'retained', series.encode())
+        stage.rename(STORE)
+        subprocess.run(['sync', '-f', STORE], check=True)
+    else:
+        require(action == 'restore' and not args and not os.path.lexists(LIVE))
+        series = check(STORE, host, True)
+        previous = private(STORE, 'boot')
+        require(str(uuid.UUID(previous.decode())).encode() == previous != boot)
+        sessions = Path('/sys/class/iscsi_session')
+        require(not sessions.exists() or not any(sessions.iterdir()))
+        stage = LIVE.with_suffix('.new')
+        stage.mkdir(mode=0o700)
+        for name in FILES:
+            put(stage / name, private(STORE, name))
+        require(check(stage, host, False) == series)
+        put(stage / 'retained', series)
+        put(stage / 'start-requested', series)
+        put(STORE / 'boot.new', boot)
+        (STORE / 'boot.new').replace(STORE / 'boot')
+        subprocess.run(['sync', '-f', STORE], check=True)
+        stale()
+        stage.rename(LIVE)
+    print(action, host)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+    main(*sys.argv[1:])

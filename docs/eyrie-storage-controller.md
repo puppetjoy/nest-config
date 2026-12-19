@@ -935,6 +935,26 @@ an unfinished series. The hosts share a single CSI endpoint and NFS realm:
 fully drain and retire one series before staging another. These plans
 start explicitly, not at boot; retain the ledger and cold recovery inputs.
 
+### Opt-in production block worker recovery
+
+On Eagle and Kite only, after fresh production pairing and **before**
+starting the series, use root Bolt to run
+`/usr/local/lib/eyrie-worker/eyrie-block-boot retain <series>`.
+Never enroll a running or previously started series. This requires encrypted
+`/var/lib`. The retained peer identifies one claim, not an active login.
+The broker persists each consumed attachment UUID before login. Never
+roll back the worker dataset or switch boot environments with enrolled
+keys. After any loss of replay history, fence the old series and re-pair.
+
+A different boot ID and empty runtime are required for restoration. Only a
+dead registrar socket with both original names is eligible for cleanup.
+Check the new publisher invocation and CSI registration. This does not
+recover Kestrel's ledger, clear an attachment or prove a writer is fenced.
+Drain disables recovery before signaling the publisher. After confirmed
+clean drain, verify the disabled marker against the series and move the
+entire `/var/lib/eyrie-publish` directory outside the boot path under
+root-only encrypted custody before finish. Never reactivate that directory.
+
 ## Controlling one staged TEST block series
 
 After verifying the parked consumer, cluster, worker identities and retained

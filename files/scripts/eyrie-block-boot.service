@@ -1,0 +1,16 @@
+[Unit]
+Description=Restore the Eyrie worker admission after reboot
+ConditionPathIsDirectory=/var/lib/eyrie-publish
+ConditionPathExists=!/var/lib/eyrie-publish/disabled
+RequiresMountsFor=/var/lib/eyrie-publish /var/lib/kubelet
+After=network-online.target kubelet.service
+OnSuccess=eyrie-publish.service
+
+[Service]
+Type=oneshot
+UMask=0077
+LimitCORE=0
+ExecStart=/usr/local/lib/eyrie-worker/eyrie-block-boot restore
+
+[Install]
+WantedBy=multi-user.target
