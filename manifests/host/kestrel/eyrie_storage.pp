@@ -83,7 +83,7 @@ class nest::host::kestrel::eyrie_storage {
     source => 'puppet:///modules/nest/scripts/eyrie-attach',
   }
 
-  ['prepare', 'stage', 'series'].each |String $step| {
+  ['prepare', 'stage', 'series', 'nfs-server', 'nfs-service'].each |String $step| {
     file { "/usr/local/sbin/eyrie-volume-${step}":
       ensure => file,
       owner  => 'root',
@@ -104,6 +104,8 @@ class nest::host::kestrel::eyrie_storage {
       File['/usr/local/sbin/eyrie-volume-stage'],
       File['/usr/local/sbin/eyrie-volume-prepare'],
       File['/usr/local/sbin/eyrie-volume-series'],
+      File['/usr/local/sbin/eyrie-volume-nfs-server'],
+      File['/usr/local/sbin/eyrie-volume-nfs-service'],
     ],
   }
 
