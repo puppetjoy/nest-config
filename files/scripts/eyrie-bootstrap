@@ -1,0 +1,107 @@
+#!/usr/bin/python3 -IB
+"""Bind one independently revocable boot identity. Never output Secret data."""
+import json
+import re
+import resource
+import subprocess
+import sys
+import time
+import uuid
+
+GROUP = 'rbac.authorization.k8s.io'
+CLUSTER = '70772eca-3281-416b-bf8c-95890553dedc'
+SA = 'kubernetes.io/service-account.'
+
+
+def require(ok):
+    if not ok:
+        raise RuntimeError('cold-start identity mismatch')
+
+
+def request(method, path, data=None, missing=False):
+    args = ['kubectl', '--request-timeout=15s', method, '--raw', path]
+    if data is not None:
+        args.extend(['-f', '-'])
+    result = subprocess.run(args, input=None if data is None else json.dumps(data).encode(), capture_output=True, timeout=25)
+    if missing:
+        require(result.returncode == 1 and b'(NotFound)' in result.stderr)
+        return
+    if result.returncode:
+        raise RuntimeError(method + ' failed for ' + path)
+    return json.loads(result.stdout)
+
+
+def objects(name, target, uid):
+    account = dict(name=name, namespace='kube-system')
+    origin = dict(annotations={'eyrie.nest/attachment-uid': uid})
+    local = dict(name=name, namespace='default', **origin)
+    core = '/api/v1/namespaces/kube-system/'
+    rbac = '/apis/' + GROUP + '/v1/namespaces/default/'
+    yield core + 'serviceaccounts', dict(apiVersion='v1', kind='ServiceAccount', metadata=dict(account, **origin),
+                                         automountServiceAccountToken=False)
+    yield rbac + 'roles', dict(apiVersion=GROUP + '/v1', kind='Role', metadata=local,
+                               rules=[dict(apiGroups=[''], resources=['serviceaccounts/token'], verbs=['create'], resourceNames=[target])])
+    yield rbac + 'rolebindings', dict(apiVersion=GROUP + '/v1', kind='RoleBinding', metadata=local,
+                                      subjects=[dict(kind='ServiceAccount', **account)], roleRef=dict(apiGroup=GROUP, kind='Role', name=name))
+    yield core + 'secrets', dict(apiVersion='v1', kind='Secret', type='kubernetes.io/service-account-token',
+                                 metadata=dict(account, annotations={SA + 'name': name, **origin['annotations']}))
+
+
+def verify(item, live):
+    meta = live['metadata']
+    require(not meta.get('deletionTimestamp'))
+    require(all(live[k] == v for k, v in item.items() if k != 'metadata'))
+    require(all(meta[k] == item['metadata'][k] for k in ('name', 'namespace')))
+    require(item['metadata']['annotations'].items() <= meta['annotations'].items())
+    require(str(uuid.UUID(meta['uid'])) == meta['uid'])
+    return meta['uid']
+
+
+def manage(series, uid, action, receipt):
+    require(re.fullmatch('[0-9a-f]{32}', series) and str(uuid.UUID(uid)) == uid)
+    name = 'roost-boot-' + series
+    target = 'roost-production-attach-' + series
+    require(request('get', '/api/v1/namespaces/kube-system')['metadata']['uid'] == CLUSTER)
+    # Revocation must remain possible after the target has disappeared.
+    if action != 'revoke':
+        meta = request('get', '/api/v1/namespaces/default/serviceaccounts/' + target)['metadata']
+        require(meta['uid'] == uid and not meta.get('deletionTimestamp'))
+    items = list(objects(name, target, uid))
+    if action in ('preview', 'grant'):
+        require(receipt == 'none')
+        for path, item in items:
+            verify(item, request('create', path + '?fieldValidation=Strict&dryRun=All', item))
+        if action == 'preview':
+            return 'preview'
+        ids = []
+        for path, item in items:
+            key = verify(item, request('create', path + '?fieldValidation=Strict', item))
+            print(item['kind'], key, file=sys.stderr, flush=True)
+            ids.append(key)
+            require(verify(item, request('get', path + '/' + name)) == key)
+    else:
+        require(action in ('check', 'revoke'))
+        ids = receipt.split(',')
+    require(len(ids) == len(set(ids)) == len(items))
+    for key, (path, item) in zip(ids, items):
+        require(verify(item, request('get', path + '/' + name)) == key)
+    if action == 'revoke':
+        for index in (2, 3, 1, 0):
+            path = items[index][0] + '/' + name
+            request('delete', path, dict(apiVersion='v1', kind='DeleteOptions', preconditions=dict(uid=ids[index])))
+            request('get', path, missing=True)
+        return 'revoked'
+    path, item = items[-1]
+    for _ in range(15):
+        secret = request('get', path + '/' + name)
+        require(verify(item, secret) == ids[-1])
+        if secret.get('data', {}).get('token'):
+            require(secret['metadata']['annotations'][SA + 'uid'] == ids[0])
+            return ','.join(ids)
+        time.sleep(1)
+    raise RuntimeError('boot token not populated')
+
+
+if __name__ == '__main__':
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    print(manage(*sys.argv[1:]))
