@@ -72,6 +72,20 @@ def backstore(environment, claim, guid, size, *, ext4=False):
             storage.delete()
 
 
+@contextmanager
+def cold_probe(ticket, size):
+    """Verify exclusive possession after a Kestrel reboot. Never map a LUN."""
+    require(os.geteuid() == 0 and os.uname().nodename.split('.')[0] == 'kestrel')
+    require(ticket.ext4 and ticket.node in ('eagle', 'kite'))
+    root = lio.RTSRoot()
+    require(not list(root.targets) and not list(root.sessions) and not list(root.storage_objects))
+    with backstore('production', ticket.claim_uid, ticket.guid, size, ext4=True) as storage:
+        require(not list(root.targets) and not list(root.sessions))
+        require([obj.path for obj in root.storage_objects] == [storage.path])
+        yield ticket.uid
+    require(not list(root.targets) and not list(root.sessions) and not list(root.storage_objects))
+
+
 class Writer:
     def __init__(self, group, lun, device):
         self.device = device

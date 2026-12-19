@@ -8,6 +8,7 @@ import fcntl
 import json
 import sqlite3
 import subprocess
+import uuid
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -25,6 +26,7 @@ def ledger(directory):
                    'size INTEGER NOT NULL, guid TEXT, pv TEXT, target INTEGER)')
         db.execute('CREATE TABLE IF NOT EXISTS attachments (guid TEXT PRIMARY KEY, claim TEXT UNIQUE NOT NULL, '
                    'identity TEXT UNIQUE NOT NULL, fenced INTEGER NOT NULL CHECK(fenced IN (0,1)))')
+        db.execute('CREATE TABLE IF NOT EXISTS attachment_boot (identity TEXT PRIMARY KEY, boot TEXT NOT NULL)')
         yield db
 
 
@@ -52,6 +54,13 @@ def forget(db, ticket, identity):
         result = db.execute('DELETE FROM attachments WHERE guid=? AND claim=? AND identity=? AND fenced=1',
                             (ticket.guid, ticket.claim_uid, identity))
         require(result.rowcount == 1)
+        db.execute('DELETE FROM attachment_boot WHERE identity=?', (identity,))
+
+
+def boot_id():
+    value = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    require(str(uuid.UUID(value)) == value)
+    return value
 
 
 @contextmanager
@@ -65,6 +74,7 @@ def serve_attachment(directory, api, environment, storage_class, ticket, enable,
         identity = binding(db, ticket, environment, storage_class)
         with db:
             db.execute('INSERT INTO attachments VALUES (?,?,?,0)', (ticket.guid, ticket.claim_uid, identity))
+            db.execute('INSERT INTO attachment_boot VALUES (?,?)', (identity, boot_id()))
 
     def confirm(pin):
         require(pin is ticket and fence(pin) == ticket.uid)
@@ -78,6 +88,31 @@ def serve_attachment(directory, api, environment, storage_class, ticket, enable,
         yield
     with ledger(directory) as db:
         forget(db, ticket, identity)
+
+
+def cold_fence(directory, api, ticket, previous_boot, probe):
+    """Require independent cold-start evidence and exclusive backend possession.
+
+    Caller owns attacher.lock, pins the live ledger and original ticket and
+    supplies the Kestrel backend probe. Never release or regrant here.
+    """
+    require(ticket.ext4 and ticket.receipt is None and ticket.namespace == 'default')
+    require(str(uuid.UUID(previous_boot)) == previous_boot != boot_id())
+    with ledger(directory) as db:
+        identity = binding(db, ticket, 'production', 'roost-production-block')
+        row = db.execute('SELECT boot, size FROM attachments a JOIN attachment_boot b ON a.identity=b.identity '
+                         'JOIN claims c ON c.uid=a.claim WHERE a.identity=? AND a.guid=? AND a.claim=? AND a.fenced=0',
+                         (identity, ticket.guid, ticket.claim_uid)).fetchone()
+        require(row and row[0] == previous_boot)
+        with probe(ticket, row[1] << 20) as fenced_uid:
+            require(fenced_uid == ticket.uid)
+            ticket._bound(api)
+            attached = api(ticket.path).get('status', {}).get('attached', False)
+            ticket._protected(api, True, attached)
+        with db:
+            result = db.execute('UPDATE attachments SET fenced=1 WHERE identity=? AND guid=? AND claim=? AND fenced=0',
+                                (identity, ticket.guid, ticket.claim_uid))
+            require(result.rowcount == 1)
 
 
 def resume_release(directory, api, environment, storage_class, ticket):
