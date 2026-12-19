@@ -24,7 +24,7 @@ plan nest::eyrie::production::permissions (
 ) {
   $extra = $additional.map |$member| {
     [$member['namespace'], $member['claim_uid'], $member['claim'], $member['pv_uid'], $member['pod'],
-     $member['file_claim'], $member['file_uid'], $member['file_pv_uid']]
+      $member['file_claim'], $member['file_uid'], $member['file_pv_uid']]
   }.flatten
   return run_script('nest/scripts/eyrie-access', 'localhost', 'Manage parked production attachment access', {
     'arguments' => ['production', $series, $claim_uid, $claim, $pod, $action, $cluster_uid, $pv_uid, $receipt,
