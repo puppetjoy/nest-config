@@ -85,7 +85,7 @@ class nest::service::gitlab (
             bucket_location = us-east-1
             use_https = True
             | S3CFG
-          [$name, {
+          $binding = {
             'config'      => base64('encode', $toolbox_config),
             'BUCKET_NAME' => $bucket,
             'client'      => $client,
@@ -97,7 +97,8 @@ class nest::service::gitlab (
               'region'                => 'us-east-1',
               'path_style'            => true,
             }.to_json),
-          }]
+          }
+          [$name, $binding]
         })
         $artifacts_bucket_config    = $stores['artifacts']
         $backups_tmp_bucket_config  = $stores['backups-tmp']
