@@ -1,0 +1,119 @@
+---
+resources:
+  roost-ca:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-roost-ca
+      namespace: default
+    data:
+      roost.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJxRENDQVU2Z0F3SUJBZ0lVWUtLVVJaeEhkYWNSZlZnZTJpUHZmWDJNa2Fzd0NnWUlLb1pJemowRUF3SXcKSGpFY01Cb0dBMVVFQXd3VGNtOXZjM1F0Y3pNdGNISnZaSFZqZEdsdmJqQWVGdzB5TmpFeU1UZ3lNekU0TlRsYQpGdzB5TnpFeU1UZ3lNekU0TlRsYU1CNHhIREFhQmdOVkJBTU1FM0p2YjNOMExYTXpMWEJ5YjJSMVkzUnBiMjR3CldUQVRCZ2NxaGtqT1BRSUJCZ2dxaGtqT1BRTUJCd05DQUFUZ1YrUWgzSWZGVjBtZW5oVVJMdEdOWGNSV2g2OFUKak1RRnlKSTFwNjBRQ0tNdVU3T1NDU1hEU3BMcmM4UWxZaW8xbjk2UzNJWm90NXE5QTU4Q2M3czlvMm93YURBZApCZ05WSFE0RUZnUVV0djBsYmp1c1dRZTZoYlRZUHJ4Rkh5Uk5HTmd3SHdZRFZSMGpCQmd3Rm9BVXR2MGxianVzCldRZTZoYlRZUHJ4Rkh5Uk5HTmd3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFWQmdOVkhSRUVEakFNaHdTc0ZnUUQKaHdSL0FBQUJNQW9HQ0NxR1NNNDlCQU1DQTBnQU1FVUNJQ0lOTklySnJCVFVjT0Nodk1ha0FZeWhqOHVleE5nNgpiSU9zY0FNUk5MRGVBaUVBcmFRUVV0Smh2ck45d2poZTBRbk9mcUdOdDB6UkJCK2pSRTkzWEREUDdOQT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+  toolbox-clients:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-toolbox-clients
+      namespace: default
+    data:
+      lfs: "%{nest::service::gitlab::lfs_bucket_config.config}"
+      packages: "%{nest::service::gitlab::packages_bucket_config.config}"
+      uploads: "%{nest::service::gitlab::uploads_bucket_config.config}"
+  toolbox-router:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: gitlab-toolbox-router
+      namespace: default
+    data:
+      s3cmd: |
+        #!/bin/sh
+        set -eu
+        # GitLab calls s3cmd separately for each data bucket and the final tar.
+        # Never attempt cross-bucket copies with a single scoped credential.
+        selected=
+        for arg do
+          case "$arg" in
+            s3://*)
+              [ -z "$selected" ] || exit 64
+              bucket=${arg#s3://}
+              case "${bucket%%/*}" in
+                "${LFS_BUCKET_NAME:?}") selected=lfs ;;
+                "${PACKAGES_BUCKET_NAME:?}") selected=packages ;;
+                "${UPLOADS_BUCKET_NAME:?}") selected=uploads ;;
+                "${BACKUP_BUCKET_NAME:?}") selected=backup ;;
+                *) exit 64 ;;
+              esac ;;
+          esac
+        done
+        case "$selected" in
+          backup) exec /usr/local/bin/s3cmd "$@" ;;
+          '') exit 64 ;;
+          *) exec /usr/local/bin/s3cmd -c "/etc/roost/$selected" "$@" ;;
+        esac
+  object-storage-secret:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-object-storage
+      namespace: default
+    data:
+      connection: "%{nest::service::gitlab::object_store_connection_base64}"
+      lfs: "%{nest::service::gitlab::lfs_bucket_config.connection}"
+      packages: "%{nest::service::gitlab::packages_bucket_config.connection}"
+      uploads: "%{nest::service::gitlab::uploads_bucket_config.connection}"
+
+values:
+  # Keep GC and upload expiry off until reconciliation is complete.
+  registry:
+    gc:
+      disabled: true
+    maintenance:
+      uploadpurging:
+        enabled: false
+  global:
+    certificates:
+      customCAs:
+        - secret: gitlab-roost-ca
+    appConfig:
+      lfs:
+        connection:
+          key: lfs
+      packages:
+        connection:
+          key: packages
+      uploads:
+        connection:
+          key: uploads
+patches:
+  20-toolbox-clients:
+    patch:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gitlab-toolbox
+      spec:
+        template:
+          spec:
+            containers:
+              - name: toolbox
+                env:
+                  - name: PATH
+                    value: /opt/roost:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                volumeMounts:
+                  - name: toolbox-clients
+                    mountPath: /etc/roost
+                    readOnly: true
+                  - name: toolbox-router
+                    mountPath: /opt/roost
+                    readOnly: true
+            volumes:
+              - name: toolbox-clients
+                secret:
+                  secretName: gitlab-toolbox-clients
+              - name: toolbox-router
+                configMap:
+                  name: gitlab-toolbox-router
+                  defaultMode: 365
+    target:
+      kind: Deployment
+      name: gitlab-toolbox
