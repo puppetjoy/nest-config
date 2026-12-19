@@ -16,13 +16,19 @@ class nest::service::gitlab (
   if defined(Class['nest::kubernetes']) {
     $ssh_load_balancer_ip = lookup('nest::host_records')["ssh.${nest::kubernetes::fqdn}"]
     $ssh_private_key_base64 = base64('encode', $ssh_private_key.unwrap)
-    if $nest::kubernetes::namespace == 'test' and $nest::kubernetes::service == 'gitlab-resources' {
-      $credential = generate('/bin/sh', '-c', 'kubectl get secret -n roost-s3-test gitlab-cnpg-backups -o json').parsejson
+    if $nest::kubernetes::namespace in ['default', 'test'] and $nest::kubernetes::service == 'gitlab-resources' {
+      $production = $nest::kubernetes::namespace == 'default'
+      $scope = $production ? { true => 'roost-s3-production', false => 'roost-s3-test' }
+      $bucket = $production ? {
+        true  => 'bucket-2a6ef29a-cca8-45a8-939c-8b7252931ce7',
+        false => 'bucket-4dcdbf5f-a0a2-47c7-8472-a657299f0891',
+      }
+      $endpoint = $production ? { true => 'https://172.22.4.3:19443', false => 'https://172.22.4.3:18443' }
+      $credential = generate('/bin/sh', '-c', "kubectl get secret -n ${scope} gitlab-cnpg-backups -o json").parsejson
       $info = base64('decode', $credential['data']['BucketInfo']).parsejson['spec']
       $s3 = $info['secretS3']
-      if $info['bucketName'] != 'bucket-4dcdbf5f-a0a2-47c7-8472-a657299f0891' or
-          $s3['endpoint'] != 'https://172.22.4.3:18443' or !$s3['accessKeyID'] or !$s3['accessSecretKey'] {
-        fail('Invalid TEST GitLab CNPG BucketInfo')
+      if $info['bucketName'] != $bucket or $s3['endpoint'] != $endpoint or !$s3['accessKeyID'] or !$s3['accessSecretKey'] {
+        fail('Invalid GitLab CNPG BucketInfo')
       }
       $cnpg_backups_bucket_config = {
         'BUCKET_NAME' => $info['bucketName'],
