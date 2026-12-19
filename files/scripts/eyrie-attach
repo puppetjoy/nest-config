@@ -44,6 +44,21 @@ def pod_digest(obj):
     return hashlib.sha256(payload.encode('ascii')).hexdigest()
 
 
+def matches_pod(obj, digest, recovering):
+    if pod_digest(obj) == digest:
+        return True
+    if not recovering:
+        return False
+    # Calico writes sandbox status after scheduling. Compare the original
+    # admission, not a new template derived from the running container.
+    meta = obj['metadata']
+    annotations = dict(meta.get('annotations') or {})
+    for field in ('containerID', 'podIP', 'podIPs'):
+        annotations.pop('cni.projectcalico.org/' + field, None)
+    original = dict(meta, annotations=annotations or None)
+    return pod_digest(dict(obj, metadata=original)) == digest
+
+
 def first_pod(api, path, deadline):
     while time.monotonic() < deadline:
         try:
@@ -137,7 +152,7 @@ def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha
     meta = obj['metadata']
     require(meta['uid'] == pin.pod_uid and meta['name'] == pod and not meta.get('deletionTimestamp'))
     if pod_sha256 is not None:
-        require(pod_digest(obj) == pod_sha256)
+        require(matches_pod(obj, pod_sha256, recovering))
     require(obj['metadata']['namespace'] == entry.namespace and obj['spec']['nodeName'] == pin.node)
     require(obj['status']['phase'] in (('Pending', 'Running') if recovering else ('Pending',)))
     require([v['persistentVolumeClaim']['claimName'] for v in obj['spec']['volumes']
@@ -400,7 +415,7 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
             require(uid == meta['uid'] and uid not in seen and not meta.get('deletionTimestamp'))
             for node, worker in workers.items():
                 projected = dict(obj, spec=dict(obj['spec'], nodeName=node))
-                require(pod_digest(projected) == worker['pod_sha256'])
+                require(matches_pod(projected, worker['pod_sha256'], recovery is not None))
             node = obj['spec'].get('nodeName')
             if node:
                 require(node in workers)
