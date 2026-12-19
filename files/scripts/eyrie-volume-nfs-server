@@ -41,7 +41,9 @@ def settings(guid, claim, uid, ceiling):
                        recovery_guid=guid, recovery_inode=3, **{SCOPE + '_file': share})
 
 
-def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceiling):
+def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceiling, *, cold=False):
+    if cold:
+        require(SCOPE == 'production' and action == 'stage')
     require(action in ('stage', 'retire') and re.fullmatch('[0-9a-f]{32}', series))
     pins = {state_uid, uid, pv, storage_class}
     require(len(pins) == 4 and all(str(uuid.UUID(pin)) == pin for pin in pins))
@@ -67,10 +69,13 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
         info = path.lstat()
         require(info.st_ino == inode and info.st_uid == info.st_gid == 0 and info.st_mode == stat.S_IFDIR | 0o700)
     with ledger(STATE) as db:
-        require(not db.execute('SELECT 1 FROM attachments').fetchone())
+        if not cold:
+            require(not db.execute('SELECT 1 FROM attachments').fetchone())
         require(db.execute('SELECT pv FROM claims WHERE uid=?', (uid,)).fetchone() == (pv,))
     values = {'nfs.keytab': private(KDC, 'kestrel.nest'), 'krb5.conf': private(LIB, 'krb5.conf'),
               'idmapd.conf': Path('/etc/idmapd.conf').read_bytes(), 'nfs.json': json.dumps(config).encode()}
+    if SCOPE == 'production' and action == 'stage':
+        values['nfs-pins'] = json.dumps([series, state_uid, guid, claim, uid, pv, storage_class, ceiling]).encode()
     require(0 < len(values['idmapd.conf']) <= 65536)
     if action == 'stage':
         require(not any(os.path.lexists(CONFIG / name) for name in values))
@@ -93,6 +98,9 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
         require(info.st_mode == stat.S_IFREG | 0o600 and info.st_uid == 0 and info.st_nlink == 1)
         require(info.st_size == len(value) and path.read_bytes() == value)
     if action == 'retire':
+        if SCOPE == 'production' and os.path.lexists(CONFIG / 'nfs-pins'):
+            require(json.loads(private(CONFIG, 'nfs-pins')) == [series, state_uid, guid, claim, uid, pv, storage_class, ceiling])
+            (CONFIG / 'nfs-pins').unlink()
         (CONFIG / 'nfs.json').unlink()
         run('umount', KDC)
         for name in ('nfs.keytab', 'krb5.conf', 'idmapd.conf'):
@@ -113,6 +121,8 @@ if __name__ == '__main__':
             root = Path('/run/eyrie-attach')
             require(os.path.samestat(os.fstat(fd), root.lstat()))
             require(private(root, SCOPE + '-series') == sys.argv[2].encode('ascii'))
+            if SCOPE == 'production' and os.path.lexists(root / 'retained'):
+                require(sys.argv[1] == 'retire' and private(root, 'drain') == b'1')
             manage(*sys.argv[1:])
         finally:
             os.close(fd)

@@ -138,6 +138,13 @@ def persist(store, files):
     require(all(private(store, name) == raw for name, raw in files.items()))
 
 
+def nfs_pins(raw, series, uid, guid):
+    pins = json.loads(raw)
+    require(type(pins) is list and len(pins) == 8 and pins[:3] == [series, uid, guid])
+    require(all(type(value) is str for value in pins))
+    return pins
+
+
 def enroll(spec, policy, action, uid, guid, receipt):
     import eyrie_bootstrap as bootstrap
 
@@ -151,12 +158,19 @@ def enroll(spec, policy, action, uid, guid, receipt):
     require(not os.path.lexists(store) and not os.path.lexists(store.with_suffix('.new')))
     files = snapshot(spec, policy, uid, guid, receipt)
     require(len(files['bundle']) <= 4096)
+    names = {'nfs-pins', 'nfs.keytab', 'krb5.conf', 'idmapd.conf', 'nfs.json'}
+    if names.intersection(item.name for item in CONFIG.iterdir()):
+        require(all(os.path.lexists(CONFIG / name) for name in names))
+        files['nfs-pins'] = private(CONFIG, 'nfs-pins')
+        nfs_pins(files['nfs-pins'], spec['series'], uid, guid)
+    else:
+        files['nfs-pins'] = b'none'
     if action == 'retain':
         persist(store, files)
 
 
 def retained(store, current):
-    names = {'boot', 'bundle', 'production-series'} | {'peer.' + node for node in PEERS}
+    names = {'boot', 'bundle', 'production-series', 'nfs-pins'} | {'peer.' + node for node in PEERS}
     require({item.name for item in store.iterdir()} == names)
     previous = private(store, 'boot').decode('ascii')
     require(str(uuid.UUID(previous)) == previous != current)
@@ -198,10 +212,20 @@ def restore():
     sys.argv.insert(1, SCOPE)
     prepare = runpy.run_path('/usr/local/sbin/eyrie-volume-prepare')['prepare']
     prepare(series, hashlib.sha256(raw).hexdigest(), data['state_uid'], data['state_guid'], cold=raw)
+    raw_pins = private(store, 'nfs-pins')
+    if raw_pins != b'none':
+        pins = nfs_pins(raw_pins, series, data['state_uid'], data['state_guid'])
+        sys.argv.insert(1, SCOPE)
+        manage = runpy.run_path('/usr/local/sbin/eyrie-volume-nfs-server')['manage']
+        manage('stage', *pins, cold=True)
+        require(private(CONFIG, 'nfs-pins') == raw_pins)
     # No parked-pod assumption on reboot. Only eyrie-attach may reconcile
     # a prior writer, using the ledger boot ID and exact live identities.
     main(series, cold=(store, current, keys))
     subprocess.run(['/usr/local/sbin/eyrie-volume-series', SCOPE, 'kestrel', 'start', series, 'none'], check=True)
+    if raw_pins != b'none':
+        return ['/usr/local/sbin/eyrie-volume-nfs-service', SCOPE, 'kestrel', 'start', series,
+                data['state_uid'], data['state_guid'], 'none', 'none', 'none', 'none']
 
 
 def main(series, *args, cold=None):
@@ -251,7 +275,11 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['restore']:
         with Path('/run/lock/roost-2460.lock').open('a') as guard:
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            restore()
+            start_nfs = restore()
+        # The service helper takes the same allocator guard and checks the
+        # active series and drain flag again before opening either listener.
+        if start_nfs:
+            subprocess.run(start_nfs, check=True)
         sys.exit(0)
     with (CONFIG / 'stage.json').open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
