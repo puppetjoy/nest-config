@@ -16,17 +16,26 @@ for path in /run/eyrie-{csi,publish} /dev/eyrie-granted /var/lib/kubelet/plugins
   [[ ! -e $path && ! -L $path ]]
 done
 [[ -z $(ls -A /sys/class/iscsi_session) && -z $(pgrep -x iscsid || :) ]]
+previous=bc8a3a037a44305c95713ce1f800cc9a7cbbbcc249b44d8040a578c4bb76f545
 declare -A digest=(
-  [node]=bc8a3a037a44305c95713ce1f800cc9a7cbbbcc249b44d8040a578c4bb76f545
+  [node]=1763e3c0007815de669a0c85f3f0788bf67fe91d22408d7eda1a69d6a8e133df
   [registrar]=5c79d259b79a03a0335e028b10900a54e262c46a4ceb8b039ad62793b6e8db37
 )
 check() {
   [[ -f $1 && ! -L $1 && $(stat -c %u:%g:%h "$1") == 0:0:1 ]]
   sha256sum --check --status <<<"${digest[${1##*/}]}  $1"
 }
+upgrade=false
 for file in node registrar; do
   if [[ -e $file || -L $file || $1 == verify ]]; then
-    check "$file"
+    if [[ $file == node && ( $1 == prepare || $1 == install ) && -f node && ! -L node && $(stat -c %u:%g:%h node) == 0:0:1 ]] &&
+       sha256sum --check --status <<<"$previous  node"; then
+      # Never replace the executable under an enrolled boot pairing.
+      [[ ! -e /var/lib/eyrie-publish && ! -L /var/lib/eyrie-publish ]]
+      upgrade=true
+    else
+      check "$file"
+    fi
     [[ $(stat -c %a "$file") == 700 ]]
   fi
 done
@@ -37,8 +46,12 @@ case $1 in
     for file in node registrar; do check "$3/$file"; done
     for file in node registrar; do
       chmod 700 "$3/$file"
-      if [[ ! -e $file ]]; then ln -T "$3/$file" "$file"; fi
-      rm "$3/$file"
+      if [[ $file == node && $upgrade == true ]]; then
+        mv -T "$3/node" node
+      else
+        if [[ ! -e $file ]]; then ln -T "$3/$file" "$file"; fi
+        rm "$3/$file"
+      fi
       check "$file"
     done
     rmdir "$3" ;;

@@ -65,18 +65,18 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def kube(*args, body=None):
+def kube(*args, body=None, namespace=None):
     data = None if body is None else json.dumps(body).encode()
-    return subprocess.check_output(['kubectl', '--request-timeout=15s', '-n', NAMESPACE, *args], input=data)
+    return subprocess.check_output(['kubectl', '--request-timeout=15s', '-n', namespace or NAMESPACE, *args], input=data)
 
 
-def get(*args):
-    return json.loads(kube('get', *args, '-o', 'json'))
+def get(*args, namespace=None):
+    return json.loads(kube('get', *args, '-o', 'json', namespace=namespace))
 
 
-def binding(uid, claim, pv_uid, storage_class, driver):
+def binding(uid, claim, pv_uid, storage_class, driver, namespace):
     volume = 'pvc-' + uid
-    pvc = get('pvc', claim)
+    pvc = get('pvc', claim, namespace=namespace)
     pv = get('pv', volume)
     for obj, key in [(pvc, uid), (pv, pv_uid)]:
         require(obj['metadata']['uid'] == key and not obj['metadata'].get('deletionTimestamp') and
@@ -84,19 +84,19 @@ def binding(uid, claim, pv_uid, storage_class, driver):
     spec = pv['spec']
     ref = spec['claimRef']
     require(pvc['spec']['volumeName'] == volume and spec['persistentVolumeReclaimPolicy'] == 'Retain' and
-            (ref['namespace'], ref['name'], ref['uid']) == (NAMESPACE, claim, uid) and
+            (ref['namespace'], ref['name'], ref['uid']) == (namespace, claim, uid) and
             spec['csi']['driver'] == driver and spec['csi']['volumeHandle'] == volume, 'wrong publication')
     return spec
 
 
-def idle(cluster, uid, claim, pv_uid, pod, share, *, preview):
+def idle(cluster, uid, claim, pv_uid, pod, share, *, preview, namespace):
     require(get('namespace', 'kube-system')['metadata']['uid'] == cluster, 'wrong cluster')
-    binding(uid, claim, pv_uid, BLOCK_CLASS, DRIVER)
+    binding(uid, claim, pv_uid, BLOCK_CLASS, DRIVER, namespace)
     claims = {claim}
     volumes = {'pvc-' + uid}
     if share:
         file_claim, file_uid, file_pv = share
-        spec = binding(file_uid, file_claim, file_pv, FILE_CLASS, 'nfs.csi.k8s.io')
+        spec = binding(file_uid, file_claim, file_pv, FILE_CLASS, 'nfs.csi.k8s.io', namespace)
         require(spec['csi']['volumeAttributes']['server'] == 'kestrel.nest' and
                 spec['mountOptions'] == ['vers=4.2', 'sec=krb5i', 'hard', 'nosuid', 'nodev'], 'wrong NFS transport')
         # Check for aliases here, not with cluster-wide list rights on Kestrel.
@@ -109,7 +109,7 @@ def idle(cluster, uid, claim, pv_uid, pod, share, *, preview):
         require(matches == [file_pv], 'ambiguous NFS publication')
         claims.add(file_claim)
         volumes.add('pvc-' + file_uid)
-    for item in get('pods')['items']:
+    for item in get('pods', namespace=namespace)['items']:
         require((preview or item['metadata']['name'] != pod) and not any(
             v.get('persistentVolumeClaim', {}).get('claimName') in claims for v in item['spec'].get('volumes', [])), 'consumer present')
     for node in get('csinodes')['items']:
@@ -121,7 +121,7 @@ def idle(cluster, uid, claim, pv_uid, pod, share, *, preview):
 def route(item):
     base = '/api/v1' if item['apiVersion'] == 'v1' else '/apis/' + item['apiVersion']
     if 'namespace' in item['metadata']:
-        base += '/namespaces/' + NAMESPACE
+        base += '/namespaces/' + item['metadata']['namespace']
     return base + '/' + item['kind'].lower() + 's'
 
 
@@ -132,19 +132,53 @@ def verify(item, actual):
     return meta['uid']
 
 
-def manage(items, action, cluster, pv_uid, receipt, uid, claim, pod, share=None):
+def grouped(series, members):
+    # One renewable identity, read rights only in each claim's namespace.
+    require(NAMESPACE == 'default' and 2 <= len(members) <= 32, 'invalid group')
+    roles = {}
+    pins, claims, pods = set(), set(), set()
+    for i, (ns, uid, claim, pv, pod, share) in enumerate(members):
+        require(ns in ('default', 'joyride', 'test') and (i or ns == 'default'), 'invalid namespace')
+        require((ns, pod) not in pods, 'duplicate pod')
+        pods.add((ns, pod))
+        for name, key, volume in [(claim, uid, pv)] + ([share] if share else []):
+            require((ns, name) not in claims and key != volume and not pins.intersection((key, volume)) and
+                    str(uuid.UUID(volume)) == volume, 'duplicate or invalid pin')
+            claims.add((ns, name))
+            pins.update((key, volume))
+        account, role, binding_item, cluster, link = render(series, uid, claim, pod, share)
+        if not i:
+            items = [account, role, binding_item, cluster, link]
+            roles[ns] = role
+            continue
+        role['rules'].pop(0)  # No token creation outside the account namespace.
+        if ns in roles:
+            roles[ns]['rules'].extend(role['rules'])
+        else:
+            role['metadata'] = binding_item['metadata'] = dict(name=account['metadata']['name'], namespace=ns)
+            roles[ns] = role
+            items.extend([role, binding_item])
+        for permission in cluster['rules']:
+            if permission not in items[3]['rules']:
+                items[3]['rules'].append(permission)
+    return items
+
+
+def manage(items, action, cluster, receipt, members):
     name = items[0]['metadata']['name']
     paths = [route(item) + '/' + name for item in items]
-    idle(cluster, uid, claim, pv_uid, pod, share, preview=action == 'preview' and NAMESPACE == 'default')
+    for ns, uid, claim, pv_uid, pod, share in members:
+        idle(cluster, uid, claim, pv_uid, pod, share, preview=action == 'preview' and NAMESPACE == 'default', namespace=ns)
     if action == 'retire':
         ids = receipt.split(',')
         require(len(set(ids)) == len(ids) == len(items), 'missing identities')
         for item, path, key in zip(items, paths, ids):
             require(verify(item, json.loads(kube('get', '--raw', path))) == key, 'identity changed')
-        for index in (4, 2, 3, 1, 0):
+        for index in sorted(range(len(items)), key=lambda i: (not items[i]['kind'].endswith('Binding'), i == 0)):
             options = dict(apiVersion='v1', kind='DeleteOptions', preconditions=dict(uid=ids[index]))
             kube('delete', '--raw', paths[index], '-f', '-', body=options)
-            require(not kube('get', items[index]['kind'], name, '--ignore-not-found', '-o', 'name').strip(), 'still present')
+            require(not kube('get', items[index]['kind'], name, '--ignore-not-found', '-o', 'name',
+                             namespace=items[index]['metadata'].get('namespace')).strip(), 'still present')
         return 'retired'
     require(action in ('preview', 'grant') and receipt == 'none', 'invalid action or receipt')
     for item in items:
@@ -174,6 +208,14 @@ if __name__ == '__main__':
     BLOCK_CLASS = f'roost-{environment}-block'
     FILE_CLASS = f'roost-{environment}-files'
     share = None
+    extra = []
+    if len(operation) > 7:
+        operation, more = operation[:7], operation[7:]
+        require(len(more) % 8 == 0, 'missing group pins')
+        for i in range(0, len(more), 8):
+            ns, key, name, pv, consumer, *files = more[i:i + 8]
+            require('none' not in files or files == ['none'] * 3, 'partial share')
+            extra.append((ns, key, name, pv, consumer, None if 'none' in files else files))
     if len(operation) == 7:
         operation, pins = operation[:4], operation[4:]
         if pins != ['none'] * 3:
@@ -182,6 +224,9 @@ if __name__ == '__main__':
     items = list(render(series, uid, claim, pod, share))
     if operation:
         action, cluster, pv_uid, receipt = operation
-        print(manage(items, action, cluster, pv_uid, receipt, uid, claim, pod, share))
+        members = [(NAMESPACE, uid, claim, pv_uid, pod, share), *extra]
+        if extra:
+            items = grouped(series, members)
+        print(manage(items, action, cluster, receipt, members))
     else:
         print(json.dumps(dict(apiVersion='v1', kind='List', items=items)))

@@ -62,7 +62,9 @@ case $host in
          (has("production_file") | not) and (.production_files | type == "array" and length >= 2 and length <= 32)
        else (has("production_files") | not) end) and
       ((.production_files // [.[ $scope + "_file" ]]) |
-        all(.namespace == $ns and .storage_class == ("roost-" + $scope + "-files")))
+        .[0].namespace == $ns and
+        (length > 1) as $group |
+        all((.namespace == $ns or ($group and $scope == "production" and (.namespace == "joyride" or .namespace == "test"))) and .storage_class == ("roost-" + $scope + "-files")))
     ' "$root/nfs.json" >/dev/null
     if [[ $action == start ]]; then
       inactive eyrie-kdc; inactive eyrie-nfs; inactive proc-fs-nfsd.mount
