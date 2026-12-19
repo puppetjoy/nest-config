@@ -19,7 +19,7 @@ from eyrie_api import ApiError
 from eyrie_block import DRIVER, PEERS, Publication, private, unique
 from eyrie_controller import ledger
 from eyrie_provision import require
-from eyrie_supervisor import load_policy
+from eyrie_supervisor import controller_members, load_policy
 
 CONFIG = Path('/etc/eyrie-controller')
 STATE = Path('/var/lib/eyrie-controller')
@@ -28,7 +28,7 @@ ROOT = Path('/run/eyrie-attach')
 
 def validate(entry, spec, series, cluster):
     entry.validate()
-    require((entry.environment, entry.namespace) == (SCOPE, NAMESPACE) and entry.storage_class == f'roost-{SCOPE}-block')
+    require(entry.environment == SCOPE and entry.storage_class == f'roost-{SCOPE}-block')
     require(entry.ext4 and entry.driver == DRIVER)
     require(set(spec) == {'publication', 'consumer', 'class', 'renew', 'series', 'cfg'})
     require(spec['series'] == series and re.fullmatch('[a-f0-9]{32}', series))
@@ -64,7 +64,7 @@ def parked(api, entry, spec, pin):
         return obj
 
     storage = '/apis/storage.k8s.io/v1/'
-    scope = f'/api/v1/namespaces/{NAMESPACE}/'
+    scope = f'/api/v1/namespaces/{entry.namespace}/'
     named(storage + 'storageclasses/' + entry.storage_class, spec['class'])
     named(storage + 'csidrivers/' + DRIVER, spec['consumer']['driver_uid'])
     claim = named(scope + 'persistentvolumeclaims/' + entry.claim, entry.uid)
@@ -88,15 +88,30 @@ def parked(api, entry, spec, pin):
     require(not any(row['spec']['attacher'] == DRIVER for row in attachments['items']))
 
 
+def layout(spec):
+    grouped = 'members' in spec
+    top = {'independent': 'grouped' if grouped else '1', 'idle-seconds': 'until-drain', 'sessions': 'until-drain',
+           'cfg': spec['cfg'], 'renew.json': json.dumps(spec['renew'])}
+    slots = {}
+    for row in spec.get('members', [spec]):
+        directory = ROOT / Publication(**row['publication']).volume if grouped else ROOT
+        slots[directory] = {'class': spec['class'], 'publication.json': json.dumps(row['publication']),
+                            'consumer.json': json.dumps(row['consumer'])}
+    return top, slots
+
+
 def stage(spec):
+    top, slots = layout(spec)
     ROOT.mkdir(mode=0o700)
-    values = {'independent': '1', 'idle-seconds': 'until-drain', 'sessions': 'until-drain',
-              'class': spec['class'], 'cfg': spec['cfg']}
-    for key in ('publication', 'consumer', 'renew'):
-        values[key + '.json'] = json.dumps(spec[key])
+    for directory, values in slots.items():
+        if directory != ROOT:
+            directory.mkdir(mode=0o700)
+        for name, value in values.items():
+            with (directory / name).open('x') as stream:
+                stream.write(value)
     # Pairing requires the final marker. Never resume a partial write.
-    values[SCOPE + '-series'] = spec['series']
-    for name, value in values.items():
+    top[SCOPE + '-series'] = spec['series']
+    for name, value in top.items():
         with (ROOT / name).open('x') as stream:
             stream.write(value)
 
@@ -105,15 +120,20 @@ def snapshot(spec, policy, uid, guid, receipt):
     from eyrie_controller import boot_id
 
     series = spec['series'].encode('ascii')
-    expected = {'production-series': series, 'class': spec['class'].encode('ascii'),
-                'cfg': spec['cfg'].encode('ascii'), 'sessions': b'until-drain',
-                'idle-seconds': b'until-drain', 'independent': b'1'}
-    for key in ('publication', 'consumer', 'renew'):
-        expected[key + '.json'] = json.dumps(spec[key]).encode('ascii')
-    keys = {'peer.' + node: private(ROOT, 'peer.' + node) for node in PEERS}
-    require(len(set(keys.values())) == len(PEERS) and all(len(key) == 32 for key in keys.values()))
-    require({item.name for item in ROOT.iterdir()} == expected.keys() | keys.keys())
-    require(all(private(ROOT, name) == raw for name, raw in expected.items()))
+    top, slots = layout(spec)
+    top['production-series'] = spec['series']
+    require(all(private(ROOT, name) == value.encode('ascii') for name, value in top.items()))
+    if ROOT not in slots:
+        require({p.name for p in ROOT.iterdir()} == set(top) | {d.name for d in slots})
+    keys = None
+    for directory, values in slots.items():
+        current = {'peer.' + node: private(directory, 'peer.' + node) for node in PEERS}
+        require(len(set(current.values())) == len(PEERS) and all(len(key) == 32 for key in current.values()))
+        require(keys is None or keys == current)
+        keys = current
+        expected = set(values) | set(keys) | (set(top) if directory == ROOT else set())
+        require({item.name for item in directory.iterdir()} == expected)
+        require(all(private(directory, name) == value.encode('ascii') for name, value in values.items()))
     stage_data = dict(spec)
     del stage_data['cfg']
     bundle = dict(stage=stage_data, policy=policy, state_uid=uid, state_guid=guid, bootstrap_receipt=receipt)
@@ -157,7 +177,7 @@ def enroll(spec, policy, action, uid, guid, receipt):
     store = bootstrap.ROOT / 'controller'
     require(not os.path.lexists(store) and not os.path.lexists(store.with_suffix('.new')))
     files = snapshot(spec, policy, uid, guid, receipt)
-    require(len(files['bundle']) <= 4096)
+    require(len(files['bundle']) <= 131072)
     names = {'nfs-pins', 'nfs.keytab', 'krb5.conf', 'idmapd.conf', 'nfs.json'}
     if names.intersection(item.name for item in CONFIG.iterdir()):
         require(all(os.path.lexists(CONFIG / name) for name in names))
@@ -191,8 +211,12 @@ def arm(store, current, spec, keys):
     subprocess.run(['sync', '-f', store], check=True)
     require(private(store, 'boot') == current.encode('ascii'))
     stage(spec)
-    for name, value in dict(keys, retained=spec['series'].encode('ascii'),
-                            **{'cold-start': current.encode('ascii')}).items():
+    for directory in layout(spec)[1]:
+        for name, value in keys.items():
+            with (directory / name).open('xb') as stream:
+                stream.write(value)
+            require(private(directory, name) == value)
+    for name, value in {'retained': spec['series'].encode('ascii'), 'cold-start': current.encode('ascii')}.items():
         with (ROOT / name).open('xb') as stream:
             stream.write(value)
         require(private(ROOT, name) == value)
@@ -243,11 +267,16 @@ def main(series, *args, cold=None):
     policy = json.loads(private(CONFIG, 'policy.json'), object_pairs_hook=unique)
     for attempt in range(3):
         try:
-            api, (entry,) = load_policy(CONFIG, STATE)
-            pin = validate(entry, spec, series, policy['cluster_uid'])
+            api, entries = load_policy(CONFIG, STATE)
+            members = controller_members(policy, spec, SCOPE)
+            require(entries == [entry for entry, _ in members])
             require(os.path.samestat(CONFIG.lstat(), Path(spec['cfg']).lstat()))
-            if cold is None:
-                parked(api, entry, spec, pin)
+            pins = []
+            for entry, row in members:
+                pin = validate(entry, row, series, policy['cluster_uid'])
+                pins.append(pin)
+                if cold is None:
+                    parked(api, entry, row, pin)
             break
         except (TimeoutError, ConnectionError):
             if attempt == 2:
@@ -255,9 +284,10 @@ def main(series, *args, cold=None):
     with ledger(STATE) as db:
         if cold is None:
             require(not db.execute('SELECT 1 FROM attachments').fetchone())
-        identity, size, guid, pv, target = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (entry.uid,)).fetchone()
-        require(json.loads(identity) == [SCOPE, DRIVER, entry.storage_class, NAMESPACE, entry.claim, None, 'ext4'])
-        require((size, guid, pv, target) == (pin.mib, pin.guid, pin.pv_uid, None))
+        for entry, pin in zip(entries, pins):
+            identity, size, guid, pv, target = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (entry.uid,)).fetchone()
+            require(json.loads(identity) == [SCOPE, DRIVER, entry.storage_class, entry.namespace, entry.claim, None, 'ext4'])
+            require((size, guid, pv, target) == (pin.mib, pin.guid, pin.pv_uid, None))
         if cold is not None:
             store, current, keys = cold
             arm(store, current, spec, keys)

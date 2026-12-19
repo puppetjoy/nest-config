@@ -44,14 +44,32 @@ exact() {
 }
 exact "$scope-series" "$3"
 exact sessions until-drain
-[[ -f publication.json && ! -L publication.json && ! -L drain && ! -e drain ]]
+[[ ! -L drain && ! -e drain ]]
 if [[ $1 == kestrel ]]; then
-  exact independent 1
   exact idle-seconds until-drain
-  [[ -f renew.json && ( $2 == status || -f consumer.json ) && -z $(compgen -G 'pvc-*') ]]
-  jq -e --arg scope "$scope" --arg ns "$namespace" '.environment == $scope and (.claims | length == 1) and .claims[0].namespace == $ns and .claims[0].storage_class == ("roost-" + $scope + "-block")' /etc/eyrie-controller/policy.json >/dev/null
-  jq -e '.node == "scheduler" and .pod_uid == "template"' publication.json >/dev/null
+  [[ -f renew.json ]]
+  policy=/etc/eyrie-controller/policy.json
+  if [[ $scope == production && $(<independent) == grouped ]]; then
+    exact independent grouped
+    jq -e '.environment == "production" and (.claims | length >= 2 and length <= 32) and
+      all(.claims[]; .storage_class == "roost-production-block" and (.namespace == "default" or .namespace == "joyride" or .namespace == "test"))' "$policy" >/dev/null
+    mapfile -t ids < <(jq -r '.claims[].uid' "$policy")
+    dirs=(pvc-*)
+    [[ ${#ids[@]} == "${#dirs[@]}" && ${#ids[@]} -ge 2 && ! -e publication.json ]]
+    for id in "${ids[@]}"; do
+      dir=pvc-$id
+      [[ $id =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ && -d $dir && ! -L $dir ]]
+      [[ $2 == status || -f $dir/consumer.json ]]
+      jq -e --arg uid "$id" '.claim_uid == $uid and .node == "scheduler" and .pod_uid == "template"' "$dir/publication.json" >/dev/null
+    done
+  else
+    exact independent 1
+    [[ -f publication.json && ! -L publication.json && ( $2 == status || -f consumer.json ) && -z $(compgen -G 'pvc-*') ]]
+    jq -e --arg scope "$scope" --arg ns "$namespace" '.environment == $scope and (.claims | length == 1) and .claims[0].namespace == $ns and .claims[0].storage_class == ("roost-" + $scope + "-block")' "$policy" >/dev/null
+    jq -e '.node == "scheduler" and .pod_uid == "template"' publication.json >/dev/null
+  fi
 else
+  [[ -f publication.json && ! -L publication.json ]]
   [[ ! -e alternate && ! -L alternate && -f peer ]]
   jq -e --arg node "$1" --arg scope "$scope" '
     def worker: .node == $node and .pod_uid == "receipt";

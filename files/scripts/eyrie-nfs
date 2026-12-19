@@ -75,10 +75,11 @@ def file_entries(entries, settings):
         require(len(entries) == 1)
     else:
         environment, namespace = 'production', 'default'
-        require(1 <= len(entries) <= 2)
+        require(1 <= len(entries) <= 32)
+    allowed = {namespace} if len(entries) == 1 else {namespace, 'joyride', 'test'}
     for block in entries:
         block.validate()
-        require((block.environment, block.namespace) == (environment, namespace))
+        require(block.environment == environment and block.namespace in allowed)
         require(block.ext4 and block.storage_class == f'roost-{environment}-block')
         if environment == 'production':
             require(block.driver == 'block.roost.eyrie' and block.uid != 'first')
@@ -94,7 +95,7 @@ def file_entries(entries, settings):
         shares.append(share)
     combined = [*entries, *shares]
     require(len({entry.uid for entry in combined}) == len(combined))
-    require(len({entry.claim for entry in combined}) == len(combined))
+    require(len({(entry.namespace, entry.claim) for entry in combined}) == len(combined))
     return shares
 
 

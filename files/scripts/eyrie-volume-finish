@@ -29,8 +29,8 @@ def run(*args):
     return subprocess.check_output(args, timeout=30, text=True).strip()
 
 
-def inventory(root, expected):
-    check({p.name for p in root.iterdir()} == expected)
+def inventory(root, expected, children=()):
+    check({p.name for p in root.iterdir()} == expected | {child.name for child in children})
     for name in expected:
         info = (root / name).lstat()
         check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077)
@@ -65,7 +65,8 @@ def worker(root, host):
     clear(root, names)
 
 
-def controller(root, pin, series, uid, guid):
+def controller(root, series, uid, guid):
+    from eyrie_supervisor import controller_members
     from eyrie_controller import ledger
     from eyrie_lio import lio
 
@@ -79,16 +80,35 @@ def controller(root, pin, series, uid, guid):
     check(re.fullmatch(r'/run/roost-config\.[A-Za-z0-9]{8}', str(cfg)))
     check(not cfg.is_symlink() and cfg.samefile(CONFIG))
     spec = json.loads(private(cfg, 'stage.json'), object_pairs_hook=unique)
-    check(spec['series'] == series and spec['cfg'] == str(cfg) and spec['publication'] == vars(pin))
+    check(spec['series'] == series and spec['cfg'] == str(cfg))
     policy = json.loads(private(cfg, 'policy.json'), object_pairs_hook=unique)
-    claim, = policy['claims']
-    check((policy['environment'], claim['namespace']) == (SCOPE, NAMESPACE) and claim['storage_class'] == f'roost-{SCOPE}-block')
-    check(claim['uid'] == pin.claim_uid and pin.node == 'scheduler' and pin.pod_uid == 'template')
-    names = COMMON | {'cfg', 'class', 'renew.json', 'idle-seconds', 'independent', 'peer.kite', 'peer.eagle'}
-    if os.path.lexists(root / 'consumer.json'):
-        names.add('consumer.json')
+    members = controller_members(policy, spec, SCOPE)
+    grouped = len(members) > 1
+    check(private(root, 'independent') == (b'grouped' if grouped else b'1'))
+    names = (COMMON - {'publication.json'}) | {'cfg', 'renew.json', 'idle-seconds', 'independent'}
+    if os.path.lexists(root / 'retained'):
+        check(SCOPE == 'production' and private(root, 'retained') == series.encode('ascii'))
+        check(not os.path.lexists('/srv/eyrie/keys/controller'))
+        names.add('retained')
+        if os.path.lexists(root / 'cold-start'):
+            from eyrie_controller import boot_id
+            check(private(root, 'cold-start') == boot_id().encode('ascii'))
+            names.add('cold-start')
+    children = {}
+    for entry, row in members:
+        directory = root / ('pvc-' + entry.uid) if grouped else root
+        pin = Publication(**json.loads(private(directory, 'publication.json'), object_pairs_hook=unique))
+        check(row['publication'] == vars(pin) and pin.node == 'scheduler' and pin.pod_uid == 'template')
+        files = {'publication.json', 'class', 'peer.kite', 'peer.eagle'}
+        if os.path.lexists(directory / 'consumer.json'):
+            files.add('consumer.json')
+        if grouped:
+            inventory(directory, files)
+            children[directory] = files
+        else:
+            names.update(files)
     config = {'stage.json', 'policy.json', 'token', 'ca.crt'}
-    inventory(root, names)
+    inventory(root, names, children)
     inventory(cfg, config)
     with (STATE / 'attacher.lock').open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -97,6 +117,8 @@ def controller(root, pin, series, uid, guid):
             targets = lio.RTSRoot()
             check(not list(targets.targets) and not list(targets.storage_objects) and not list(targets.sessions))
             check(not run('ss', '-Hlt', 'sport = :42460'))
+            for directory, files in children.items():
+                clear(directory, files)
             clear(root, names)
             run('umount', CONFIG)
             CONFIG.rmdir()
@@ -120,10 +142,9 @@ def finish(host, series, invocation, uid, guid):
         for field, value in [('ActiveState', 'inactive'), ('Result', 'success'), ('ExecMainStatus', '0')]:
             check(run('systemctl', 'show', '-p', field, '--value', root.name + '.service') == value)
         if host == 'kestrel':
-            pin = Publication(**json.loads(private(root, 'publication.json'), object_pairs_hook=unique))
             with open('/run/lock/roost-2460.lock', 'a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                controller(root, pin, series, uid, guid)
+                controller(root, series, uid, guid)
         else:
             check(uid == guid == 'none')
             worker(root, host)

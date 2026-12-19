@@ -20,7 +20,7 @@ from eyrie_block import private, unique
 from eyrie_controller import ledger
 from eyrie_provision import require
 from eyrie_share import export_plan
-from eyrie_supervisor import Admission, load_policy
+from eyrie_supervisor import Admission, controller_members, load_policy
 
 STATE = Path('/var/lib/eyrie-controller')
 CONFIG = Path('/etc/eyrie-controller')
@@ -88,9 +88,9 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
     spec = json.loads(private(CONFIG, 'stage.json'), object_pairs_hook=unique)
     require(spec['series'] == series and CONFIG.samefile(spec['cfg']))
     policy = json.loads(private(CONFIG, 'policy.json'), object_pairs_hook=unique)
-    block, = policy['claims']
-    require((policy['environment'], block['namespace']) == (SCOPE, NAMESPACE) and block['storage_class'] == f'roost-{SCOPE}-block')
-    require(block['uid'] == spec['publication']['claim_uid'] and block['uid'] not in pins and all(block['claim'] != item.claim for item in entries))
+    members = controller_members(policy, spec, SCOPE)
+    for block, _ in members:
+        require(block.uid not in pins and all((block.namespace, block.claim) != (item.namespace, item.claim) for item in entries))
     for path, inode in ((KDC, 2), (STATE / 'recovery', 3)):
         info = path.lstat()
         require(info.st_ino == inode and info.st_uid == info.st_gid == 0 and info.st_mode == stat.S_IFDIR | 0o700)
@@ -107,9 +107,8 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
     if action == 'stage':
         require(not any(os.path.lexists(CONFIG / name) for name in values))
         require(run('findmnt', '-nro', 'TARGET', '-T', KDC) == str(STATE))
-        api, (admission,) = load_policy(CONFIG, STATE)
-        admission.validate()
-        require(admission.ext4)
+        api, admissions = load_policy(CONFIG, STATE)
+        require(admissions == [entry for entry, _ in members])
         meta = api('/apis/storage.k8s.io/v1/storageclasses/' + entries[0].storage_class)['metadata']
         require(meta['uid'] == storage_class and not meta.get('deletionTimestamp'))
         with export_plan(STATE, api, entries, config['workers'], named_only=True) as (shares, _):

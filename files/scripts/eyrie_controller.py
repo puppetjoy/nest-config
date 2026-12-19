@@ -64,7 +64,7 @@ def boot_id():
 
 
 @contextmanager
-def serve_attachment(directory, api, environment, storage_class, ticket, enable, fence, *, previous_boot=None):
+def serve_attachment(directory, api, environment, storage_class, ticket, enable, fence, *, previous_boot=None, grouped=False):
     """Reserve the published allocation before the first possible backend effect.
 
     Caller pins cluster and node and holds the backend lease. Never hold
@@ -76,7 +76,8 @@ def serve_attachment(directory, api, environment, storage_class, ticket, enable,
             # Caller holds attacher.lock and the freshly verified exclusive
             # backstore. Continue only the original published session, never
             # a pending, deleting, already fenced or pre-witness reservation.
-            require((environment, storage_class, ticket.namespace) == ('production', 'roost-production-block', 'default'))
+            require((environment, storage_class) == ('production', 'roost-production-block'))
+            require(ticket.namespace in (('default', 'joyride', 'test') if grouped else ('default',)))
             require(ticket.ext4 and ticket.receipt is not None and str(uuid.UUID(previous_boot)) == previous_boot)
             current = boot_id()
             require(previous_boot != current)
