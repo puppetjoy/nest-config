@@ -79,7 +79,24 @@ class CallbackTest(unittest.TestCase):
         self.addCleanup(PROXY._sessions.clear)
         self.exchange = self.enterContext(patch.object(PROXY, '_json_request', return_value={'access_token': 'fixture'}))
         lookup = self.enterContext(patch.object(PROXY, 'urlopen'))
-        lookup.return_value.__enter__.return_value.read.return_value = b'{"username":"fixture"}'
+        self.lookup = lookup.return_value.__enter__.return_value.read
+        self.lookup.return_value = b'{"username":"fixture"}'
+
+    def test_private_desktop_requires_owner_even_with_service_tokens(self):
+        from unittest.mock import patch
+        self.enterContext(patch.multiple(PROXY, UPSTREAM_PORT=6901, OWNER_ID='42',
+                                         SMOKE_TOKEN='smoke', BRIDGE_TOKEN='bridge'))
+        self.handler.headers = {'X-PatternKit-Smoke-Token': 'smoke', 'X-PatternKit-Bridge-Token': 'bridge'}
+        self.assertIsNone(self.handler._identity())
+        for payload in (b'{"username":"fixture"}', b'{"username":"fixture","id":41}'):
+            self.lookup.return_value = payload
+            self.finish(*self.start('/'))
+            self.assertEqual(self.handler._send.call_args.args[0], 403)
+            self.assertFalse(PROXY._sessions)
+        self.lookup.return_value = b'{"username":"fixture","id":42}'
+        self.finish(*self.start('/'))
+        self.handler.headers = {'Cookie': self.handler._redirect.call_args.kwargs['cookies'][0].split(';')[0]}
+        self.assertEqual(self.handler._identity(), 'fixture')
 
     def start(self, path):
         from urllib.parse import parse_qs, urlsplit

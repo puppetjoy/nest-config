@@ -131,10 +131,10 @@ if revision_status.get("node") != "owl" or revisions.get("patternkit") != EXPECT
 if HOT_RELOAD_PATH:
     checks["hot_reload_seconds"] = round(verify_hot_reload(), 3)
 
-status, body, _ = request(WORKBENCH + "/", authenticated=True)
-checks["workbench_status"] = status
-if status != 200 or b"KasmVNC" not in body:
-    raise SystemExit(f"Workbench failed: {json.dumps(checks, sort_keys=True)}")
+status, _, headers = request(WORKBENCH + "/", authenticated=True, follow=False)
+checks["workbench_smoke_denied"] = status
+if status != 302 or "gitlab.joyfullee.me/oauth/authorize" not in headers.get("location", ""):
+    raise SystemExit(f"Workbench did not require owner login: {json.dumps(checks, sort_keys=True)}")
 
 status, _, _ = request(WORKBENCH_BRIDGE + "/status")
 checks["workbench_bridge_unauth_status"] = status
