@@ -22,8 +22,8 @@ plan nest::eyrie::gitlab::restore (
   Boolean          $restore                      = false,
 ) {
   if $restore {
-    if $namespace == 'test' and $service == 'gitlab' {
-      fail('TEST needs a scoped object restore before clearing repositories; shared s3cmd credentials are not valid')
+    if $namespace in ['default', 'test'] or $service == 'gitlab' {
+      fail('GitLab needs a scoped object restore before clearing repositories; shared s3cmd credentials are not valid')
     }
     $kubectl_scale_up_cmd = [
       'kubectl', 'scale', 'deployments', '-n', $namespace,
