@@ -3,42 +3,41 @@
 ;(() => {
   if (!matchMedia('(pointer: coarse)').matches && !/Android|iPhone|iPad/.test(navigator.userAgent)) return;
 
-  // Keep the remote window stable, including extension popups. Don't persist
-  // phone preferences into a desktop visit or sync the system clipboard.
+  // Auto anti-aliasing also multiplies small screen resolutions by a DPR
+  // factor. Request CSS pixels, even on high density Android displays.
   const setting = o.getSetting.bind(o);
-  const phone = new Map([['resize', 'scale'], ['view_clip', false], ['enable_hidpi', false],
+  const phone = new Map([['resize', 'remote'], ['view_clip', false], ['enable_hidpi', false],
+    ['anti_aliasing', 1], ['video_quality', 2],
     ['clipboard_up', false], ['clipboard_down', false], ['clipboard_seamless', false],
     ['virtual_keyboard_visible', false]]);
   o.getSetting = (key, ...args) => phone.has(key) ? phone.get(key) : setting(key, ...args);
+  document.getElementById('noVNC_notification_overlay').style.setProperty('display', 'none', 'important');
 
-  const bar = document.createElement('div');
-  bar.id = 'workbench-phone';
-  bar.style.cssText = 'position:fixed;display:flex;justify-content:center;gap:5px;background:#211f2b;padding:4px 0;z-index:10000;touch-action:manipulation';
-  document.body.append(bar);
+  const keyboard = document.createElement('button');
+  keyboard.id = 'workbench-phone';
+  keyboard.setAttribute('aria-label', 'Show keyboard');
+  keyboard.innerHTML = '<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1" y="5" width="22" height="14" rx="3"/><path stroke-dasharray="2 2" d="M5 9h14M5 12h14"/><path d="M8 15h8"/></svg>';
+  keyboard.style.cssText = 'position:fixed;z-index:10000;width:44px;height:44px;padding:0;display:grid;place-items:center;background:#302843cc;color:white;border:1px solid #ffffff88;border-radius:50%;touch-action:manipulation;margin:calc(-1 * env(safe-area-inset-bottom, 0px)) 0 0';
+  document.body.append(keyboard);
   const input = document.createElement('input');
   input.type = 'password';
   input.autocomplete = 'off';
   input.setAttribute('aria-label', 'Remote keyboard input');
   input.style.cssText = 'position:absolute;opacity:0;width:1px;height:1px;font-size:16px;pointer-events:none';
-  bar.append(input);
-  function button(label, action) {
-    const el = document.createElement('button');
-    el.textContent = label;
-    el.style.cssText = 'min-width:44px;height:44px;font:bold 16px system-ui;background:#423955;color:white;border:1px solid #a79cc4;border-radius:10px';
-    el.onmousedown = e => e.preventDefault();
-    el.onclick = action;
-    bar.append(el);
-    return el;
-  }
+  document.body.append(input);
   function key(sym) { o.rfb?.sendKey(sym, null); }
   function reset() { input.value = ' '; input.setSelectionRange(1, 1); }
-  let typing = false;
-  const keyboard = button('Keyboard', () => {
-    if (typing) input.blur();
-    else { reset(); input.focus({preventScroll:true}); }
-  });
-  input.onfocus = () => { typing = true; keyboard.textContent = 'Hide keys'; };
-  input.onblur = () => { typing = false; keyboard.textContent = 'Keyboard'; input.value = ''; };
+  // RFB exposes pixels, not editable targets. Never guess from page content.
+  // Back can dismiss Android's IME without blur. Always create a fresh focus
+  // transition synchronously within this activation, never toggle on focus.
+  keyboard.onmousedown = e => e.preventDefault();
+  keyboard.onclick = () => {
+    input.blur();
+    reset();
+    input.focus({preventScroll:true});
+    navigator.virtualKeyboard?.show?.();
+  };
+  input.onblur = () => { input.value = ''; };
   // Consume text once, not both keydown and input. A sentinel lets Android
   // remove a character even when there is no local text to delete.
   input.oninput = e => {
@@ -60,76 +59,81 @@
   input.onpaste = e => e.preventDefault();
 
   const viewport = window.visualViewport || window;
-  let zoom = 1, x = .5, y = .5, gesture;
-  const clamp = (v, max) => Math.min(Math.max(v, 0), Math.max(0, max));
+  let width, height, lastTap = 0, gesture, pending, settle;
   function layout() {
-    const viewport = window.visualViewport || window;
-    const w = viewport.width || innerWidth, h = viewport.height || innerHeight;
+    const w = Math.round(viewport.width || innerWidth), h = Math.round(viewport.height || innerHeight);
     const left = viewport.offsetLeft || 0, top = viewport.offsetTop || 0;
-    const available = h - bar.offsetHeight;
-    Object.assign(bar.style, {left:left+'px', top:(top+available)+'px', width:w+'px'});
-    const canvas = o.rfb?._canvas;
-    if (!canvas?.width || !canvas.height) return;
-    const scale = zoom * Math.min(w / canvas.width, available / canvas.height);
-    const width = scale * canvas.width, height = scale * canvas.height;
-    const offset = (size, view, pos) => size <= view ? (view-size)/2 : -clamp(size*pos-view/2, size-view);
-    Object.assign(canvas.style, {position:'fixed', margin:'0', touchAction:'none',
-      left:left+offset(width,w,x)+'px', top:top+offset(height,available,y)+'px',
-      width:width+'px', height:height+'px'});
+    if (!w || !h || document.hidden) return;
+    // Only compensate for substantial, same-width keyboard occlusion. Moving
+    // the display instead of resizing X here keeps extension panels open.
+    if (width !== w) lastTap = 0;
+    // Retain the pre-animation height across intermediate IME frames.
+    // Settle smaller changes (such as browser chrome) after motion stops.
+    clearTimeout(settle);
+    if (width !== w || document.activeElement !== input || h >= height) height = h;
+    else if (height - h < 120) {
+      settle = setTimeout(() => { height = h; layout(); }, 180);
+    }
+    width = w;
+    const shift = Math.min(height - h, Math.max(0, lastTap - h / 2));
+    Object.assign(keyboard.style, {left:left+w-52+'px', top:top+h-52+'px'});
+    Object.assign(input.style, {position:'fixed', left:left+8+'px', top:top+8+'px'});
+    const rfb = o.rfb, screen = rfb?._screen;
+    if (!screen) return;
+    // The pinned client measures the canvas parent, not the canvas. Its
+    // window resize handler alone misses visual-viewport-only changes.
+    Object.assign(screen.style, {position:'fixed', left:left+'px', top:top-shift+'px',
+      width:w+'px', height:height+'px', touchAction:'none'});
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      if (o.rfb === rfb && rfb._rfbConnectionState === 'connected' &&
+          (rfb._fbWidth !== (w & ~1) || rfb._fbHeight !== (height & ~1))) rfb._requestRemoteResize();
+    }, 250);
   }
-  button('−', () => { zoom = Math.max(1, zoom / 1.5); layout(); });
-  button('+', () => { zoom = Math.min(6, zoom * 1.5); layout(); });
-  button('Fit', () => { zoom = 1; x = y = .5; layout(); });
   const resized = () => requestAnimationFrame(layout);
   document.addEventListener('visibilitychange', resized);
-  window.addEventListener('resize', resized, true);
+  window.addEventListener('resize', resized);
   viewport.addEventListener('resize', resized);
-  viewport.addEventListener('scroll', layout);
-  new MutationObserver(layout).observe(document.documentElement, {attributes:true, attributeFilter:['class']});
-  new ResizeObserver(resized).observe(document.documentElement);
+  viewport.addEventListener('scroll', resized);
+  new MutationObserver(resized).observe(document.getElementById('noVNC_container'), {childList:true});
   layout();
 
-  // One finger taps or wheels; two fingers move and scale the local view.
+  // Swipe to scroll. Hold then move for a left-button canvas drag.
   function touch(e) {
     const rfb = o.rfb, canvas = rfb?._canvas;
     if (!canvas || e.target !== canvas) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const rect = canvas.getBoundingClientRect();
     const [a,b] = e.touches;
-    if (e.type === 'touchcancel') { gesture = null; return; }
-    if (e.type === 'touchstart') {
-      gesture = {start:a.clientY, last:a.clientY, cx:a.clientX, cy:a.clientY,
-        px:(a.clientX-rect.left)/rect.width, py:(a.clientY-rect.top)/rect.height};
-      if (b) Object.assign(gesture, {multi:true, x, y, zoom,
-        distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))});
+    const g = gesture;
+    if (b || e.type === 'touchcancel' || !a) {
+      gesture = null;
+      if (!g || g.rfb !== rfb) return;
+      if (g.drag) rfb._fakeMouseButton(g.x,g.y,false,1);
+      else if (!g.moved && !b && e.type === 'touchend') {
+        lastTap = g.y;
+        rfb._fakeMouseButton(g.x,g.y,true,1);
+        rfb._fakeMouseButton(g.x,g.y,false,1);
+        resized();
+      }
       return;
     }
-    const g = gesture;
-    if (!g) return;
-    if (g.multi) {
-      if (!b) { gesture = null; return; }
-      zoom = Math.max(1,Math.min(6,g.zoom*Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)/g.distance));
-      x = clamp(g.x-(a.clientX-g.cx)/rect.width,1);
-      y = clamp(g.y-(a.clientY-g.cy)/rect.height,1);
-      layout(); return;
+    const x = (a.clientX-rect.left)/rect.width * canvas.width * rfb._display.scale;
+    const y = (a.clientY-rect.top)/rect.height * canvas.height * rfb._display.scale;
+    if (e.type === 'touchstart') {
+      gesture = {rfb,x,y,start:e.timeStamp};
+      return;
     }
-    // Kasm translates from its own display scale to framebuffer pixels.
-    const px = g.px * canvas.width * rfb._display.scale;
-    const py = g.py * canvas.height * rfb._display.scale;
-    if (a) {
-      if (Math.hypot(a.clientY-g.start,a.clientX-g.cx)>7) g.moved = true;
-      if (g.moved && Math.abs(g.last-a.clientY)>12) {
-        rfb._sendScroll(px,py,0,g.last-a.clientY);
-        g.last = a.clientY;
-      }
-    } else {
-      if (!g.moved) {
-        x = g.px; y = g.py;
-        rfb._fakeMouseButton(px,py,true,1);
-        rfb._fakeMouseButton(px,py,false,1);
-      }
-      gesture = null;
+    if (!g || g.rfb !== rfb) return;
+    if (!g.moved) {
+      if (Math.hypot(x-g.x,y-g.y) < 7) return;
+      g.moved = true;
+      g.drag = e.timeStamp-g.start >= 300;
+      if (g.drag) rfb._fakeMouseButton(g.x,g.y,true,1);
     }
+    if (g.drag) rfb._handleMouseMove(x,y,false,true);
+    else rfb._sendScroll(g.x,g.y,g.x-x,g.y-y);
+    g.x = x; g.y = y;
   }
   for (const name of ['touchstart','touchmove','touchend','touchcancel'])
     window.addEventListener(name, touch, {capture:true, passive:false});

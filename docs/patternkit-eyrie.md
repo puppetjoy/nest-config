@@ -46,10 +46,15 @@ Settings and encrypted local state live on the profile PVC; leave timeout action
 on Lock. Unlock, provider reauthentication, Workbench login, Studio login and
 explicit tab sharing are separate. Expiry or revocation can require login again.
 
-On phones, tap a field, then **Keyboard**. Swipe to scroll, use two fingers
-to pan or pinch, and choose **Fit** to see the entire desktop. Local zoom and
-keyboard resizing leave the Firefox window intact. When upgrading the pinned
-image, verify the Kasm UI module and touch controls before updating its digest.
+On phones, tap a field and tap the keyboard icon. Tap the same icon once
+to reopen after system dismissal. The remote display has no editable-target
+signal. Swipe to scroll; hold briefly before dragging on a canvas.
+
+Kasm resizes the remote desktop in CSS pixels. Workbench AutoConfig relaxes
+Firefox’s main window minimum so a narrow desktop does not clip a wider page.
+Keyboard occlusion shifts the last tap into view without resizing an extension
+popup. When upgrading the image, verify the pinned Kasm UI, X geometry and
+Firefox `innerWidth` on a disposable profile, not just the displayed canvas.
 
 A fresh or restarted workbench opens a local page with one visible action:
 `Open and share Pattern Kit Studio`. That action creates a nonce in the visible
