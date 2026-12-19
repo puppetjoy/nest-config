@@ -922,6 +922,16 @@ access and retain all returned object UIDs for retirement. The plan does
 not issue credentials or start services. Use a separate production ledger,
 worker keys and account token; set `namespace` to `default` in `renew.json`.
 
+Production `prepare` can omit both `ca` and `token` from the private
+bundle. Kestrel then uses the existing local operator, like COSI, to
+request a 15-minute token for the series account with a UID precondition.
+Pin the account UID in `stage.renew`. The helper checks the endpoint, CA,
+cluster and account, then tests the credential over TLS on tmpfs. Neither
+operator access nor a long-lived bearer token enters the service. This
+requires the operator home and API to be available. On failure inspect
+state before retrying; this does not authorize replay of a consumed series
+or opening a ledger with outstanding attachments.
+
 For a paired production series use `nest::eyrie::production::` with the
 same `nfs_client`, `prepare`, `stage`, `pair`, `nfs_server`, `series`,
 `nfs_service` and `finish` arguments and sequencing described below.

@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
 """Open a pinned ledger and consume one private, digest-bound admission bundle."""
+import base64
 import fcntl
 import hashlib
 import json
@@ -10,6 +11,8 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -17,7 +20,7 @@ SCOPE = sys.argv.pop(1)
 NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
 
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
-from eyrie_api import ApiError
+from eyrie_api import ApiError, StorageAPI
 from eyrie_block import DRIVER, unique
 from eyrie_controller import ledger
 from eyrie_provision import require
@@ -27,6 +30,49 @@ STATE = Path('/var/lib/eyrie-controller')
 CONFIG = Path('/etc/eyrie-controller')
 
 
+HOST = 'control-plane.eyrie'
+CA = '9bae83360f5ce50cae5fde9c19f81310d88e3de7413493d5fdb559a9527f74fa'
+CLUSTER = '70772eca-3281-416b-bf8c-95890553dedc'
+
+
+def operator(*args, body=b''):
+    return subprocess.check_output(['/usr/sbin/runuser', '-u', 'joy', '--', '/usr/sbin/kubectl',
+                                    '--kubeconfig=/nest/home/kubeconfigs/eyrie.conf', '--request-timeout=15s', *args],
+                                   input=body, timeout=25, stderr=subprocess.DEVNULL).strip()
+
+
+def bootstrap(series, pin):
+    require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
+    require(re.fullmatch('[a-f0-9]{32}', series))
+    name = 'roost-production-attach-' + series
+    uid = pin['uid']
+    require(str(uuid.UUID(uid)) == uid)
+    require(pin == dict(namespace='default', name=name, uid=uid, cluster_uid=CLUSTER))
+    require(operator('config', 'view', '--minify', '-o', 'jsonpath={.clusters[0].cluster.server}') == b'https://control-plane.eyrie:6443')
+    ca = base64.b64decode(operator('config', 'view', '--minify', '--flatten', '--raw', '-o',
+                                   'jsonpath={.clusters[0].cluster.certificate-authority-data}'), validate=True)
+    require(hashlib.sha256(ca).hexdigest() == CA)
+    require(operator('get', 'namespace', 'kube-system', '-o', 'jsonpath={.metadata.uid}') == CLUSTER.encode())
+    require(operator('-n', 'default', 'get', 'serviceaccount', name, '-o', 'jsonpath={.metadata.uid}') == uid.encode())
+    request = dict(apiVersion='authentication.k8s.io/v1', kind='TokenRequest', metadata=dict(uid=uid), spec=dict(expirationSeconds=900))
+    reply = operator('create', '--raw=/api/v1/namespaces/default/serviceaccounts/' + name + '/token', '-f', '-', body=json.dumps(request).encode())
+    token = json.loads(reply, object_pairs_hook=unique)['status']['token']
+    require(len(token) <= 4096 and re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', token))
+    payload = token.split('.')[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)), object_pairs_hook=unique)
+    require(claims['sub'] == 'system:serviceaccount:default:' + name)
+    require(claims['kubernetes.io'] == dict(namespace='default', serviceaccount=dict(name=name, uid=uid)))
+    require(time.time() + 800 < claims['exp'] <= time.time() + 930)
+    require(subprocess.check_output(['findmnt', '-nro', 'FSTYPE', '-M', '/run'], timeout=5).strip() == b'tmpfs')
+    with tempfile.TemporaryDirectory(dir='/run') as folder:
+        path = Path(folder)
+        (path / 'ca').write_bytes(ca)
+        (path / 'token').write_bytes(token.encode('ascii'))
+        api = StorageAPI(HOST, 6443, str(path / 'ca'), path / 'token')
+        require(api('/api/v1/namespaces/kube-system')['metadata']['uid'] == CLUSTER)
+    return ca, token.encode('ascii')
+
+
 def run(*args):
     return subprocess.check_output(args, text=True, timeout=30).strip()
 
@@ -34,7 +80,9 @@ def run(*args):
 def decode(raw, digest, series, uid, guid):
     require(hashlib.sha256(raw).hexdigest() == digest)
     data = json.loads(raw, object_pairs_hook=unique)
-    require(set(data) == {'policy', 'stage', 'ca', 'token', 'state_uid', 'state_guid'})
+    fields = {'policy', 'stage', 'state_uid', 'state_guid'}
+    local = SCOPE == 'production' and set(data) == fields
+    require(local or set(data) == fields | {'ca', 'token'})
     require(data['state_uid'] == uid and str(uuid.UUID(uid)) == uid)
     require(data['state_guid'] == guid and re.fullmatch('[1-9][0-9]{0,19}', guid))
     policy, spec = data['policy'], data['stage']
@@ -45,6 +93,10 @@ def decode(raw, digest, series, uid, guid):
     entry.validate()
     require(entry.namespace == NAMESPACE and entry.storage_class == f'roost-{SCOPE}-block' and entry.ext4)
     require(entry.driver == DRIVER and entry.uid == spec['publication']['claim_uid'] and entry.uid not in ('first', uid))
+    if local:
+        require(policy['cluster_uid'] == CLUSTER)
+        ca, token = bootstrap(series, spec['renew'])
+        data.update(ca=ca.decode('ascii'), token=token.decode('ascii'))
     require(data['ca'].startswith('-----BEGIN CERTIFICATE-----') and 'PRIVATE KEY' not in data['ca'])
     require(re.fullmatch('[A-Za-z0-9_.-]+', data['token']))
     return data
