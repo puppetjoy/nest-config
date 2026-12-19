@@ -54,6 +54,8 @@ resources:
             joyride.nest/application: joyride
         spec:
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext: &id006
             fsGroup: 10001
             seccompProfile:
@@ -260,6 +262,8 @@ resources:
             joyride.nest/application: joyride
         spec:
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext: *id006
           imagePullSecrets:
           - name: joyride-pull
@@ -494,6 +498,8 @@ resources:
               automountServiceAccountToken: false
               serviceAccountName: joyride-backup
               restartPolicy: Never
+              nodeSelector:
+                node-role.kubernetes.io/worker: ''
               securityContext:
                 fsGroup: 10001
                 fsGroupChangePolicy: OnRootMismatch
@@ -711,7 +717,7 @@ resources:
     spec:
       accessModes:
       - ReadWriteMany
-      storageClassName: ceph-filesystem
+      storageClassName: roost-production-files
       resources:
         requests:
           storage: 10Gi

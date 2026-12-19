@@ -387,10 +387,10 @@ resources:
     spec:
       accessModes:
       - ReadWriteMany
-      storageClassName: ceph-filesystem
+      storageClassName: roost-production-files
       resources:
         requests:
-          # Existing CephFS claim: retain all history plus 2 GiB staging headroom.
+          # Retain all history plus 2 GiB staging headroom.
           storage: 12Gi
   database:
     apiVersion: postgresql.cnpg.io/v1
@@ -400,9 +400,14 @@ resources:
       namespace: '%{nest::kubernetes::namespace}'
     spec:
       instances: 1
+      affinity:
+        nodeSelector:
+          kubernetes.io/arch: arm64
+          node-role.kubernetes.io/worker: ''
       imageName: ghcr.io/cloudnative-pg/postgresql:17.11
       storage:
-        storageClass: ceph-block
+        storageClass: roost-production-block
+        resizeInUseVolumes: false
         size: 8Gi
       bootstrap:
         initdb:
@@ -441,6 +446,8 @@ resources:
           # Endpoint withdrawal precedes TERM; retain time for 120-second uploads.
           terminationGracePeriodSeconds: 150
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext:
             fsGroup: 10001
             seccompProfile:
@@ -745,6 +752,8 @@ resources:
         spec:
           terminationGracePeriodSeconds: 150
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext:
             fsGroup: 10001
             seccompProfile:
@@ -864,6 +873,8 @@ resources:
         spec:
           terminationGracePeriodSeconds: 150
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext:
             fsGroup: 10001
             seccompProfile:
@@ -1014,6 +1025,8 @@ resources:
         spec:
           terminationGracePeriodSeconds: 150
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext:
             fsGroup: 10001
             seccompProfile:
@@ -1128,6 +1141,8 @@ resources:
         spec:
           terminationGracePeriodSeconds: 150
           automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/worker: ''
           securityContext:
             fsGroup: 10001
             seccompProfile:
