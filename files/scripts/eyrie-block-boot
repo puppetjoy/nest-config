@@ -12,7 +12,7 @@ from pathlib import Path
 
 LIB = Path('/usr/local/lib/eyrie-worker')
 sys.path.insert(0, str(LIB))
-from eyrie_block import DRIVER, load, material, private, require
+from eyrie_block import DRIVER, material, private, require, worker_pins
 
 LIVE = Path('/run/eyrie-publish')
 STORE = Path('/var/lib/eyrie-publish')
@@ -26,8 +26,7 @@ def run(*args):
 
 def check(root, host, saved):
     require(root.lstat().st_dev == root.parent.stat().st_dev)
-    pin = load(root, worker=True)
-    require(pin.pod_uid == 'receipt' and pin.node == host)
+    require(all(pin.pod_uid == 'receipt' and pin.node == host for pin in worker_pins(root)))
     material(root, True)
     require(private(root, 'sessions') == b'until-drain')
     series = private(root, 'production-series')

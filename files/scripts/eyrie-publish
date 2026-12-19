@@ -16,8 +16,8 @@ from pathlib import Path
 
 LIB = Path('/usr/local/lib/eyrie-worker')
 sys.path.insert(0, str(LIB))
-from eyrie_block import DRIVER, Publication, draining, load, material, private, session
-from eyrie_broker import require, serve_ext4
+from eyrie_block import DRIVER, Publication, draining, load, material, private, session, worker_pins
+from eyrie_broker import require, serve_ext4, serve_ext4_series
 from eyrie_frontend import _frontend, exclusive, finish_publication, router
 from eyrie_session import inventory
 
@@ -75,10 +75,11 @@ def register():
 
 
 @contextmanager
-def window(volume, fd, disk):
+def window(volume, fd, disk, siblings=()):
     info = DEVICE.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700)
-    require(not any(DEVICE.iterdir()) and os.path.samestat(os.fstat(fd), os.lstat(disk)))
+    require({path.name for path in DEVICE.iterdir()} <= set(siblings))
+    require(os.path.samestat(os.fstat(fd), os.lstat(disk)))
     path = DEVICE / volume
     os.mknod(path, stat.S_IFBLK | 0o600, os.fstat(fd).st_rdev)
     original = path.lstat()
@@ -143,6 +144,23 @@ def broker(network, expected):
     for path in ('/etc/iscsi', '/var/lib/iscsi'):
         require(Path(path).resolve(strict=True) == Path(path))
         subprocess.run(['mount', '-t', 'tmpfs', '-o', 'mode=0700,size=2M,nodev,nosuid,noexec', 'tmpfs', path], check=True)
+    if isinstance(expected, list):
+        require(worker_pins(INPUT) == expected and len(expected) >= 2)
+        volumes = {pin.volume for pin in expected}
+
+        def expose(grant):
+            return lambda fd, disk: window(grant.volume, fd, disk, volumes - {grant.volume})
+
+        with ExitStack() as sockets:
+            listeners = {}
+            for pin in expected:
+                sock = sockets.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET))
+                sock.bind(str(endpoint_for(pin)))
+                sock.listen(1)
+                listeners[sock] = pin
+            serve_ext4_series(listeners, material(INPUT, True), network, expose, consume,
+                              lambda: os.path.lexists('failed') or draining(INPUT))
+        return
     root, pin = next(item for item in candidates() if item[1] == expected)
     derived = pin.pod_uid == 'receipt'
     key = material(root, derived)
@@ -205,9 +223,83 @@ def choose(stack, pins, route, registrar):
             return pin, child
 
 
+def endpoint_for(pin):
+    return ROOT / ('grant-' + pin.volume + '.sock')
+
+
+def cycles(pins, route, registrar, broker_child):
+    # One frontend owns each backend socket. On failure withdraw admissions,
+    # but let outstanding kubelet unpublishes run before closing the broker.
+    from concurrent.futures import ThreadPoolExecutor
+
+    def stopping():
+        if os.path.lexists('failed') or draining(INPUT):
+            return True
+        require(all(child.poll() is None for child in (route, registrar, broker_child)))
+        return False
+
+    def cycle(pin):
+        try:
+            while not stopping():
+                with _frontend(LIB / 'node', pin, ROOT, routed=True, admitted_pod='receipt') as frontend:
+                    while not stopping():
+                        if select.select([frontend.stdout], [], [], 1)[0]:
+                            require(frontend.poll() is None and pins == worker_pins(INPUT))
+                            pin.route(controller=False)
+                            if stopping():
+                                return
+                            finish_publication(frontend, pin, str(endpoint_for(pin)), readonly=False,
+                                               filesystem='ext4', admitted_pod='receipt')
+                            print('Unpublished', pin.volume, flush=True)
+                            break
+        except BaseException:
+            Path('failed').touch(mode=0o600)
+            raise
+
+    with ThreadPoolExecutor(max_workers=len(pins)) as pool:
+        try:
+            jobs = [pool.submit(cycle, pin) for pin in pins]
+            for job in jobs:
+                job.result()
+        except BaseException:
+            Path('failed').touch(mode=0o600)
+            raise
+    require(draining(INPUT) and not os.path.lexists('failed'))
+
+
+def grouped(stack, pins, route, registrar):
+    endpoints = [endpoint_for(pin) for pin in pins]
+    require(not any(os.path.lexists(path) for path in [*endpoints, 'failed']))
+    with open('/proc/self/ns/net', 'rb') as net:
+        fd = net.fileno()
+        args = ['unshare', '--mount', '--net', '--fork', '--kill-child', '--propagation', 'private',
+                LIB / 'eyrie-publish', str(fd), json.dumps([asdict(pin) for pin in pins])]
+        child = stack.enter_context(subprocess.Popen(args, pass_fds=(fd,), stdin=subprocess.DEVNULL))
+        stack.callback(child.kill)
+    for _ in range(100):
+        require(child.poll() is None)
+        if all(path.exists() for path in endpoints):
+            break
+        time.sleep(.1)
+    identities = {path: owned(path) for path in endpoints}
+    print('Registered', pins[0].node, *(p.volume for p in pins), flush=True)
+    try:
+        cycles(pins, route, registrar, child)
+    finally:
+        require(child.wait(timeout=30) == 0)
+    inventory([])
+    require(not any(DEVICE.iterdir()))
+    for path, identity in identities.items():
+        require(os.path.samestat(identity, owned(path)))
+        path.unlink()
+
+
 def run():
     retained()
-    pins = [pin for _, pin in candidates()]
+    pins = worker_pins(INPUT)
+    multiple = len(pins) > 1
+    if not multiple:
+        pins = [pin for _, pin in candidates()]
     for pin in pins:
         pin.route(controller=False)
     with exclusive(), ExitStack() as stack:
@@ -224,6 +316,8 @@ def run():
             require(not os.path.lexists(INPUT / 'started'))
         route = stack.enter_context(router(LIB / 'node', pins, host=True))
         registrar = stack.enter_context(register())
+        if multiple:
+            return grouped(stack, pins, route, registrar)
         for _ in itertools.count() if count is None else range(count):
             require(pins == [pin for _, pin in candidates()] and sessions(pins) == count)
             require(not any(DEVICE.iterdir()) and not os.path.lexists('grant.sock'))
@@ -275,6 +369,7 @@ if __name__ == '__main__':
         if len(sys.argv) == 1:
             run()
         else:
-            broker(int(sys.argv[1]), Publication(**json.loads(sys.argv[2])))
+            data = json.loads(sys.argv[2])
+            broker(int(sys.argv[1]), [Publication(**row) for row in data] if isinstance(data, list) else Publication(**data))
     except Exception as error:
         raise SystemExit(type(error).__name__) from None
