@@ -4,7 +4,7 @@ service_name: flight-deck
 flight_deck_board: agent-requests
 flight_deck_environment: Production
 flight_deck_ref_name: main
-flight_deck_source_revision: c21e324d34f17923fde842af1c088ebe24d7dc8c
+flight_deck_source_revision: aea1af438d1db7189bbb9161fe611c564f5967f9
 flight_deck_board_snapshots: '1'
 flight_deck_node_selector:
   kubernetes.io/hostname: owl
@@ -21,6 +21,9 @@ flight_deck_board_mounts:
     readOnly: true
   - name: worker-logs
     mountPath: /home/joy/.hermes/kanban/boards/agent-requests/logs
+    readOnly: true
+  - name: task-attachments
+    mountPath: /home/joy/.hermes/kanban/boards/agent-requests/attachments
     readOnly: true
   - name: wizard-executions
     mountPath: /home/joy/.hermes/kanban/boards/agent-requests/wizard-executions
@@ -54,6 +57,10 @@ flight_deck_board_volumes:
   - name: worker-logs
     hostPath:
       path: /home/joy/.hermes/kanban/boards/agent-requests/logs
+      type: Directory
+  - name: task-attachments
+    hostPath:
+      path: /home/joy/.hermes/kanban/boards/agent-requests/attachments
       type: Directory
   - name: wizard-executions
     hostPath:
