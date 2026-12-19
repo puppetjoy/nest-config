@@ -314,7 +314,7 @@ def run():
             (INPUT / 'started').touch(mode=0o600, exist_ok=False)
         else:
             require(not os.path.lexists(INPUT / 'started'))
-        route = stack.enter_context(router(LIB / 'node', pins, host=True))
+        route = stack.enter_context(router(LIB / 'node', pins, host=True, grouped=multiple))
         registrar = stack.enter_context(register())
         if multiple:
             return grouped(stack, pins, route, registrar)
