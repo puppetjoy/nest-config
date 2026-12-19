@@ -6,15 +6,20 @@ class nest::service::registry (
     $admin_salt = fqdn_rand_string(22, undef, "${nest::kubernetes::service_name}-admin")
     $admin_password_hash = pw_hash($admin_password, 'bcrypt', "05\$${admin_salt}")
 
-    if $nest::kubernetes::namespace == 'test' and $nest::kubernetes::service == 'registry' {
-      # The COSI controller owns the credential in its isolated namespace.
-      $credential = generate('/bin/sh', '-c', 'kubectl get secret -n roost-s3-test registry -o json').parsejson
+    if $nest::kubernetes::namespace in ['default', 'test'] and $nest::kubernetes::service == 'registry' {
+      # Each environment has an independent controller, bucket and TLS endpoint.
+      $production = $nest::kubernetes::namespace == 'default'
+      $scope = $production ? { true => 'roost-s3-production', false => 'roost-s3-test' }
+      $bucket = $production ? {
+        true  => 'bucket-24e88c70-6d75-47cd-85be-29af6a53b0a7',
+        false => 'bucket-73089f27-1550-4bff-863b-0d3fdb4df7f0',
+      }
+      $endpoint = $production ? { true => 'https://172.22.4.3:19443', false => 'https://172.22.4.3:18443' }
+      $credential = generate('/bin/sh', '-c', "kubectl get secret -n ${scope} registry -o json").parsejson
       $info = base64('decode', $credential['data']['BucketInfo']).parsejson['spec']
       $s3 = $info['secretS3']
-      # Fail closed if a replacement claim points at a different bucket.
-      if $info['bucketName'] != 'bucket-73089f27-1550-4bff-863b-0d3fdb4df7f0' or
-          $s3['endpoint'] != 'https://172.22.4.3:18443' or !$s3['accessKeyID'] or !$s3['accessSecretKey'] {
-        fail('Invalid TEST registry BucketInfo')
+      if $info['bucketName'] != $bucket or $s3['endpoint'] != $endpoint or !$s3['accessKeyID'] or !$s3['accessSecretKey'] {
+        fail('Invalid registry BucketInfo')
       }
       $bucket_config = {
         'AWS_ACCESS_KEY_ID'     => $s3['accessKeyID'],
