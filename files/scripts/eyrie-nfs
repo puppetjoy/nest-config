@@ -89,7 +89,8 @@ def file_entries(entries, settings):
     for record in records:
         share = Admission(environment=environment, **record)
         share.validate()
-        require(share.namespace == namespace and share.storage_class == f'roost-{environment}-files')
+        require(share.namespace in ({block.namespace for block in entries} if key == 'production_files' else {namespace})
+                and share.storage_class == f'roost-{environment}-files')
         require(share.driver == 'nfs.csi.k8s.io' and share.server == 'kestrel.nest' and share.wired_integrity is True)
         require(share.uid != 'first')
         shares.append(share)

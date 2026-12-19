@@ -33,7 +33,11 @@ def run(*args):
 
 
 def settings(guid, claim, uid, ceiling):
-    share = dict(driver='nfs.csi.k8s.io', storage_class=f'roost-{SCOPE}-files', namespace=NAMESPACE, claim=claim,
+    namespace = NAMESPACE
+    if '/' in claim:
+        namespace, claim = claim.split('/', 1)
+        require(SCOPE == 'production' and namespace in ('joyride', 'test') and '/' not in claim)
+    share = dict(driver='nfs.csi.k8s.io', storage_class=f'roost-{SCOPE}-files', namespace=namespace, claim=claim,
                  uid=uid, ceiling_mib=int(ceiling), server='kestrel.nest', wired_integrity=True)
     entry = Admission(environment=SCOPE, **share)
     entry.validate()
@@ -60,7 +64,8 @@ def generation(series, state_uid, guid, claim, uid, pv, storage_class, ceiling, 
         bindings.append((owner, volume))
         records.append(config[SCOPE + '_file'])
     require(all(str(uuid.UUID(pin)) == pin for pin in pins))
-    require(len({entry.claim for entry in entries}) == len(entries))
+    require(entries[0].namespace == NAMESPACE)
+    require(len({(entry.namespace, entry.claim) for entry in entries}) == len(entries))
     if additional:
         del config['production_file']
         config['production_files'] = records
@@ -89,6 +94,7 @@ def manage(action, series, state_uid, guid, claim, uid, pv, storage_class, ceili
     require(spec['series'] == series and CONFIG.samefile(spec['cfg']))
     policy = json.loads(private(CONFIG, 'policy.json'), object_pairs_hook=unique)
     members = controller_members(policy, spec, SCOPE)
+    require({entry.namespace for entry in entries} <= {block.namespace for block, _ in members})
     for block, _ in members:
         require(block.uid not in pins and all((block.namespace, block.claim) != (item.namespace, item.claim) for item in entries))
     for path, inode in ((KDC, 2), (STATE / 'recovery', 3)):
