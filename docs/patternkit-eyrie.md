@@ -26,18 +26,25 @@ second Pattern Kit-specific user or group allowlist.
 `https://patternkit-workbench.eyrie` is a supplementary persistent Firefox/Kasm
 workbench. It has its own Deployment, PVC, browser profile, OAuth session, bridge
 state, labels, and Service. It does not mount or reuse the `browser.eyrie` PVC,
-Bitwarden policy, tabs, cookies, CDP ingress, or secure-browser transient target
-file. A dedicated hostname-aware CONNECT proxy permits the workbench browser to
-reach only `patternkit.eyrie` and the GitLab OAuth origin. Kubernetes egress
-policy permits the browser pod to reach only DNS and that proxy, so the shared
-compute ingress VIP cannot be used to bypass the hostname boundary and attach to
-`browser.eyrie`.
+tabs, cookies, CDP ingress, or secure-browser transient target file. The ordinary
+proxy still permits only `patternkit.eyrie` and the GitLab OAuth origin. Egress
+is restricted to DNS, that proxy and a dedicated TLS CONNECT service. The latter
+accepts only the Workbench pod, a separate route capability and the exact vault
+authority on port 443. It never terminates the inner TLS session. Update its
+NetworkPolicy with the gateway addresses if the vault moves.
 
-The desktop requires the configured numeric GitLab owner ID. Neither service
-credential grants a desktop session. Studio access, Workbench login, and the
-explicit share are separate. The persistent profile does not grant vault
-connectivity: CONNECT has no authenticated extension identity. Do not add a
-vault hostname to the browser allowlist or rely on an Origin header.
+The desktop requires the configured GitLab owner ID. Workbench alone appends
+trusted JavaScript to Firefox AutoConfig (not sandboxed preference code). It
+selects the isolated proxy only for direct requests from the active signed
+Bitwarden extension, checking both Firefox principals, not headers. Other
+extensions are blocked. The pinned browser image supplies the same signed XPI
+as the secure browser. Do not widen the ordinary proxy or enable system access
+on the automation listener. Recheck the filter in disposable Firefox on upgrades.
+
+In the extension choose self-hosted `https://vault.thesatelliteoflove.net`.
+Settings and encrypted local state live on the profile PVC; leave timeout action
+on Lock. Unlock, provider reauthentication, Workbench login, Studio login and
+explicit tab sharing are separate. Expiry or revocation can require login again.
 
 On phones, tap a field, then **Keyboard**. Swipe to scroll, use two fingers
 to pan or pinch, and choose **Fit** to see the entire desktop. Local zoom and

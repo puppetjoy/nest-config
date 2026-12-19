@@ -17,6 +17,12 @@ class nest::service::patternkit (
     $smoke_token_unwrapped = $smoke_token.unwrap
     $agent_token_unwrapped = $agent_token.unwrap
     $studio_bridge_token_unwrapped = $studio_bridge_token.unwrap
+    $vault_policy_base64 = base64('encode', file('nest/app/patternkit/workbench_vault.js'))
+    $vault_route_base64 = base64('encode', file('nest/app/patternkit/vault_route.py'))
+    $vault_policy_checksum = sha256($vault_policy_base64)
+    $vault_route_checksum = sha256($vault_route_base64)
+    # Domain-separated capability; never give the route a Studio credential.
+    $vault_route_key = sha256("patternkit/vault-route/v1:${studio_bridge_token_unwrapped}")
 
     notice('Pattern Kit Studio and its isolated workbench are managed by KubeCM')
   }
