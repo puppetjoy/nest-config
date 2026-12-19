@@ -41,13 +41,16 @@ def operator(*args, body=b''):
                                    input=body, timeout=25, stderr=subprocess.DEVNULL).strip()
 
 
-def bootstrap(series, pin):
+def bootstrap(series, pin, receipt=None):
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
     require(re.fullmatch('[a-f0-9]{32}', series))
     name = 'roost-production-attach-' + series
     uid = pin['uid']
     require(str(uuid.UUID(uid)) == uid)
     require(pin == dict(namespace='default', name=name, uid=uid, cluster_uid=CLUSTER))
+    if receipt is not None:
+        from eyrie_bootstrap import identity, load
+        return load(identity(series, uid, receipt))
     require(operator('config', 'view', '--minify', '-o', 'jsonpath={.clusters[0].cluster.server}') == b'https://control-plane.eyrie:6443')
     ca = base64.b64decode(operator('config', 'view', '--minify', '--flatten', '--raw', '-o',
                                    'jsonpath={.clusters[0].cluster.certificate-authority-data}'), validate=True)
@@ -81,7 +84,10 @@ def decode(raw, digest, series, uid, guid):
     require(hashlib.sha256(raw).hexdigest() == digest)
     data = json.loads(raw, object_pairs_hook=unique)
     fields = {'policy', 'stage', 'state_uid', 'state_guid'}
-    local = SCOPE == 'production' and set(data) == fields
+    retained = SCOPE == 'production' and set(data) == fields | {'bootstrap_receipt'}
+    if retained:
+        require(type(data['bootstrap_receipt']) is str and data['bootstrap_receipt'])
+    local = retained or (SCOPE == 'production' and set(data) == fields)
     require(local or set(data) == fields | {'ca', 'token'})
     require(data['state_uid'] == uid and str(uuid.UUID(uid)) == uid)
     require(data['state_guid'] == guid and re.fullmatch('[1-9][0-9]{0,19}', guid))
@@ -95,7 +101,7 @@ def decode(raw, digest, series, uid, guid):
     require(entry.driver == DRIVER and entry.uid == spec['publication']['claim_uid'] and entry.uid not in ('first', uid))
     if local:
         require(policy['cluster_uid'] == CLUSTER)
-        ca, token = bootstrap(series, spec['renew'])
+        ca, token = bootstrap(series, spec['renew'], data.get('bootstrap_receipt'))
         data.update(ca=ca.decode('ascii'), token=token.decode('ascii'))
     require(data['ca'].startswith('-----BEGIN CERTIFICATE-----') and 'PRIVATE KEY' not in data['ca'])
     require(re.fullmatch('[A-Za-z0-9_.-]+', data['token']))
@@ -129,6 +135,16 @@ def check_access():
                 raise
 
 
+def vacant(path):
+    # The bind and ledger mounts vanish on reboot, not their mountpoints.
+    if os.path.lexists(path):
+        info = path.lstat()
+        require(info.st_mode == stat.S_IFDIR | 0o700 and info.st_uid == info.st_gid == 0)
+        require(info.st_dev == path.parent.stat().st_dev and not path.is_mount())
+        require(run('findmnt', '-nro', 'TARGET', '-T', path) != str(path))
+        require(not any(path.iterdir()))
+
+
 def prepare(series, digest, uid, guid):
     from eyrie_lio import lio
 
@@ -141,7 +157,12 @@ def prepare(series, digest, uid, guid):
     require(info.st_uid == 0 and 0 < info.st_size <= 65536)
     data = decode(bundle.read_bytes(), digest, series, uid, guid)
     bundle.unlink()
-    require(not any(os.path.lexists(p) for p in (STATE, CONFIG, '/run/eyrie-attach')))
+    require(not os.path.lexists('/run/eyrie-attach'))
+    for path in (STATE, CONFIG):
+        if 'bootstrap_receipt' in data:
+            vacant(path)
+        else:
+            require(not os.path.lexists(path))
     for key, value in [('ActiveState', 'inactive'), ('UnitFileState', 'static'), ('DropInPaths', ''),
                        ('NeedDaemonReload', 'no'), ('FragmentPath', '/etc/systemd/system/eyrie-attach.service')]:
         require(run('systemctl', 'show', '-p', key, '--value', 'eyrie-attach.service') == value)
@@ -151,7 +172,9 @@ def prepare(series, digest, uid, guid):
     require(run('zpool', 'list', '-Ho', 'health', 'roost') == 'ONLINE')
     run('/usr/local/sbin/eyrie-allocate', 'verify', SCOPE, 'block', uid, '134217728', guid)
     require(run('zfs', 'get', '-H', '-o', 'value', 'mounted', dataset) == 'no')
-    STATE.mkdir(mode=0o700)
+    if not os.path.lexists(STATE):
+        STATE.mkdir(mode=0o700)
+    vacant(STATE)
     run('mount', '-t', 'zfs', '-o', 'nodev,nosuid,noexec', dataset, STATE)
     require(run('findmnt', '-nro', 'SOURCE', '-M', STATE) == dataset)
     require(run('zfs', 'get', '-Hp', '-o', 'value', 'guid', dataset) == guid)
@@ -162,7 +185,9 @@ def prepare(series, digest, uid, guid):
         require(not db.execute('SELECT 1 FROM attachments').fetchone())
     cfg = Path(run('mktemp', '-d', '/run/roost-config.XXXXXXXX'))
     require(re.fullmatch('/run/roost-config[.][A-Za-z0-9]{8}', str(cfg)))
-    CONFIG.mkdir(mode=0o700)
+    if not os.path.lexists(CONFIG):
+        CONFIG.mkdir(mode=0o700)
+    vacant(CONFIG)
     run('mount', '--bind', cfg, CONFIG)
     require(CONFIG.samefile(cfg))
     configure(cfg, data)
