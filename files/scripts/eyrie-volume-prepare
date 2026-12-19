@@ -145,18 +145,36 @@ def vacant(path):
         require(not any(path.iterdir()))
 
 
-def prepare(series, digest, uid, guid):
+def wait_api():
+    # Wait for the API listener. Never replay a TokenRequest after a lost reply.
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            with socket.create_connection((HOST, 6443), timeout=5):
+                return
+        except (ConnectionError, TimeoutError, socket.gaierror):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(3)
+
+
+def prepare(series, digest, uid, guid, *, cold=None):
     from eyrie_lio import lio
 
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
     require(re.fullmatch('[a-f0-9]{32}', series) and Path('/proc/self/ns/mnt').samefile('/proc/1/ns/mnt'))
     require(run('findmnt', '-nro', 'FSTYPE', '-T', '/run') == 'tmpfs')
-    bundle = Path('/run/roost-input-' + series)
-    info = bundle.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
-    require(info.st_uid == 0 and 0 < info.st_size <= 65536)
-    data = decode(bundle.read_bytes(), digest, series, uid, guid)
-    bundle.unlink()
+    if cold is not None:
+        require(SCOPE == 'production' and json.loads(cold, object_pairs_hook=unique)['bootstrap_receipt'])
+        wait_api()
+        data = decode(cold, digest, series, uid, guid)
+    else:
+        bundle = Path('/run/roost-input-' + series)
+        info = bundle.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+        require(info.st_uid == 0 and 0 < info.st_size <= 65536)
+        data = decode(bundle.read_bytes(), digest, series, uid, guid)
+        bundle.unlink()
     require(not os.path.lexists('/run/eyrie-attach'))
     for path in (STATE, CONFIG):
         if 'bootstrap_receipt' in data:
@@ -181,8 +199,9 @@ def prepare(series, digest, uid, guid):
     for path, mode in [(STATE, stat.S_IFDIR | 0o700), (STATE / 'claims.db', stat.S_IFREG | 0o600)]:
         item = path.lstat()
         require(item.st_uid == item.st_gid == 0 and item.st_mode == mode)
-    with ledger(STATE) as db:
-        require(not db.execute('SELECT 1 FROM attachments').fetchone())
+    if cold is None:
+        with ledger(STATE) as db:
+            require(not db.execute('SELECT 1 FROM attachments').fetchone())
     cfg = Path(run('mktemp', '-d', '/run/roost-config.XXXXXXXX'))
     require(re.fullmatch('/run/roost-config[.][A-Za-z0-9]{8}', str(cfg)))
     if not os.path.lexists(CONFIG):
@@ -192,7 +211,8 @@ def prepare(series, digest, uid, guid):
     require(CONFIG.samefile(cfg))
     configure(cfg, data)
     check_access()
-    print('ledger-empty')
+    if cold is None:
+        print('ledger-empty')
 
 
 if __name__ == '__main__':

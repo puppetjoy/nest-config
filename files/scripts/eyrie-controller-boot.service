@@ -1,0 +1,17 @@
+[Unit]
+Description=Restore the enrolled Eyrie block controller after a cold boot
+Requires=eyrie-storage.service
+Wants=network-online.target
+After=eyrie-storage.service network-online.target
+ConditionPathExists=/srv/eyrie/keys/controller/production-series
+ConditionPathExists=!/srv/eyrie/keys/controller/disabled
+
+[Service]
+Type=oneshot
+UMask=0077
+LimitCORE=0
+TimeoutStartSec=10min
+ExecStart=/usr/local/sbin/eyrie-volume-stage production restore
+
+[Install]
+WantedBy=multi-user.target
