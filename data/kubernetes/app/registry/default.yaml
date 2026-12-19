@@ -1,0 +1,68 @@
+---
+resources:
+  registry-s3-trust:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: registry-s3-trust
+      namespace: default
+    data:
+      roost.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBqDCCAU6gAwIBAgIUYKKURZxHdacRfVge2iPvfX2MkaswCgYIKoZIzj0EAwIw
+        HjEcMBoGA1UEAwwTcm9vc3QtczMtcHJvZHVjdGlvbjAeFw0yNjEyMTgyMzE4NTla
+        Fw0yNzEyMTgyMzE4NTlaMB4xHDAaBgNVBAMME3Jvb3N0LXMzLXByb2R1Y3Rpb24w
+        WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATgV+Qh3IfFV0menhURLtGNXcRWh68U
+        jMQFyJI1p60QCKMuU7OSCSXDSpLrc8QlYio1n96S3IZot5q9A58Cc7s9o2owaDAd
+        BgNVHQ4EFgQUtv0lbjusWQe6hbTYPrxFHyRNGNgwHwYDVR0jBBgwFoAUtv0lbjus
+        WQe6hbTYPrxFHyRNGNgwDwYDVR0TAQH/BAUwAwEB/zAVBgNVHREEDjAMhwSsFgQD
+        hwR/AAABMAoGCCqGSM49BAMCA0gAMEUCICINNIrJrBTUcOChvMakAYyhj8uexNg6
+        bIOscAMRNLDeAiEAraQQUtJhvrN9wjhe0QnOfqGNt0zRBB+jRE93XDDP7NA=
+        -----END CERTIFICATE-----
+
+values:
+  config:
+    storage:
+      maintenance:
+        uploadpurging:
+          enabled: false
+      redirect:
+        disable: true
+      s3:
+        secure: true
+        region: us-east-1
+        forcepathstyle: true
+        v4auth: true
+
+patches:
+  40-registry-s3:
+    patch:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: registry
+      spec:
+        template:
+          spec: &s3_client
+            volumes:
+              - name: s3-trust
+                configMap:
+                  name: registry-s3-trust
+            containers:
+              - name: registry
+                volumeMounts:
+                  - name: s3-trust
+                    mountPath: /etc/ssl/certs/roost.crt
+                    subPath: roost.crt
+                    readOnly: true
+  40-gc-s3:
+    patch:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: registry-garbage-collect
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec: *s3_client
