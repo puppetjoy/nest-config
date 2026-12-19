@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 
 sys.dont_write_bytecode = True
@@ -280,7 +281,7 @@ class PatternKitSessionPluginTest(unittest.TestCase):
         previous_profile = os.environ.get("HERMES_PROFILE")
         previous_socket = PLUGIN.BROKER_SOCKET
         previous_agent_token = BRIDGE.AGENT_TOKEN
-        previous_bidi = BRIDGE._Bidi
+        browser = patch.object(BRIDGE, "_browser_session", FakeBidi)
         previous_contexts = BRIDGE._browser_contexts
         previous_broker = (BROKER.TOKEN, BROKER.LOCAL_PORT, BROKER._peer_is_star_gateway)
         bridge_server = BRIDGE.ThreadingHTTPServer(("127.0.0.1", 0), BRIDGE.Handler)
@@ -295,7 +296,7 @@ class PatternKitSessionPluginTest(unittest.TestCase):
             PLUGIN._bridge_request = real_request
             os.environ["HERMES_PROFILE"] = "star"
             BRIDGE.__dict__["AGENT_TOKEN"] = "dedicated-agent-token"
-            BRIDGE._Bidi = FakeBidi
+            browser.start()
             BRIDGE._browser_contexts = lambda _bidi=None: [
                 {"id": "private-context", "url": "https://patternkit.eyrie/?session=atelier", "title": "Pattern Kit"},
             ]
@@ -314,7 +315,7 @@ class PatternKitSessionPluginTest(unittest.TestCase):
                 PLUGIN.BROKER_SOCKET = previous_socket
                 PLUGIN._bridge_request = previous_request
                 BRIDGE.__dict__["AGENT_TOKEN"] = previous_agent_token
-                BRIDGE._Bidi = previous_bidi
+                browser.stop()
                 BRIDGE._browser_contexts = previous_contexts
                 BROKER.TOKEN, BROKER.LOCAL_PORT, BROKER._peer_is_star_gateway = previous_broker
                 if previous_profile is None:

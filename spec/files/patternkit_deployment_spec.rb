@@ -53,9 +53,9 @@ RSpec.describe 'Pattern Kit Eyrie deployment assets' do
     bridge = File.read(File.join(repo_root, 'files/app/patternkit/workbench_bridge.py'))
 
     expect(bridge).to include('browser_start_identity')
-    expect(bridge).to include('getactivewindow')
+    expect(bridge).to include('getwindowfocus')
     expect(bridge).to include('len(matches) != 1')
-    expect(bridge).to include('active_url.hostname != "127.0.0.1"')
+    expect(bridge).to include('active_context["url"] != f"http://127.0.0.1:{PORT}/"')
     expect(bridge).to include('"target_id": active_context["id"]')
     expect(bridge).to include('"selected_context": state.get("target_id")')
     expect(bridge).to include('len(active_bindings) == 1')
