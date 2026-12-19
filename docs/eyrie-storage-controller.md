@@ -1097,6 +1097,19 @@ never restart a series or withdraw service from a hard mount to retry.
 
 ## Recovery
 
+A cold start with the original production ledger is distinct from a restore.
+Only a freshly staged independent series with `cold-start` set to the current
+kernel boot ID can resume an outstanding writer. The attacher requires empty
+LIO, a different recorded boot, an unfenced reservation, the same node and
+claim, a live protected attachment and the receipt independently derived from
+its UID, the original pod UID and the retained peer key. It reserves the node
+before scheduling other slots. Under the exclusive verified backstore lock it
+commits the new boot ID before enabling access. It does not change attachment
+status or release the finalizer to make recovery possible. A replacement pod,
+missing witness, ambiguous grant or deletion needs separate reconciliation;
+never synthesize a witness, remove a finalizer or replay a consumed series.
+This path is not for restoring snapshots or moving a writer to another node.
+
 Stop reconciliation and fence surviving target sessions before restoring.
 Keep `claims.db` with the matching configuration, ZFS identity inventory and
 cluster recovery set. Take SQLite backups with its backup API or while stopped

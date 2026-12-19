@@ -64,7 +64,7 @@ def boot_id():
 
 
 @contextmanager
-def serve_attachment(directory, api, environment, storage_class, ticket, enable, fence):
+def serve_attachment(directory, api, environment, storage_class, ticket, enable, fence, *, previous_boot=None):
     """Reserve the published allocation before the first possible backend effect.
 
     Caller pins cluster and node and holds the backend lease. Never hold
@@ -72,9 +72,24 @@ def serve_attachment(directory, api, environment, storage_class, ticket, enable,
     """
     with ledger(directory) as db:
         identity = binding(db, ticket, environment, storage_class)
-        with db:
-            db.execute('INSERT INTO attachments VALUES (?,?,?,0)', (ticket.guid, ticket.claim_uid, identity))
-            db.execute('INSERT INTO attachment_boot VALUES (?,?)', (identity, boot_id()))
+        if previous_boot is not None:
+            # Caller holds attacher.lock and the freshly verified exclusive
+            # backstore. Continue only the original published session, never
+            # a pending, deleting, already fenced or pre-witness reservation.
+            require((environment, storage_class, ticket.namespace) == ('production', 'roost-production-block', 'default'))
+            require(ticket.ext4 and ticket.receipt is not None and str(uuid.UUID(previous_boot)) == previous_boot)
+            current = boot_id()
+            require(previous_boot != current)
+            ticket._protected(api, False, True)
+            with db:
+                result = db.execute('UPDATE attachment_boot SET boot=? WHERE identity=? AND boot=? AND EXISTS '
+                                    '(SELECT 1 FROM attachments WHERE identity=? AND guid=? AND claim=? AND fenced=0)',
+                                    (current, identity, previous_boot, identity, ticket.guid, ticket.claim_uid))
+                require(result.rowcount == 1)
+        else:
+            with db:
+                db.execute('INSERT INTO attachments VALUES (?,?,?,0)', (ticket.guid, ticket.claim_uid, identity))
+                db.execute('INSERT INTO attachment_boot VALUES (?,?)', (identity, boot_id()))
 
     def confirm(pin):
         require(pin is ticket and fence(pin) == ticket.uid)
@@ -84,8 +99,19 @@ def serve_attachment(directory, api, environment, storage_class, ticket, enable,
             require(result.rowcount == 1)
         return ticket.uid
 
-    with ticket.serve(api, enable, confirm):
-        yield
+    if previous_boot is None:
+        with ticket.serve(api, enable, confirm):
+            yield
+    else:
+        try:
+            ticket._protected(api, False, True)
+            require(enable(ticket) == ticket.uid)
+            ticket._protected(api, False, True)
+            yield
+            ticket._protected(api, True, True)
+        finally:
+            confirm(ticket)
+        ticket.release(api, ticket.uid)
     with ledger(directory) as db:
         forget(db, ticket, identity)
 

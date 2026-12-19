@@ -21,7 +21,7 @@ sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError, StorageAPI
 from eyrie_attachment import Attachment
 from eyrie_block import DRIVER, PEERS, Publication, draining, material, private, session, unique
-from eyrie_controller import binding, ledger, serve_attachment
+from eyrie_controller import binding, boot_id, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
 
@@ -113,7 +113,7 @@ def resolve(api, directory, entry, deadline):
     return pin
 
 
-def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha256=None):
+def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha256=None, recovering=False):
     """Require the original pending consumer and a live, single-slot registration."""
     entry.validate()
     pin.validate()
@@ -139,7 +139,7 @@ def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha
     if pod_sha256 is not None:
         require(pod_digest(obj) == pod_sha256)
     require(obj['metadata']['namespace'] == entry.namespace and obj['spec']['nodeName'] == pin.node)
-    require(obj['status']['phase'] == 'Pending')
+    require(obj['status']['phase'] in (('Pending', 'Running') if recovering else ('Pending',)))
     require([v['persistentVolumeClaim']['claimName'] for v in obj['spec']['volumes']
              if 'persistentVolumeClaim' in v] == [entry.claim])
     csi = named(storage + 'csinodes/', pin.node, csinode_uid)
@@ -205,7 +205,7 @@ def deleting(api, ticket):
 
 
 @contextmanager
-def publication(api, state, runtime, entry, pin):
+def publication(api, state, runtime, entry, pin, recovery=None):
     from eyrie_lio import backstore, serve_writer, target
 
     expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
@@ -219,8 +219,14 @@ def publication(api, state, runtime, entry, pin):
     else:
         derived = os.path.lexists(runtime / 'peer')
         key = material(runtime, derived)
-    registered = partial(consumer, api, pin, entry, **expected)
-    uid = pending(api, pin, registered)
+    registered = partial(consumer, api, pin, entry, recovering=recovery is not None, **expected)
+    previous = None
+    if recovery is None:
+        uid = pending(api, pin, registered)
+    else:
+        original_ticket, previous = recovery
+        require(derived and original_ticket.node == pin.node and registered())
+        uid = original_ticket.uid
     grant, secret = session(pin, key, uid) if derived else pin.grant(key)
     del key
     ticket, credentials = ticket_for(pin, grant, secret, entry, uid)
@@ -228,17 +234,23 @@ def publication(api, state, runtime, entry, pin):
     require(not storage_class['metadata'].get('deletionTimestamp'))
     require(storage_class['metadata']['uid'] == private(runtime, 'class').decode('ascii'))
     require(storage_class['provisioner'] == DRIVER and storage_class['reclaimPolicy'] == 'Retain')
-    ticket._inspect(api, False, False)
+    if recovery is None:
+        ticket._inspect(api, False, False)
+    else:
+        require(replace(ticket, receipt=None) == original_ticket)
+        # Receipt is derived from the retained peer, pod and attachment UIDs.
+        ticket._protected(api, False, True)
     with ledger(state) as db:
         binding(db, ticket, entry.environment, entry.storage_class)
-        require(not db.execute('SELECT 1 FROM attachments WHERE guid=? OR claim=?',
-                               (pin.guid, pin.claim_uid)).fetchone())
+        if recovery is None:
+            require(not db.execute('SELECT 1 FROM attachments WHERE guid=? OR claim=?',
+                                   (pin.guid, pin.claim_uid)).fetchone())
     # Require fresh admission before any retry, including after a crash.
     (runtime / ('consumer.json' if derived else 'pair')).unlink()
 
     def lifecycle(enable, fence):
         require(registered())
-        return serve_attachment(state, api, entry.environment, entry.storage_class, ticket, enable, fence)
+        return serve_attachment(state, api, entry.environment, entry.storage_class, ticket, enable, fence, previous_boot=previous)
 
     with backstore(entry.environment, entry.uid, pin.guid, grant.size, ext4=True) as storage:
         with target(grant.target, storage) as writer:
@@ -350,7 +362,7 @@ def rearm(api, jobs, templates):
             stream.write(raw)
 
 
-def independent_slot(api, state, runtime, directory, entry, template, count, occupied, seen, failed, idle_seconds):
+def independent_slot(api, state, runtime, directory, entry, template, count, occupied, seen, failed, idle_seconds, recovery=None):
     raw = private(directory, 'consumer.json')
     expected = json.loads(raw, object_pairs_hook=unique)
     workers, _ = candidates(directory, expected)
@@ -392,6 +404,9 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
             node = obj['spec'].get('nodeName')
             if node:
                 require(node in workers)
+                if recovery is not None:
+                    require(node == recovery[0].node)
+                    break
                 if node not in occupied:
                     break
             yield
@@ -400,7 +415,8 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
         pin.route(controller=True)
         seen.add(uid)
         occupied.add(node)
-        with publication(api, state, directory, entry, pin) as (ticket, writer):
+        with publication(api, state, directory, entry, pin, recovery) as (ticket, writer):
+            recovery = None
             while not (deleting(api, ticket) and writer.disconnected()):
                 yield
         occupied.remove(node)
@@ -486,7 +502,27 @@ def renewal(config, runtime, api, entries):
     return tick
 
 
-def independent(api, state, runtime, entries, count, tick=None):
+def cold_sessions(state, entries, lio):
+    root = lio.RTSRoot()
+    require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
+    allowed = {entry.uid: entry for entry in entries}
+    sessions, nodes = {}, set()
+    with ledger(state) as db:
+        for claim, guid, identity, fenced, previous in db.execute(
+                'SELECT claim,guid,a.identity,fenced,boot FROM attachments a LEFT JOIN attachment_boot b ON a.identity=b.identity'):
+            entry = allowed[claim]
+            require(entry.environment == 'production' and entry.namespace == 'default')
+            require(not fenced and previous and str(uuid.UUID(previous)) == previous != boot_id())
+            ticket = Attachment(**json.loads(identity, object_pairs_hook=unique))
+            require(ticket.claim_uid == claim and ticket.guid == guid and ticket.node in PEERS and ticket.node not in nodes)
+            require(ticket.ext4 and ticket.receipt is None and ticket.claim == entry.claim and ticket.driver == DRIVER)
+            require(binding(db, ticket, entry.environment, entry.storage_class) == identity)
+            sessions[claim] = (ticket, previous)
+            nodes.add(ticket.node)
+    return sessions
+
+
+def independent(api, state, runtime, entries, count, tick=None, *, recoveries=None):
     # A single thread owns configfs. Stop new admissions after an error,
     # but continue servicing already published writers until normal release.
     idle_seconds = 180
@@ -506,6 +542,8 @@ def independent(api, state, runtime, entries, count, tick=None):
     require(len({(entry.namespace, entry.claim) for entry in entries}) == len(entries))
     active, failed = {}, []
     occupied, seen, guids, volumes = set(), set(), set(), set()
+    if recoveries:
+        occupied.update(ticket.node for ticket, _ in recoveries.values())
     for entry in entries:
         entry.validate()
         require(entry.ext4 and entry.driver == DRIVER)
@@ -518,7 +556,7 @@ def independent(api, state, runtime, entries, count, tick=None):
         guids.add(template.guid)
         volumes.add(template.pv_uid)
         active[entry.uid] = independent_slot(api, state, runtime, directory, entry, template, count,
-                                             occupied, seen, failed, idle_seconds)
+                                             occupied, seen, failed, idle_seconds, (recoveries or {}).get(entry.uid))
     with ExitStack() as cleanup:
         for slot in active.values():
             cleanup.callback(slot.close)
@@ -567,8 +605,13 @@ def run(config, state, runtime):
             require(not os.path.lexists(runtime / 'started'))
         if os.path.lexists(runtime / 'independent'):
             require(os.path.lexists(runtime / 'sessions') and private(runtime, 'independent') == b'1')
-            idle(state, lio)
-            independent(api, state, runtime, entries, count, renewal(config, runtime, api, entries))
+            recoveries = None
+            if os.path.lexists(runtime / 'cold-start'):
+                require(count is None and private(runtime, 'cold-start') == boot_id().encode('ascii'))
+                recoveries = cold_sessions(state, entries, lio)
+            else:
+                idle(state, lio)
+            independent(api, state, runtime, entries, count, renewal(config, runtime, api, entries), recoveries=recoveries)
             idle(state, lio)
             return
         require(count is not None and not os.path.lexists(runtime / 'renew.json'))
