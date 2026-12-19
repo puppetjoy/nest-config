@@ -36,7 +36,7 @@ class nest::service::gitlab (
       }
       $cnpg_access = base64('encode', $s3['accessKeyID'])
       $cnpg_secret = base64('encode', $s3['accessSecretKey'])
-    } elsif $nest::kubernetes::namespace != 'test' or $nest::kubernetes::service != 'gitlab' {
+    } elsif !($nest::kubernetes::namespace in ['default', 'test']) or $nest::kubernetes::service != 'gitlab' {
       $cnpg_backups_bucket_config = nest::kubernetes::bucket_config("${nest::kubernetes::main_service}-cnpg-backups")
     }
 
@@ -45,25 +45,48 @@ class nest::service::gitlab (
         undef   => $nest::kubernetes::namespace,
         default => $backups_namespace,
       }
-      if $nest::kubernetes::namespace == 'test' and $nest::kubernetes::service == 'gitlab' {
-        $backups_bucket_config = generate('/bin/sh', '-c', 'kubectl get configmap -n default gitlab-backups-bucket -o json').parsejson['data']
-        $expected = {
-          'artifacts'    => 'bucket-61f6a090-c940-4f8e-b74b-d709ba4dabdb',
-          'backups-tmp'  => 'bucket-ad0a20f8-8ba9-4a89-89cd-e5672f34c7f2',
-          'lfs'          => 'bucket-2afe9a08-c172-4fc4-809a-ec3a62483629',
-          'packages'     => 'bucket-821acbbf-6949-40f9-bd1c-fc513114835a',
-          'registry'     => 'bucket-4aeb14df-cd19-41df-801a-35be647cb3bc',
-          'uploads'      => 'bucket-f17221e1-0919-43ca-882c-ed7d867c699f',
+      if $nest::kubernetes::namespace in ['default', 'test'] and $nest::kubernetes::service == 'gitlab' {
+        $production = $nest::kubernetes::namespace == 'default'
+        $scope = $production ? { true => 'roost-s3-production', false => 'roost-s3-test' }
+        $endpoint = $production ? { true => 'https://172.22.4.3:19443', false => 'https://172.22.4.3:18443' }
+        $expected = $production ? {
+          true  => {
+            'artifacts'     => 'bucket-37e76c99-cfe3-4002-8bcc-5c873534f135',
+            'backups'       => 'bucket-b8f76091-ae70-406e-b989-64cc85d97ad0',
+            'backups-tmp'   => 'bucket-774fe40d-dc92-4be1-bcef-ff8784431707',
+            'lfs'           => 'bucket-857b02a8-49c2-47f9-ba1b-2d9704b00820',
+            'packages'      => 'bucket-c8760b8f-73a7-4b41-b7b3-c940fc6310ec',
+            'registry'      => 'bucket-c21e4051-9655-4e76-acba-09b3fea56600',
+            'uploads'       => 'bucket-049b3667-7017-4359-a161-cc3d7a5dd536',
+          },
+          false => {
+            'artifacts'    => 'bucket-61f6a090-c940-4f8e-b74b-d709ba4dabdb',
+            'backups-tmp'  => 'bucket-ad0a20f8-8ba9-4a89-89cd-e5672f34c7f2',
+            'lfs'          => 'bucket-2afe9a08-c172-4fc4-809a-ec3a62483629',
+            'packages'     => 'bucket-821acbbf-6949-40f9-bd1c-fc513114835a',
+            'registry'     => 'bucket-4aeb14df-cd19-41df-801a-35be647cb3bc',
+            'uploads'      => 'bucket-f17221e1-0919-43ca-882c-ed7d867c699f',
+          },
         }
         $stores = Hash($expected.map |$name, $bucket| {
-          $secret = generate('/bin/sh', '-c', "kubectl get secret -n roost-s3-test gitlab-${name} -o json").parsejson
+          $secret = generate('/bin/sh', '-c', "kubectl get secret -n ${scope} gitlab-${name} -o json").parsejson
           $spec = base64('decode', $secret['data']['BucketInfo']).parsejson['spec']
           $client = $spec['secretS3']
-          if $spec['bucketName'] != $bucket or $client['endpoint'] != 'https://172.22.4.3:18443' or
+          if $spec['bucketName'] != $bucket or $client['endpoint'] != $endpoint or
               empty($client['accessKeyID']) or empty($client['accessSecretKey']) {
-            fail("Invalid TEST GitLab ${name} BucketInfo")
+            fail("Invalid ${scope} GitLab ${name} BucketInfo")
           }
+          $toolbox_config = @("S3CFG")
+            [default]
+            access_key = ${client['accessKeyID']}
+            secret_key = ${client['accessSecretKey']}
+            host_base = ${client['endpoint'].regsubst('^https://', '')}
+            host_bucket =
+            bucket_location = us-east-1
+            use_https = True
+            | S3CFG
           [$name, {
+            'config'      => base64('encode', $toolbox_config),
             'BUCKET_NAME' => $bucket,
             'client'      => $client,
             'connection'  => base64('encode', {
@@ -98,17 +121,14 @@ class nest::service::gitlab (
         $registry_config_base64 = base64('encode', "s3: ${driver.to_json}")
 
         # No production backup credential in TEST. Toolbox defaults to scratch only.
-        $scratch = $backups_tmp_bucket_config['client']
-        $scratch_config = @("S3CFG")
-          [default]
-          access_key = ${scratch['accessKeyID']}
-          secret_key = ${scratch['accessSecretKey']}
-          host_base = ${scratch['endpoint'].regsubst('^https://', '')}
-          host_bucket =
-          bucket_location = us-east-1
-          use_https = True
-          | S3CFG
-        $backups_config_base64 = base64('encode', $scratch_config)
+        $backups_bucket_config = $production ? {
+          true  => $stores['backups'],
+          false => { 'BUCKET_NAME' => 'bucket-b8f76091-ae70-406e-b989-64cc85d97ad0' },
+        }
+        $backups_config_base64 = $production ? {
+          true  => $stores['backups']['config'],
+          false => $stores['backups-tmp']['config'],
+        }
       } else {
         $backups_bucket_config      = nest::kubernetes::bucket_config("${nest::kubernetes::service}-backups", $effective_backups_namespace)
         $bucket_user = nest::kubernetes::bucket_user(lookup('ceph_object_store'), $nest::kubernetes::service, lookup('ceph_namespace'))
