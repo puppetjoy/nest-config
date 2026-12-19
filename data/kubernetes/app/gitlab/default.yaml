@@ -122,6 +122,17 @@ patches:
                     mountPath: /opt/roost
                     readOnly: true
             volumes:
+              # Keep the expanded backup and tar on the encrypted data mirror.
+              - name: toolbox-tmp
+                emptyDir: null
+                ephemeral:
+                  volumeClaimTemplate:
+                    spec:
+                      accessModes: [ReadWriteOnce]
+                      storageClassName: data-crypt
+                      resources:
+                        requests:
+                          storage: 48Gi
               - name: toolbox-clients
                 secret:
                   secretName: gitlab-toolbox-clients
