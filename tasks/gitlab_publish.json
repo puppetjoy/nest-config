@@ -1,0 +1,33 @@
+{
+  "description": "Verify and atomically publish one GitLab backup on Falcon",
+  "input_method": "stdin",
+  "parameters": {
+    "bucket": {
+      "type": "String"
+    },
+    "access": {
+      "type": "String",
+      "sensitive": true
+    },
+    "secret": {
+      "type": "String",
+      "sensitive": true
+    },
+    "rails": {
+      "type": "String",
+      "sensitive": true
+    },
+    "ca": {
+      "type": "String"
+    },
+    "name": {
+      "type": "String"
+    },
+    "digest": {
+      "type": "String"
+    },
+    "preflight": {
+      "type": "Boolean"
+    }
+  }
+}
