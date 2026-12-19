@@ -6,8 +6,8 @@ ulimit -c 0
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 scope=$1
 case $scope in
-  test) : ;;
-  production) : ;;
+  test) workloads=1001 ;;
+  production) workloads='1001 10001' ;;
   *) exit 1 ;;
 esac
 shift
@@ -88,7 +88,7 @@ case $action in
     printf %s "$packet" | openssl base64 -A -d | openssl pkeyutl -decrypt -inkey "$key" "${opts[@]}" >"$pending/nfs.keytab"
     rm -- "$key"
     keytab "$pending/nfs.keytab"
-    printf '%s\n' "WORKER_PRINCIPAL=$principal" SERVER_PRINCIPAL=nfs/kestrel.nest@NFS.EYRIE WORKLOAD_UIDS=1001 >"$pending/nfs.env"
+    printf '%s\n' "WORKER_PRINCIPAL=$principal" SERVER_PRINCIPAL=nfs/kestrel.nest@NFS.EYRIE "WORKLOAD_UIDS=$workloads" >"$pending/nfs.env"
     [[ $(stat -c '%u:%g:%a' "$pending/nfs.env") == 0:0:600 ]]
     mv -T "$pending" "$root"
     trap - EXIT

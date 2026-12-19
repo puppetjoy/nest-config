@@ -23,7 +23,7 @@ check() {
   done
   [[ $(<"$dir/receipt") =~ ^[a-f0-9]{64}$ ]]
   [[ $(klist -k "$dir/nfs.keytab" | awk 'NR>3 {print $2}' | sort -u) == "nfs/$host@NFS.EYRIE" ]]
-  printf '%s\n' "WORKER_PRINCIPAL=nfs/$host@NFS.EYRIE" SERVER_PRINCIPAL=nfs/kestrel.nest@NFS.EYRIE WORKLOAD_UIDS=1001 | cmp -s - "$dir/nfs.env"
+  printf '%s\n' "WORKER_PRINCIPAL=nfs/$host@NFS.EYRIE" SERVER_PRINCIPAL=nfs/kestrel.nest@NFS.EYRIE 'WORKLOAD_UIDS=1001 10001' | cmp -s - "$dir/nfs.env"
 }
 copy() {
   local src=$1 dst=$2 file

@@ -887,7 +887,9 @@ only (0644 in a root-owned 0711 directory). Before activation verify no other
 gssd or system keytab is in use; do not stop a competing service to make room.
 Stage `nfs.keytab` and `nfs.env` (WORKER_PRINCIPAL, SERVER_PRINCIPAL,
 space-separated WORKLOAD_UIDS) as root-owned 0600 files in a private 0700
-`/run/eyrie-nfs-client` on tmpfs. Restage after boot before scheduling.
+`/run/eyrie-nfs-client` on tmpfs. The production pairing serves Bitwarden
+(UID 1001) and Joyride (UID 10001, including its TEST instance). Verify both
+private caches after staging and boot recovery before admitting workloads.
 For TEST, run `nest::eyrie::test::nfs_client` with `action=stage`, `worker`,
 a fresh 32-character lowercase hex `series` and the offline controller dataset's
 `state_uid` and decimal `state_guid` before bringing up Kestrel. The worker
