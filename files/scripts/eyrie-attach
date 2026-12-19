@@ -36,11 +36,33 @@ def pod_path(entry, pod):
     return f'/api/v1/namespaces/{entry.namespace}/pods/{pod}'
 
 
+def admission_spec(meta, spec):
+    # CNPG replacements get a new admission-generated token volume name.
+    # Canonicalize only the reference pair, not the projection or mount policy.
+    owners = meta.get('ownerReferences') or []
+    if len(owners) != 1 or owners[0].get('kind') != 'Cluster' or owners[0].get('apiVersion') != 'postgresql.cnpg.io/v1':
+        return spec
+    volumes = [v for v in spec['volumes'] if re.fullmatch(r'kube-api-access-[a-z0-9]{5}', v['name'])]
+    require(len(volumes) == 1 and 'projected' in volumes[0])
+    name = volumes[0]['name']
+    result = dict(spec, volumes=[dict(v, name='@api') if v is volumes[0] else v for v in spec['volumes']])
+    for field in ('initContainers', 'containers'):
+        if field not in spec:
+            continue
+        result[field] = []
+        for container in spec[field]:
+            mounts = container.get('volumeMounts', [])
+            selected = [m for m in mounts if m['name'] == name]
+            require(selected == [dict(name=name, readOnly=True, mountPath='/var/run/secrets/kubernetes.io/serviceaccount')])
+            result[field].append(dict(container, volumeMounts=[dict(m, name='@api') if m is selected[0] else m for m in mounts]))
+    return result
+
+
 def pod_digest(obj):
     meta = obj['metadata']
     identity = {field: meta.get(field) for field in
                 ('namespace', 'name', 'labels', 'annotations', 'ownerReferences')}
-    payload = json.dumps([identity, obj['spec']], sort_keys=True, separators=(',', ':'), allow_nan=False)
+    payload = json.dumps([identity, admission_spec(meta, obj['spec'])], sort_keys=True, separators=(',', ':'), allow_nan=False)
     return hashlib.sha256(payload.encode('ascii')).hexdigest()
 
 
