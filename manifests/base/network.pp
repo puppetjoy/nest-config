@@ -46,7 +46,7 @@ class nest::base::network {
     }
 
     # networkd cannot associate foreign IPv4 multipath routes with one link.
-    # Configuring a Podman bridge must not delete BIRD's API VIP or CNI routes.
+    # Configuring a Podman bridge must not delete BIRD's LoadBalancer or CNI routes.
     file_line { 'systemd-networkd-disable-ManageForeignRoutes':
       path   => '/etc/systemd/networkd.conf',
       line   => 'ManageForeignRoutes=no',
