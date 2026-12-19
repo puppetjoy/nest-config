@@ -1,6 +1,6 @@
 # Standalone Eyrie etcd on Kestrel
 
-The Puppet class installs the service account, binary checklist and a static unit. It does not download code, create data, enable a service or start it. Keep the unit inactive until an authorized cutover. The static unit will need a boot dependency from the standalone control stack.
+The Puppet class installs the service account, binary checklist and a static unit. It does not download code, create data, enable a service or start it. Keep the unit inactive until an authorized cutover. The [standalone control target](eyrie-control.md#boot-and-recovery) supplies the boot dependency after supervised recovery.
 
 Use the native `nest/tools/eyrie-control` Stage1 image at `sha256:7d58d1acd7738c22ecfd03a0a416314b78e2048aa418531f2997c3d3fcbc8e8d`. Before isolation, stage the six executables from `/opt/eyrie-control/bin` as immutable-to-service, root-owned files at the same path. Verify `sha256sum --strict --check /etc/eyrie-control.sha256` locally, including after offline recovery. Keep a verified offline copy independent of GitLab, Puppet and cluster DNS.
 

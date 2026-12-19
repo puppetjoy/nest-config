@@ -1,0 +1,8 @@
+[Unit]
+Description=Eyrie standalone control plane
+ConditionHost=kestrel
+Wants=eyrie-etcd.service eyrie-egress.service eyrie-apiserver.service
+Wants=eyrie-controller-manager.service eyrie-scheduler.service
+
+[Install]
+WantedBy=multi-user.target

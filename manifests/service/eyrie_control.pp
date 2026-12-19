@@ -1,7 +1,11 @@
-# Static units only. No cluster credentials, enablement or activation.
+# Install the boot target without enabling or starting it.
 class nest::service::eyrie_control {
   include nest::service::eyrie_etcd
   include nest::service::eyrie_egress
+
+  systemd::unit_file { 'eyrie-control.target':
+    source => 'puppet:///modules/nest/scripts/eyrie-control.target',
+  }
 
   file { '/usr/local/sbin/eyrie-control-check':
     ensure => file,
