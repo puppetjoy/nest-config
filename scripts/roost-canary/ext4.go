@@ -115,17 +115,17 @@ func (n *node) NodeUnpublishVolume(ctx context.Context, r *c.NodeUnpublishVolume
 // address from a kubelet request or retry an uncertain operation here.
 type router struct {
 	*node
-	grants map[string]string
-	root   string
+	grants  map[string]string
+	root    string
+	grouped bool
 }
 
 func endpoint(root, handle, dataset string) string {
 	return root + "/" + handle + "." + dataset + ".sock"
 }
 func (m *router) NodeGetInfo(context.Context, *c.NodeGetInfoRequest) (*c.NodeGetInfoResponse, error) {
-	// Host routes are alternatives for the same exclusive iSCSI session.
-	// Only the isolated lab supervisor can serve every route concurrently.
-	if !strings.HasPrefix(m.name, "lab-") {
+	// Alternative host routes still share one exclusive iSCSI session.
+	if !m.grouped && !strings.HasPrefix(m.name, "lab-") {
 		return &c.NodeGetInfoResponse{NodeId: m.name, MaxVolumesPerNode: 1}, nil
 	}
 	return &c.NodeGetInfoResponse{NodeId: m.name, MaxVolumesPerNode: int64(len(m.grants))}, nil
@@ -189,6 +189,14 @@ func route(args []string) {
 	}
 	name := worker()
 	m := &router{node: &node{name: name}, root: dir, grants: make(map[string]string)}
+	mode := "routing"
+	if group := os.Getenv("groupSize"); group != "" {
+		if strings.HasPrefix(name, "lab-") || len(args) < 4 || len(args) > 64 || group != strconv.Itoa(len(args)/2) {
+			log.Fatal("invalid grouped routes")
+		}
+		m.grouped = true
+		mode = "grouped"
+	}
 	seen := make(map[string]bool)
 	for i := 0; i < len(args); i += 2 {
 		handle, dataset := args[i], args[i+1]
@@ -207,7 +215,7 @@ func route(args []string) {
 	g := grpc.NewServer(grpc.MaxRecvMsgSize(16384), grpc.MaxConcurrentStreams(64))
 	c.RegisterNodeServer(g, m)
 	c.RegisterIdentityServer(g, m)
-	fmt.Println("routing", len(m.grants))
+	fmt.Println(mode, len(m.grants))
 	log.Fatal(g.Serve(l))
 }
 func main() {

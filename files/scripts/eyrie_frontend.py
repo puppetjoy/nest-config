@@ -28,7 +28,7 @@ def exclusive():
 
 
 @contextmanager
-def router(binary, grants, *, host=False):
+def router(binary, grants, *, host=False, grouped=False):
     """Expose only the caller's admitted grants in the selected kubelet root.
 
     The host broker owns exclusion. Stop backends before leaving this context.
@@ -41,6 +41,12 @@ def router(binary, grants, *, host=False):
     require(1 <= len(grants) <= 64)
     node = grants[0].node
     env = _worker_env(node, host)
+    require(type(grouped) is bool)
+    mode = 'routing'
+    if grouped:
+        require(host and 2 <= len(grants) <= 32)
+        env['groupSize'] = str(len(grants))
+        mode = 'grouped'
     require(all(g.node == node for g in grants))
     require(len({g.volume for g in grants}) == len({g.guid for g in grants}) == len(grants))
     args = [binary, 'route']
@@ -56,7 +62,7 @@ def router(binary, grants, *, host=False):
             if child.stdout is None:
                 raise RuntimeError('missing router pipe')
             require(select.select([child.stdout], [], [], 10)[0])
-            require(child.stdout.readline(12) == f'routing {len(grants)}\n'.encode())
+            require(child.stdout.readline(12) == f'{mode} {len(grants)}\n'.encode())
             identity = endpoint.lstat()
             require(stat.S_ISSOCK(identity.st_mode) and identity.st_uid == 0)
             yield child
