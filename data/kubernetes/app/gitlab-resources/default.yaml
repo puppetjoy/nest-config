@@ -1,0 +1,40 @@
+---
+resources:
+  # Helm must leave the retained source claim alone.
+  cnpg-backups-bucket: {}
+
+  cnpg-roost:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitlab-cnpg-roost
+      namespace: default
+    type: Opaque
+    data:
+      AWS_ACCESS_KEY_ID: "%{nest::service::gitlab::cnpg_access}"
+      AWS_SECRET_ACCESS_KEY: "%{nest::service::gitlab::cnpg_secret}"
+      ca.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJxRENDQVU2Z0F3SUJBZ0lVWUtLVVJaeEhkYWNSZlZnZTJpUHZmWDJNa2Fzd0NnWUlLb1pJemowRUF3SXcKSGpFY01Cb0dBMVVFQXd3VGNtOXZjM1F0Y3pNdGNISnZaSFZqZEdsdmJqQWVGdzB5TmpFeU1UZ3lNekU0TlRsYQpGdzB5TnpFeU1UZ3lNekU0TlRsYU1CNHhIREFhQmdOVkJBTU1FM0p2YjNOMExYTXpMWEJ5YjJSMVkzUnBiMjR3CldUQVRCZ2NxaGtqT1BRSUJCZ2dxaGtqT1BRTUJCd05DQUFUZ1YrUWgzSWZGVjBtZW5oVVJMdEdOWGNSV2g2OFUKak1RRnlKSTFwNjBRQ0tNdVU3T1NDU1hEU3BMcmM4UWxZaW8xbjk2UzNJWm90NXE5QTU4Q2M3czlvMm93YURBZApCZ05WSFE0RUZnUVV0djBsYmp1c1dRZTZoYlRZUHJ4Rkh5Uk5HTmd3SHdZRFZSMGpCQmd3Rm9BVXR2MGxianVzCldRZTZoYlRZUHJ4Rkh5Uk5HTmd3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFWQmdOVkhSRUVEakFNaHdTc0ZnUUQKaHdSL0FBQUJNQW9HQ0NxR1NNNDlCQU1DQTBnQU1FVUNJQ0lOTklySnJCVFVjT0Nodk1ha0FZeWhqOHVleE5nNgpiSU9zY0FNUk5MRGVBaUVBcmFRUVV0Smh2ck45d2poZTBRbk9mcUdOdDB6UkJCK2pSRTkzWEREUDdOQT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+
+patches:
+  50-roost:
+    - target:
+        kind: ObjectStore
+        name: gitlab-cnpg-backups
+      patch:
+        # Retain the recovery chain until replacement backups are proven.
+        - op: remove
+          path: /spec/retentionPolicy
+        - op: replace
+          path: /spec/configuration/endpointURL
+          value: "%{nest::service::gitlab::cnpg_backups_bucket_config.BUCKET_HOST}"
+        - op: add
+          path: /spec/configuration/endpointCA
+          value:
+            name: gitlab-cnpg-roost
+            key: ca.crt
+        - op: replace
+          path: /spec/configuration/s3Credentials/accessKeyId/name
+          value: gitlab-cnpg-roost
+        - op: replace
+          path: /spec/configuration/s3Credentials/secretAccessKey/name
+          value: gitlab-cnpg-roost
