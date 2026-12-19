@@ -155,7 +155,56 @@ def enroll(spec, policy, action, uid, guid, receipt):
         persist(store, files)
 
 
-def main(series, *args):
+def retained(store, current):
+    names = {'boot', 'bundle', 'production-series'} | {'peer.' + node for node in PEERS}
+    require({item.name for item in store.iterdir()} == names)
+    previous = private(store, 'boot').decode('ascii')
+    require(str(uuid.UUID(previous)) == previous != current)
+    series = private(store, 'production-series').decode('ascii')
+    require(re.fullmatch('[a-f0-9]{32}', series))
+    keys = {'peer.' + node: private(store, 'peer.' + node) for node in PEERS}
+    require(len(set(keys.values())) == len(PEERS) and all(len(key) == 32 for key in keys.values()))
+    raw = private(store, 'bundle')
+    data = json.loads(raw, object_pairs_hook=unique)
+    require(data['stage']['series'] == series and data['bootstrap_receipt'])
+    return series, keys, raw, data
+
+
+def arm(store, current, spec, keys):
+    with (store / 'boot.new').open('x') as marker:
+        marker.write(current)
+    (store / 'boot.new').replace(store / 'boot')
+    subprocess.run(['sync', '-f', store], check=True)
+    require(private(store, 'boot') == current.encode('ascii'))
+    stage(spec)
+    for name, value in dict(keys, retained=spec['series'].encode('ascii'),
+                            **{'cold-start': current.encode('ascii')}).items():
+        with (ROOT / name).open('xb') as stream:
+            stream.write(value)
+        require(private(ROOT, name) == value)
+
+
+def restore():
+    import hashlib
+    import runpy
+    import eyrie_bootstrap as bootstrap
+    from eyrie_controller import boot_id
+
+    require(SCOPE == 'production')
+    bootstrap.check_host()
+    store = bootstrap.ROOT / 'controller'
+    current = boot_id()
+    series, keys, raw, data = retained(store, current)
+    sys.argv.insert(1, SCOPE)
+    prepare = runpy.run_path('/usr/local/sbin/eyrie-volume-prepare')['prepare']
+    prepare(series, hashlib.sha256(raw).hexdigest(), data['state_uid'], data['state_guid'], cold=raw)
+    # No parked-pod assumption on reboot. Only eyrie-attach may reconcile
+    # a prior writer, using the ledger boot ID and exact live identities.
+    main(series, cold=(store, current, keys))
+    subprocess.run(['/usr/local/sbin/eyrie-volume-series', SCOPE, 'kestrel', 'start', series, 'none'], check=True)
+
+
+def main(series, *args, cold=None):
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0] == 'kestrel')
     require(STATE.is_mount() and (STATE / 'claims.db').is_file())
     if args:
@@ -173,17 +222,22 @@ def main(series, *args):
             api, (entry,) = load_policy(CONFIG, STATE)
             pin = validate(entry, spec, series, policy['cluster_uid'])
             require(os.path.samestat(CONFIG.lstat(), Path(spec['cfg']).lstat()))
-            parked(api, entry, spec, pin)
+            if cold is None:
+                parked(api, entry, spec, pin)
             break
         except (TimeoutError, ConnectionError):
             if attempt == 2:
                 raise
     with ledger(STATE) as db:
-        require(not db.execute('SELECT 1 FROM attachments').fetchone())
+        if cold is None:
+            require(not db.execute('SELECT 1 FROM attachments').fetchone())
         identity, size, guid, pv, target = db.execute('SELECT identity,size,guid,pv,target FROM claims WHERE uid=?', (entry.uid,)).fetchone()
         require(json.loads(identity) == [SCOPE, DRIVER, entry.storage_class, NAMESPACE, entry.claim, None, 'ext4'])
         require((size, guid, pv, target) == (pin.mib, pin.guid, pin.pv_uid, None))
-        if args:
+        if cold is not None:
+            store, current, keys = cold
+            arm(store, current, spec, keys)
+        elif args:
             enroll(spec, policy, *args)
         else:
             stage(spec)
@@ -194,6 +248,11 @@ if __name__ == '__main__':
     os.umask(0o077)
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if sys.argv[1:] == ['restore']:
+        with Path('/run/lock/roost-2460.lock').open('a') as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            restore()
+        sys.exit(0)
     with (CONFIG / 'stage.json').open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         main(*sys.argv[1:])

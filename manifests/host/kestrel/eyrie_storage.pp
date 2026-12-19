@@ -83,6 +83,30 @@ class nest::host::kestrel::eyrie_storage {
     source => 'puppet:///modules/nest/scripts/eyrie-attach',
   }
 
+  ['prepare', 'stage', 'series'].each |String $step| {
+    file { "/usr/local/sbin/eyrie-volume-${step}":
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0700',
+      source => "puppet:///modules/nest/scripts/eyrie-volume-${step}",
+    }
+  }
+
+  systemd::unit_file { 'eyrie-controller-boot.service':
+    source => 'puppet:///modules/nest/scripts/eyrie-controller-boot.service',
+  }
+
+  service { 'eyrie-controller-boot':
+    enable  => true,
+    require => [
+      Systemd::Unit_file['eyrie-controller-boot.service'],
+      File['/usr/local/sbin/eyrie-volume-stage'],
+      File['/usr/local/sbin/eyrie-volume-prepare'],
+      File['/usr/local/sbin/eyrie-volume-series'],
+    ],
+  }
+
   systemd::unit_file { 'eyrie-attach.service':
     source => 'puppet:///modules/nest/scripts/eyrie-attach.service',
   }
