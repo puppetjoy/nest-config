@@ -4,6 +4,22 @@ The units are static. Puppet does not stage keys, install the offline payload, m
 
 Compare the running control-plane arguments with the units before staging. Preserve the issuer, signing keys, service and pod networks, cluster name, front proxy, bootstrap and authorization settings. Check for encryption providers and additional admission configuration before restore; stop on drift. Keep worker networking off Kestrel. Bind the API to the wired address, not every router interface. Preserve the client endpoint separately; the units do not advertise a VIP or update DNS. Verify reachability, firewall policy, the API certificate SANs for all client names, the wired IP and Kubernetes Service, and the in-cluster Service path before reopening traffic.
 
+## Boot and recovery
+
+Puppet stages `eyrie-control.target` disabled on a new host. The target
+pulls in the five static services through their existing startup ordering.
+It is not a readiness signal or a fence. Stopping the target alone does
+not stop its services.
+
+During recovery, keep automatic startup disabled. Check the offline
+payload and encrypted mount, restore into empty storage with the old
+writers fenced, then verify etcd, egress and the API separately before
+starting the controller manager and scheduler. Only after the live checks
+below pass, enable `eyrie-control.target` for subsequent boots and verify
+the dependency from `multi-user.target`. Do not enable the individual
+services. On an ordinary restart use the existing database, not a new
+snapshot restore.
+
 ## API endpoint transition
 
 Keep `control-plane.eyrie:6443` as the bootstrap and kubelet endpoint. The proposed address is Kestrel's wired `172.22.4.3`, not a new BGP advertisement. Treat changing the `control-plane.eyrie` host record in `data/common.yaml` as a separate cutover. Preserve the earlier `kestrel.nest` record for reverse DNS. Do not alter MetalLB peering to move the API.
