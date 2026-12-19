@@ -21,10 +21,10 @@ NAMESPACE = {'test': 'test', 'production': 'default'}[SCOPE]
 
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError, StorageAPI
-from eyrie_block import DRIVER, unique
+from eyrie_block import unique
 from eyrie_controller import ledger
 from eyrie_provision import require
-from eyrie_supervisor import Admission, load_policy
+from eyrie_supervisor import controller_members, load_policy
 
 STATE = Path('/var/lib/eyrie-controller')
 CONFIG = Path('/etc/eyrie-controller')
@@ -94,11 +94,8 @@ def decode(raw, digest, series, uid, guid):
     policy, spec = data['policy'], data['stage']
     require(spec['series'] == series and 'cfg' not in spec)
     require(policy['environment'] == SCOPE and (policy['host'], policy['port']) == ('control-plane.eyrie', 6443))
-    claim, = policy['claims']
-    entry = Admission(environment=SCOPE, **claim)
-    entry.validate()
-    require(entry.namespace == NAMESPACE and entry.storage_class == f'roost-{SCOPE}-block' and entry.ext4)
-    require(entry.driver == DRIVER and entry.uid == spec['publication']['claim_uid'] and entry.uid not in ('first', uid))
+    members = controller_members(policy, spec, SCOPE)
+    require(all(entry.uid != uid for entry, _ in members))
     if local:
         require(policy['cluster_uid'] == CLUSTER)
         ca, token = bootstrap(series, spec['renew'], data.get('bootstrap_receipt'))
@@ -119,10 +116,13 @@ def configure(cfg, data):
 def check_access():
     for attempt in range(3):
         try:
-            api, (entry,) = load_policy(CONFIG, STATE)
-            entry.validate()
-            for route in (f'/api/v1/namespaces/{NAMESPACE}/persistentvolumeclaims', f'/api/v1/namespaces/{NAMESPACE}/secrets',
-                          '/api/v1/persistentvolumes', '/apis/storage.k8s.io/v1/volumeattachments/other'):
+            api, entries = load_policy(CONFIG, STATE)
+            for entry in entries:
+                entry.validate()
+            routes = ['/api/v1/persistentvolumes', '/apis/storage.k8s.io/v1/volumeattachments/other']
+            for ns in {NAMESPACE} | {entry.namespace for entry in entries}:
+                routes.extend([f'/api/v1/namespaces/{ns}/persistentvolumeclaims', f'/api/v1/namespaces/{ns}/secrets'])
+            for route in routes:
                 try:
                     api(route)
                 except ApiError as error:
@@ -172,7 +172,7 @@ def prepare(series, digest, uid, guid, *, cold=None):
         bundle = Path('/run/roost-input-' + series)
         info = bundle.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
-        require(info.st_uid == 0 and 0 < info.st_size <= 65536)
+        require(info.st_uid == 0 and 0 < info.st_size <= 131072)
         data = decode(bundle.read_bytes(), digest, series, uid, guid)
         bundle.unlink()
     require(not os.path.lexists('/run/eyrie-attach'))

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import stat
+from typing import Any
 from pathlib import Path
 
 from eyrie_api import StorageAPI
@@ -115,6 +116,42 @@ def sweep(directory, api, admissions, *, backend=allocator):
 def unique(pairs):
     require(len(dict(pairs)) == len(pairs))
     return dict(pairs)
+
+
+def controller_members(policy: dict[str, Any], spec: dict[str, Any], scope: str):
+    """Bind each ordered block admission to exactly one publication before staging."""
+    from eyrie_block import DRIVER, PEERS, Publication, validate_group
+
+    claims: list[dict[str, Any]] = policy['claims']
+    require(policy['environment'] == scope and type(claims) is list and 1 <= len(claims) <= 32)
+    grouped = len(claims) > 1
+    if grouped:
+        require(scope == 'production' and set(spec) - {'cfg'} == {'members', 'class', 'series', 'renew'})
+        rows: list[dict[str, Any]] = spec['members']
+        require(type(rows) is list and len(rows) == len(claims))
+        require(all(set(row) == {'publication', 'consumer'} for row in rows))
+        common = {key: value for key, value in spec.items() if key != 'members'}
+        rows = [dict(common, **row) for row in rows]
+        namespaces = {'default', 'joyride', 'test'}
+    else:
+        require('members' not in spec)
+        rows = [spec]
+        namespaces = {'production': {'default'}, 'test': {'test'}}[scope]
+    entries = [Admission(environment=scope, **claim) for claim in claims]
+    for entry, row in zip(entries, rows):
+        entry.validate()
+        require(entry.namespace in namespaces and entry.storage_class == f'roost-{scope}-block')
+        require(entry.driver == DRIVER and entry.ext4 and entry.uid != 'first')
+        require(entry.uid == row['publication']['claim_uid'])
+    if grouped:
+        require(len({(e.namespace, e.claim) for e in entries}) == len(entries))
+        require(len({(e.namespace, row['consumer']['pod']) for e, row in zip(entries, rows)}) == len(entries))
+        require(len({row['consumer']['driver_uid'] for row in rows}) == 1)
+        for node in PEERS:
+            peers = [row['consumer']['workers'][node] for row in rows]
+            require(len({(peer['node_uid'], peer['csinode_uid']) for peer in peers}) == 1)
+            validate_group([replace(Publication(**row['publication']), node=node, pod_uid='receipt') for row in rows], node)
+    return list(zip(entries, rows))
 
 
 def load_policy(config, state):

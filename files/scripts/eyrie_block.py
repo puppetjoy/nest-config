@@ -23,7 +23,8 @@ def private(root, name):
     path = root / name
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077)
-    require(info.st_nlink == 1 and 0 < info.st_size <= (16384 if name == 'publication.json' else 4096))
+    limits = {'bundle': 131072, 'stage.json': 131072, 'policy.json': 32768, 'publication.json': 16384, 'nfs-pins': 16384}
+    require(info.st_nlink == 1 and 0 < info.st_size <= limits.get(name, 4096))
     return path.read_bytes()
 
 

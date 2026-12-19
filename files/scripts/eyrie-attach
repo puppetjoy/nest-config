@@ -270,7 +270,8 @@ def publication(api, state, runtime, entry, pin, recovery=None, members=()):
 
     def lifecycle(enable, fence):
         require(registered())
-        return serve_attachment(state, api, entry.environment, entry.storage_class, ticket, enable, fence, previous_boot=previous)
+        return serve_attachment(state, api, entry.environment, entry.storage_class, ticket, enable, fence,
+                                previous_boot=previous, grouped=bool(members))
 
     with backstore(entry.environment, entry.uid, pin.guid, grant.size, ext4=True) as storage:
         with target(grant.target, storage) as writer:
@@ -463,7 +464,10 @@ def renewal(config, runtime, api, entries):
     name = pin['name']
     require(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name))
     require(name != 'default' and str(uuid.UUID(pin['uid'])) == pin['uid'])
-    require(entries and all((e.environment, e.namespace) == (environment, namespace) for e in entries))
+    grouped = len(entries) > 1 and private(runtime, 'independent') == b'grouped'
+    require(not grouped or environment == 'production')
+    allowed = {'default', 'joyride', 'test'} if grouped else {namespace}
+    require(entries and all(e.environment == environment and e.namespace in allowed for e in entries))
     if environment == 'production':
         for entry in entries:
             entry.validate()
@@ -512,7 +516,7 @@ def renewal(config, runtime, api, entries):
             cluster = probe('/api/v1/namespaces/kube-system')['metadata']
             require(cluster['uid'] == pin['cluster_uid'] and not cluster.get('deletionTimestamp'))
             for entry in entries:
-                pvc = probe(f'/api/v1/namespaces/{namespace}/persistentvolumeclaims/' + entry.claim)['metadata']
+                pvc = probe(f'/api/v1/namespaces/{entry.namespace}/persistentvolumeclaims/' + entry.claim)['metadata']
                 require(pvc['uid'] == entry.uid and not pvc.get('deletionTimestamp'))
             require(private(config, 'token') == original and private(config, 'token.new') == raw)
             tmp.replace(path)
@@ -533,7 +537,7 @@ def cold_sessions(state, entries, lio, *, grouped=False):
         for claim, guid, identity, fenced, previous in db.execute(
                 'SELECT claim,guid,a.identity,fenced,boot FROM attachments a LEFT JOIN attachment_boot b ON a.identity=b.identity'):
             entry = allowed[claim]
-            require(entry.environment == 'production' and entry.namespace == 'default')
+            require(entry.environment == 'production' and entry.namespace in (('default', 'joyride', 'test') if grouped else ('default',)))
             require(not fenced and previous and str(uuid.UUID(previous)) == previous != boot_id())
             ticket = Attachment(**json.loads(identity, object_pairs_hook=unique))
             require(ticket.claim_uid == claim and ticket.guid == guid and ticket.node in PEERS)
