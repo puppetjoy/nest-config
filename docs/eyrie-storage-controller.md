@@ -272,9 +272,13 @@ in that namespace. Do not reuse TEST accounts, keys or runtime state.
 To serve a paired production share, set `production_file` instead of
 `test_file` in `nfs.json`. Supply a separate exact claim in `default` with
 `roost-production-files`, `nfs.csi.k8s.io`, `kestrel.nest` and
-`wired_integrity: true`. As in TEST, the block policy holds just the block
-claim. Grant named reads for both claims and their PVs and classes.
-The server checks the bindings and allocation ledger before export.
+`wired_integrity: true`. For a set of shares, use `production_files` instead:
+a nonempty list of up to 32 such records. Keep only the one or two block
+admissions in the block policy. Names and UIDs must be unique across both
+sets. Grant named reads for every claim and its PV and class. The server
+checks the entire set against the API and allocation ledger before export;
+a missing binding prevents startup rather than dropping a share. Changing
+the set requires a drained restart, not a live reload.
 
 Use a short-lived unbound TokenRequest seed for this account, a private writable
 configuration directory and one token writer. Grant create only on the named
