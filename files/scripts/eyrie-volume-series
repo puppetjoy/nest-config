@@ -80,6 +80,13 @@ if [[ $1 != kestrel ]]; then
   sessions=$(ls -A /sys/class/iscsi_session)
   [[ -z $sessions && ! -e /run/eyrie-csi/grant.sock ]]
 fi
+if [[ $1 != kestrel && ( -e retained || -e /var/lib/eyrie-publish ) ]]; then
+  [[ $scope == production ]]
+  exact retained "$3"
+  exact /var/lib/eyrie-publish/production-series "$3"
+  (set -C; printf %s "$3" >/var/lib/eyrie-publish/disabled)
+  sync -f /var/lib/eyrie-publish
+fi
 (set -C; printf 1 >drain-pending)
 [[ $(field InvocationID) == "$inv" && $(field ActiveState) == active ]]
 mv -T drain-pending drain

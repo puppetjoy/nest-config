@@ -44,6 +44,7 @@ def clear(root, expected):
 
 
 def worker(root, pin, host):
+    check(not os.path.lexists('/var/lib/eyrie-publish'))
     pin.validate(worker=True)
     check(pin.node == host and pin.pod_uid == 'receipt')
     check(not any(Path('/sys/class/iscsi_session').iterdir()))
@@ -52,6 +53,9 @@ def worker(root, pin, host):
     check('pvc-' + pin.claim_uid not in Path('/proc/self/mountinfo').read_text())
     run('systemctl', 'is-active', 'kubelet', 'crio')
     names = COMMON | {'peer'}
+    if os.path.lexists(root / 'retained'):
+        check(SCOPE == 'production' and private(root, 'retained') == private(root, 'production-series'))
+        names.add('retained')
     for item in root.glob('used-*'):
         check(item.name == 'used-' + str(uuid.UUID(item.name[5:])))
         names.add(item.name)
