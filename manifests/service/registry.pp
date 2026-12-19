@@ -29,9 +29,9 @@ class nest::service::registry (
     # Random value used for load balancing
     $http_secret = fqdn_rand_string(32, undef, "${nest::kubernetes::service_name}-http")
 
-    # Keep the TEST UI signing key stable across resource-only upgrades.
-    $existing_ui = if $nest::kubernetes::namespace == 'test' and $nest::kubernetes::service == 'registry-resources' {
-      generate('/bin/sh', '-c', 'kubectl get secret -n test registry-ui --ignore-not-found -o json').strip
+    # Keep the UI signing key stable across resource-only upgrades.
+    $existing_ui = if $nest::kubernetes::namespace in ['default', 'test'] and $nest::kubernetes::service == 'registry-resources' {
+      generate('/bin/sh', '-c', "kubectl get secret -n ${nest::kubernetes::namespace} registry-ui --ignore-not-found -o json").strip
     } else {
       ''
     }
@@ -40,7 +40,7 @@ class nest::service::registry (
     } else {
       $ui = $existing_ui.parsejson
       if $ui['metadata']['annotations']['meta.helm.sh/release-name'] != 'registry-resources' or !$ui['data']['SECRET_KEY_BASE'] {
-        fail('Invalid TEST registry UI secret')
+        fail('Invalid registry UI secret')
       }
       base64('encode', base64('decode', $ui['data']['SECRET_KEY_BASE']))
     }

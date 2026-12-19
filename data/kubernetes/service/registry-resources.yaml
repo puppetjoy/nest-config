@@ -9,6 +9,8 @@ resources:
     apiVersion: objectbucket.io/v1alpha1
     kind: ObjectBucketClaim
     metadata:
+      annotations:
+        helm.sh/resource-policy: keep
       name: "%{nest::kubernetes::main_service}-bucket" # used for the configmap and secret
       namespace: "%{nest::kubernetes::namespace}"
     spec:
