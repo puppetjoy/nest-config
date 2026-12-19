@@ -33,6 +33,17 @@ policy permits the browser pod to reach only DNS and that proxy, so the shared
 compute ingress VIP cannot be used to bypass the hostname boundary and attach to
 `browser.eyrie`.
 
+The desktop requires the configured numeric GitLab owner ID. Neither service
+credential grants a desktop session. Studio access, Workbench login, and the
+explicit share are separate. The persistent profile does not grant vault
+connectivity: CONNECT has no authenticated extension identity. Do not add a
+vault hostname to the browser allowlist or rely on an Origin header.
+
+On phones, tap a field, then **Keyboard**. Swipe to scroll, use two fingers
+to pan or pinch, and choose **Fit** to see the entire desktop. Local zoom and
+keyboard resizing leave the Firefox window intact. When upgrading the pinned
+image, verify the Kasm UI module and touch controls before updating its digest.
+
 A fresh or restarted workbench opens a local page with one visible action:
 `Open and share Pattern Kit Studio`. That action creates a nonce in the visible
 Pattern Kit URL and records the active Firefox target ID plus browser process
@@ -207,7 +218,7 @@ themselves. Confirm Pattern Kit is at
 The suspended `patternkit-smoke-test` CronJob is for the original authoring
 mounts only. It is intentionally disruptive. It verifies unauthenticated GitLab redirects,
 synthetic authenticated Studio and Atelier catalog access, exact revision
-parity, and the isolated workbench Kasm surface without loading or printing
+parity, and refusal of synthetic desktop access without loading or printing
 private profiles or measurements. It opens an authenticated event stream, touches
 `studio.py` without changing its contents, and requires that stream to close and
 recover within seconds as behavioral proof of hot reload. Its namespace Role can

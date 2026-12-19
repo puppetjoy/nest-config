@@ -134,6 +134,7 @@ resources:
       oauth_proxy.py: "%{nest::service::patternkit::oauth_proxy_script_base64}"
       egress_proxy.py: "%{nest::service::patternkit::egress_proxy_script_base64}"
       workbench_bridge.py: "%{nest::service::patternkit::workbench_bridge_script_base64}"
+      workbench_mobile.js: "%{nest::service::patternkit::mobile_script_base64}"
       smoke_test.py: "%{nest::service::patternkit::smoke_test_script_base64}"
 
   workbench-browser-policy:
@@ -407,6 +408,7 @@ resources:
             joyfullee.me/default-origin: "https://%{lookup('fqdn')}"
             joyfullee.me/tab-binding: explicit-visible-browser-generation-checked
             joyfullee.me/tab-identity: focused-bidi-session
+            joyfullee.me/mobile-client: "%{nest::service::patternkit::mobile_checksum}"
         spec:
           automountServiceAccountToken: false
           affinity: *affinity
@@ -426,6 +428,19 @@ resources:
                 - /bin/sh
                 - -ceu
                 - |
+                  # Extend only the pinned Workbench UI module, in this container layer.
+                  # A distinct URL keeps cached desktop assets out of the mobile path.
+                  (
+                    cd /opt/kasmweb/share/kasmvnc/www
+                    ui=assets/ui-B6b-PmEL.js
+                    printf '%s  %s\n' 3cf061e32f633119e86555ee5065cc0e25e65aee76d7927c8ac6d81ee5506698 "$ui" | sha256sum -c -
+                    mobile=/opt/patternkit/workbench_mobile.js
+                    hash=$(sha256sum "$mobile")
+                    client="assets/workbench-${hash%% *}.js"
+                    cat "$ui" "$mobile" > "$client"
+                    grep -Fq "$ui" index.html
+                    sed -i "s|$ui|$client|g" index.html
+                  )
                   python3 /opt/patternkit/workbench_bridge.py &
                   bridge_pid=$!
                   trap 'kill "$bridge_pid" 2>/dev/null || true' EXIT TERM INT
@@ -537,11 +552,8 @@ resources:
                   value: "%{lookup('oauth_client_id')}"
                 - name: OAUTH_PROXY_GITLAB_ORIGIN
                   value: https://gitlab.joyfullee.me
-                - name: OAUTH_PROXY_SMOKE_TOKEN
-                  valueFrom:
-                    secretKeyRef:
-                      name: "%{nest::kubernetes::service}-smoke"
-                      key: token
+                - name: OAUTH_PROXY_OWNER_ID
+                  value: '2'
               ports:
                 - name: http
                   containerPort: 4180

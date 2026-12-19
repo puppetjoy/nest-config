@@ -29,6 +29,7 @@ UPSTREAM_TLS = os.environ.get("OAUTH_PROXY_UPSTREAM_TLS", "false").lower() == "t
 PUBLIC_ORIGIN = os.environ["OAUTH_PROXY_PUBLIC_ORIGIN"].rstrip("/")
 CLIENT_ID = os.environ["OAUTH_PROXY_CLIENT_ID"]
 GITLAB_ORIGIN = os.environ.get("OAUTH_PROXY_GITLAB_ORIGIN", "https://gitlab.joyfullee.me").rstrip("/")
+OWNER_ID = os.environ.get("OAUTH_PROXY_OWNER_ID", "")
 SMOKE_TOKEN = os.environ.get("OAUTH_PROXY_SMOKE_TOKEN", "")
 BRIDGE_TOKEN = os.environ.get("OAUTH_PROXY_BRIDGE_TOKEN", "")
 SOURCE_REPOS = [item for item in os.environ.get("OAUTH_PROXY_SOURCE_REPOS", "").split(":") if item]
@@ -199,6 +200,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
         except (HTTPError, OSError, KeyError, ValueError, json.JSONDecodeError):
             self._send(HTTPStatus.BAD_GATEWAY, b"GitLab authentication failed\n")
             return
+        if UPSTREAM_PORT == 6901 and (not OWNER_ID or type(user.get("id")) is not int or str(user["id"]) != OWNER_ID):
+            self._send(HTTPStatus.FORBIDDEN, b"Private Workbench desktop\n")
+            return
         session = secrets.token_urlsafe(48)
         with _lock:
             _sessions[session] = {"username": username, "expires_at": time.time() + SESSION_TTL}
@@ -208,9 +212,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     def _identity(self) -> str | None:
         _prune()
-        if BRIDGE_TOKEN and secrets.compare_digest(self.headers.get("X-PatternKit-Bridge-Token", ""), BRIDGE_TOKEN):
+        if UPSTREAM_PORT != 6901 and BRIDGE_TOKEN and secrets.compare_digest(self.headers.get("X-PatternKit-Bridge-Token", ""), BRIDGE_TOKEN):
             return "star"
-        if SMOKE_TOKEN and secrets.compare_digest(self.headers.get("X-PatternKit-Smoke-Token", ""), SMOKE_TOKEN):
+        if UPSTREAM_PORT != 6901 and SMOKE_TOKEN and secrets.compare_digest(self.headers.get("X-PatternKit-Smoke-Token", ""), SMOKE_TOKEN):
             return "synthetic-smoke"
         session = _cookie(self.headers)
         with _lock:
@@ -385,6 +389,12 @@ class ProxyHandler(BaseHTTPRequestHandler):
             return
         if path == "/" and UPSTREAM_PORT != 6901:
             self._wrapper()
+            return
+        if UPSTREAM_PORT == 6901 and (
+            self.headers.get("Sec-Fetch-Dest") in {"iframe", "frame", "object", "embed"}
+            or (self.headers.get("Upgrade") and self.headers.get("Origin") != PUBLIC_ORIGIN)
+        ):
+            self._send(HTTPStatus.FORBIDDEN)
             return
         self._proxy(identity)
 
