@@ -87,7 +87,7 @@ class nest::host::kestrel::eyrie_storage {
     source => 'puppet:///modules/nest/scripts/eyrie-attach.service',
   }
 
-  ['api', 'attachment', 'block', 'controller', 'grant', 'lio', 'nfs', 'provision', 'share', 'supervisor', 'tracking'].each |String $component| {
+  ['api', 'attachment', 'block', 'bootstrap', 'controller', 'grant', 'lio', 'nfs', 'provision', 'share', 'supervisor', 'tracking'].each |String $component| {
     file { "/usr/local/lib/eyrie-storage/eyrie_${component}.py":
       ensure => file,
       owner  => 'root',
