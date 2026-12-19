@@ -205,8 +205,8 @@ nest::host_records:
   falcon-console.nest: '172.22.4.5'
   kestrel-console.nest: '172.22.4.6'
 
-  # kube-vip
-  control-plane.eyrie: '172.21.255.255'
+  # Standalone API; keep kestrel.nest first for reverse DNS.
+  control-plane.eyrie: '172.22.4.3'
 
   # Prod services
   ingress.eyrie: '172.21.0.0'
