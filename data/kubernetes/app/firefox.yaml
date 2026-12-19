@@ -308,6 +308,101 @@ resources:
           port: 8766
           targetPort: bridge
 
+  # Keep the viewer stateless and separate from the single persistent X display.
+  viewer-code:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: firefox-viewer
+      namespace: ai
+    binaryData:
+      viewer.py: "%{nest::service::firefox::viewer_script}"
+
+  viewer:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: firefox-viewer
+      namespace: ai
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app: firefox-viewer
+      template:
+        metadata:
+          labels:
+            app: firefox-viewer
+          annotations:
+            checksum/viewer: "%{nest::service::firefox::viewer_checksum}"
+        spec:
+          affinity: *affinity
+          tolerations: *tolerations
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: viewer
+              image: "%{lookup('image')}"
+              command: [python3, -I, /viewer/viewer.py]
+              env:
+                - name: KASM_HOST
+                  value: "%{nest::kubernetes::service}"
+                - name: VIEWER_ORIGIN
+                  value: "https://%{lookup('operator_fqdn')}"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              ports:
+                - name: viewer
+                  containerPort: 7443
+              readinessProbe:
+                tcpSocket:
+                  port: viewer
+                periodSeconds: 5
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: code
+                  mountPath: /viewer
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: code
+              configMap:
+                name: firefox-viewer
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 4Mi
+
+  viewer-service:
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: firefox-viewer
+      namespace: ai
+      annotations:
+        projectcontour.io/upstream-protocol.tls: '7443'
+    spec:
+      selector:
+        app: firefox-viewer
+      ports:
+        - name: viewer
+          port: 7443
+          targetPort: viewer
+
   ingress:
     apiVersion: projectcontour.io/v1
     kind: HTTPProxy
@@ -329,6 +424,17 @@ resources:
           services:
             - name: "%{nest::kubernetes::service}"
               port: 8766
+        - conditions:
+            - exact: /websockify
+          enableWebsockets: true
+          services:
+            - name: firefox-viewer
+              port: 7443
+        - conditions:
+            - regex: '/assets/ui-[a-zA-Z0-9_-]+[.]js'
+          services:
+            - name: firefox-viewer
+              port: 7443
         - conditions:
             - prefix: /
           enableWebsockets: true
