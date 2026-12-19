@@ -23,7 +23,7 @@ def private(root, name):
     path = root / name
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077)
-    require(info.st_nlink == 1 and 0 < info.st_size <= 4096)
+    require(info.st_nlink == 1 and 0 < info.st_size <= (16384 if name == 'publication.json' else 4096))
     return path.read_bytes()
 
 
@@ -104,18 +104,37 @@ def grouped_session(pin, peer, uid, members):
     table. Bind it to the receipt so an incomplete or stale set fails shut.
     """
     members = tuple(members)
-    require(2 <= len(members) <= 32)
-    for entry in members:
-        entry.validate(worker=True)
-        require(entry.node == pin.node and entry.pod_uid == 'receipt')
-    for field in ('claim_uid', 'pv_uid', 'guid'):
-        require(len({getattr(entry, field) for entry in members}) == len(members))
+    validate_group(members, pin.node)
     require(replace(pin, pod_uid='receipt') in members)
     rows = sorted((p.claim_uid, p.pv_uid, p.guid, p.mib) for p in members)
     context = json.dumps(['roost-group-v1', pin.node, rows], separators=(',', ':')).encode()
     initiator = 'iqn.2026-12.me.joyfullee:' + pin.node + '-' + hashlib.sha256(context).hexdigest()[:24]
     grant, secret = session(pin, peer, uid)
     return replace(grant, initiator=initiator), secret
+
+
+def validate_group(members, node):
+    require(2 <= len(members) <= 32)
+    for entry in members:
+        entry.validate(worker=True)
+        require(entry.node == node and entry.pod_uid == 'receipt')
+    for field in ('claim_uid', 'pv_uid', 'guid'):
+        require(len({getattr(entry, field) for entry in members}) == len(members))
+
+
+def worker_pins(root):
+    data = json.loads(private(root, 'publication.json'), object_pairs_hook=unique)
+    if isinstance(data, dict):
+        pin = Publication(**data)
+        pin.validate(worker=True)
+        return [pin]
+    require(isinstance(data, list) and 2 <= len(data) <= 32)
+    pins = [Publication(**row) for row in data]
+    validate_group(pins, pins[0].node)
+    require(not os.path.lexists(root / 'alternate'))
+    require(private(root, 'sessions') == b'until-drain')
+    material(root, True)
+    return pins
 
 
 def material(root, derived):
