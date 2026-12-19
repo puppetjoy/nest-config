@@ -889,6 +889,26 @@ all approved access to the share owner. Enforce pod isolation by controlling
 which shares are mounted, including access by privileged workloads. Check
 actual application UIDs and avoid recursive fsGroup ownership changes.
 
+### Production worker NFS boot
+
+On Eagle and Kite, `eyrie-nfs-boot` restores a retained private keytab
+from encrypted `/var/lib` into empty tmpfs at boot. Only successful
+restoration starts the static client. Without enrollment the worker
+keeps the explicit staging workflow. No ticket caches, block peers,
+attachment receipts or server credentials are persisted by this unit.
+
+After verifying the production mount and live client, use Bolt as root
+on the corresponding worker to run `/usr/local/lib/eyrie-worker/eyrie-nfs-boot`
+with `preview SERIES STATE_UID STATE_GUID CLIENT_INVOCATION`. Use the
+production ledger identity and that worker's NFS invocation, not its
+block invocation. Repeat with `retain` once and read back with `verify`.
+After boot, verify against the new invocation and check ticket issuance
+and the actual workload mount. Never overwrite partial state. Before
+rotation or retirement, fence mounts and stop the client, verify both
+copies against the production receipt, then move the saved directory
+out of the boot path under root-only encrypted custody before retiring
+runtime inputs. Check inactive boot environments before restoring one.
+
 ## Production attachment permissions
 
 Use `nest::eyrie::production::permissions` with a fresh series and the

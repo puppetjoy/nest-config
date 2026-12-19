@@ -60,6 +60,8 @@ private() {
   [[ -d $1 && ! -L $1 && $(stat -c '%u:%g:%a' "$1") == 0:0:700 && $(stat -c %d "$1") == "$(stat -c %d /run)" ]]
   [[ ! -L $1/receipt && $(<"$1/receipt") == "$label" ]]
 }
+# A retained production credential must first be retired separately while fenced.
+[[ ! -e /var/lib/eyrie-nfs-client && ! -L /var/lib/eyrie-nfs-client ]]
 if [[ $action == retire ]]; then
   private "$root"
   keytab "$root/nfs.keytab"

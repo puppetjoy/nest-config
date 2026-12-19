@@ -81,6 +81,28 @@ class nest::base::fs {
         tag    => 'eyrie_worker',
       }
 
+      if $facts['networking']['hostname'] in ['eagle', 'kite'] {
+        file { '/usr/local/lib/eyrie-worker/eyrie-nfs-boot':
+          ensure => file,
+          owner  => 'root',
+          group  => 'root',
+          mode   => '0700',
+          source => 'puppet:///modules/nest/scripts/eyrie-nfs-boot',
+          tag    => 'eyrie_worker_boot',
+        }
+
+        systemd::unit_file { 'eyrie-nfs-boot.service':
+          source => 'puppet:///modules/nest/scripts/eyrie-nfs-boot.service',
+          tag    => 'eyrie_worker_boot',
+        }
+
+        service { 'eyrie-nfs-boot':
+          enable  => true,
+          require => [Systemd::Unit_file['eyrie-nfs-boot.service'], File['/usr/local/lib/eyrie-worker/eyrie-nfs-boot']],
+          tag     => 'eyrie_worker_boot',
+        }
+      }
+
       ['eyrie-nfs-tickets', 'eyrie-nfs-client'].each |String $program| {
         file { "/usr/local/lib/eyrie-worker/${program}":
           ensure => file,

@@ -1,0 +1,15 @@
+[Unit]
+Description=Recover the private Eyrie NFS client credential
+ConditionPathIsDirectory=/var/lib/eyrie-nfs-client
+RequiresMountsFor=/var/lib/eyrie-nfs-client
+After=network-online.target
+OnSuccess=eyrie-nfs-client.service
+
+[Service]
+Type=oneshot
+UMask=0077
+LimitCORE=0
+ExecStart=/usr/local/lib/eyrie-worker/eyrie-nfs-boot restore
+
+[Install]
+WantedBy=multi-user.target
