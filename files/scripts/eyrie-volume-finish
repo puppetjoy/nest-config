@@ -43,14 +43,16 @@ def clear(root, expected):
     root.rmdir()
 
 
-def worker(root, pin, host):
+def worker(root, host):
     check(not os.path.lexists('/var/lib/eyrie-publish'))
-    pin.validate(worker=True)
-    check(pin.node == host and pin.pod_uid == 'receipt')
+    pins = worker_pins(root)
+    check(len(pins) == 1 or SCOPE == 'production')
+    check(all(pin.node == host and pin.pod_uid == 'receipt' for pin in pins))
     check(not any(Path('/sys/class/iscsi_session').iterdir()))
     for path in ('/run/eyrie-csi', '/dev/eyrie-granted', '/var/lib/kubelet/plugins/block.roost.eyrie'):
         check(not os.path.lexists(path))
-    check('pvc-' + pin.claim_uid not in Path('/proc/self/mountinfo').read_text())
+    mounts = Path('/proc/self/mountinfo').read_text()
+    check(all(pin.volume not in mounts for pin in pins))
     run('systemctl', 'is-active', 'kubelet', 'crio')
     names = COMMON | {'peer'}
     if os.path.lexists(root / 'retained'):
@@ -117,14 +119,14 @@ def finish(host, series, invocation, uid, guid):
             check(private(root, name) == value.encode('ascii'))
         for field, value in [('ActiveState', 'inactive'), ('Result', 'success'), ('ExecMainStatus', '0')]:
             check(run('systemctl', 'show', '-p', field, '--value', root.name + '.service') == value)
-        pin = Publication(**json.loads(private(root, 'publication.json'), object_pairs_hook=unique))
         if host == 'kestrel':
+            pin = Publication(**json.loads(private(root, 'publication.json'), object_pairs_hook=unique))
             with open('/run/lock/roost-2460.lock', 'a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 controller(root, pin, series, uid, guid)
         else:
             check(uid == guid == 'none')
-            worker(root, pin, host)
+            worker(root, host)
     finally:
         os.close(fd)
     print('retired', invocation)
@@ -135,5 +137,5 @@ if __name__ == '__main__':
     os.umask(0o077)
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
     sys.path.insert(0, '/usr/local/lib/eyrie-' + ('storage' if sys.argv[1] == 'kestrel' else 'worker'))
-    from eyrie_block import Publication, private, unique
+    from eyrie_block import Publication, private, unique, worker_pins
     finish(*sys.argv[1:])

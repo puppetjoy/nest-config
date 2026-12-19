@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 SCOPE = sys.argv.pop(1)
@@ -45,33 +46,70 @@ def lock(path):
     return fd
 
 
-def wrap(root, node, series, public):
+def wrap(root, node, series, public, policy):
     key = os.urandom(32)
-    pin = json.loads(private(root, 'publication.json'), object_pairs_hook=unique)
-    check(pin['node'] == 'scheduler' and pin['pod_uid'] == 'template')
-    pin.update(node=node, pod_uid='receipt')
-    Publication(**pin).validate(worker=True)
-    packet = json.dumps([SCOPE, series, pin, key.hex()], separators=(',', ':')).encode('ascii')
+    claims = policy['claims']
+    grouped = len(claims) > 1
+    check(policy['environment'] == SCOPE and 1 <= len(claims) <= 32)
+    check(not grouped or SCOPE == 'production')
+    check(private(root, 'independent') == (b'grouped' if grouped else b'1'))
+    pins, directories = [], []
+    for claim in claims:
+        check(claim['storage_class'] == f'roost-{SCOPE}-block')
+        check(claim['namespace'] in (('default', 'joyride', 'test') if grouped else (NAMESPACE,)))
+        check(str(uuid.UUID(claim['uid'])) == claim['uid'])
+        directory = root / ('pvc-' + claim['uid']) if grouped else root
+        check(node in json.loads(private(directory, 'consumer.json'), object_pairs_hook=unique)['workers'])
+        pin = json.loads(private(directory, 'publication.json'), object_pairs_hook=unique)
+        check(pin['claim_uid'] == claim['uid'] and pin['node'] == 'scheduler' and pin['pod_uid'] == 'template')
+        pin.update(node=node, pod_uid='receipt')
+        Publication(**pin).validate(worker=True)
+        pins.append(pin)
+        directories.append(directory)
+    if grouped:
+        validate_group([Publication(**pin) for pin in pins], node)
+        check(set(root.glob('pvc-*')) == set(directories))
+    # Keep each OAEP plaintext bounded. The fresh common key binds packets
+    # to this pairing; their position and count prevent splicing or truncation.
+    packets = []
     with tempfile.NamedTemporaryFile(dir=root) as f:
         f.write(public)
         f.flush()
-        sealed = run('openssl', 'pkeyutl', '-encrypt', '-pubin', '-keyform', 'DER', '-inkey',
-                     f.name, *PADDING, data=packet)
-    check(len(sealed) == 512)
-    write(root / ('peer.' + node), key)
-    return sealed
+        for index, pin in enumerate(pins):
+            fields = [SCOPE, series, pin, key.hex()]
+            if grouped:
+                fields.extend([index, len(pins)])
+            packet = json.dumps(fields, separators=(',', ':')).encode('ascii')
+            sealed = run('openssl', 'pkeyutl', '-encrypt', '-pubin', '-keyform', 'DER', '-inkey',
+                         f.name, *PADDING, data=packet)
+            check(len(sealed) == 512)
+            packets.append(sealed)
+    for directory in directories:
+        write(directory / ('peer.' + node), key)
+    return b''.join(packets)
 
 
 def unwrap(root, node, series, sealed):
     path = root / f'private-{series}.pem'
-    check(len(sealed) == 512 and private(root, f'private-{series}.pem'))
-    data = run('openssl', 'pkeyutl', '-decrypt', '-inkey', path, *PADDING, data=sealed)
-    scope, identity, pin, secret = json.loads(data, object_pairs_hook=unique)
-    check(scope == SCOPE and identity == series and pin['node'] == node and pin['pod_uid'] == 'receipt')
-    Publication(**pin).validate(worker=True)
-    check(re.fullmatch('[a-f0-9]{64}', secret))
-    write(root / 'publication.json', json.dumps(pin).encode('ascii'))
-    write(root / 'peer', bytes.fromhex(secret))
+    count, remainder = divmod(len(sealed), 512)
+    check(not remainder and 1 <= count <= 32 and private(root, path.name))
+    check(count == 1 or SCOPE == 'production')
+    pins, keys = [], set()
+    for index in range(count):
+        packet = sealed[index * 512:(index + 1) * 512]
+        data = run('openssl', 'pkeyutl', '-decrypt', '-inkey', path, *PADDING, data=packet)
+        scope, identity, pin, secret, *order = json.loads(data, object_pairs_hook=unique)
+        check(order == ([] if count == 1 else [index, count]))
+        check(scope == SCOPE and identity == series and pin['node'] == node and pin['pod_uid'] == 'receipt')
+        Publication(**pin).validate(worker=True)
+        check(re.fullmatch('[a-f0-9]{64}', secret))
+        keys.add(bytes.fromhex(secret))
+        pins.append(pin)
+    if count > 1:
+        validate_group([Publication(**pin) for pin in pins], node)
+    key, = keys
+    write(root / 'publication.json', json.dumps(pins if count > 1 else pins[0]).encode('ascii'))
+    write(root / 'peer', key)
     write(root / 'sessions', b'until-drain')
     path.unlink()
     write(root / (SCOPE + '-series'), series.encode('ascii'))
@@ -93,13 +131,9 @@ def main(action, node, series, value):
     check(not any(os.path.lexists(root / item) for item in ('start-requested', 'started', 'drain')))
     if controller:
         check(private(root, SCOPE + '-series') == series.encode('ascii'))
-        check(private(root, 'sessions') == b'until-drain' and private(root, 'independent') == b'1')
+        check(private(root, 'sessions') == b'until-drain')
         policy = json.loads(private(Path('/etc/eyrie-controller'), 'policy.json'), object_pairs_hook=unique)
-        claim, = policy['claims']
-        check((policy['environment'], claim['namespace']) == (SCOPE, NAMESPACE) and claim['storage_class'] == f'roost-{SCOPE}-block')
-        check(claim['uid'] == json.loads(private(root, 'publication.json'))['claim_uid'])
-        check(node in json.loads(private(root, 'consumer.json'))['workers'])
-        result = wrap(root, node, series, base64.b64decode(value, validate=True))
+        result = wrap(root, node, series, base64.b64decode(value, validate=True), policy)
     elif action == 'prepare':
         write(root / 'pending', (SCOPE + ':' + series).encode('ascii'))
         key = root / f'private-{series}.pem'
@@ -123,5 +157,5 @@ if __name__ == '__main__':
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     sys.path.insert(0, '/usr/local/lib/eyrie-' + ('storage' if sys.argv[1] == 'seal' else 'worker'))
-    from eyrie_block import Publication, private, unique
+    from eyrie_block import Publication, private, unique, validate_group
     main(*sys.argv[1:])
