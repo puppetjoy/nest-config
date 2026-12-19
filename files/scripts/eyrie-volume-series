@@ -53,7 +53,11 @@ if [[ $1 == kestrel ]]; then
   jq -e '.node == "scheduler" and .pod_uid == "template"' publication.json >/dev/null
 else
   [[ ! -e alternate && ! -L alternate && -f peer ]]
-  jq -e --arg node "$1" '.node == $node and .pod_uid == "receipt"' publication.json >/dev/null
+  jq -e --arg node "$1" --arg scope "$scope" '
+    def worker: .node == $node and .pod_uid == "receipt";
+    if type == "array" then
+      $scope == "production" and length >= 2 and length <= 32 and all(worker)
+    else worker end' publication.json >/dev/null
 fi
 case $2 in
   start)
