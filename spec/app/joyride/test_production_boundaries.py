@@ -214,7 +214,11 @@ class ProductionBoundaries(unittest.TestCase):
         pod = deployment['template']['spec']
         container, = pod['containers']
         self.assertEqual(deployment['replicas'], 1)
-        self.assertEqual(pod['securityContext']['fsGroupChangePolicy'], 'OnRootMismatch')
+        for deployment_resource in self.deployments:
+            spec = deployment_resource['spec']['template']['spec']
+            if any('persistentVolumeClaim' in v for v in spec.get('volumes', [])):
+                self.assertNotIn('fsGroup', spec.get('securityContext', {}))
+                self.assertNotIn('fsGroupChangePolicy', spec.get('securityContext', {}))
         self.assertEqual(container['resources']['limits']['memory'], '2048Mi')
         self.assertEqual(self.resources['app']['spec']['strategy'], {
             'type': 'RollingUpdate', 'rollingUpdate': {'maxUnavailable': 0, 'maxSurge': 1},

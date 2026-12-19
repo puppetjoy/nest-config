@@ -455,8 +455,6 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext:
-            fsGroup: 10001
-            fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:

@@ -41,9 +41,6 @@ resources:
               restartPolicy: Never
               nodeSelector:
                 node-role.kubernetes.io/worker: ''
-              securityContext:
-                fsGroup: 10001
-                fsGroupChangePolicy: OnRootMismatch
               imagePullSecrets:
               - name: joyride-test-backup-pull
               - name: joyride-test-pull

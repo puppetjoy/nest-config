@@ -57,10 +57,8 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext: &id006
-            fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
-            fsGroupChangePolicy: OnRootMismatch
           imagePullSecrets:
           - name: joyride-pull
           containers:
@@ -500,9 +498,6 @@ resources:
               restartPolicy: Never
               nodeSelector:
                 node-role.kubernetes.io/worker: ''
-              securityContext:
-                fsGroup: 10001
-                fsGroupChangePolicy: OnRootMismatch
               imagePullSecrets:
               - name: joyride-backup-pull
               - name: joyride-pull
@@ -689,7 +684,11 @@ resources:
             spec:
               automountServiceAccountToken: false
               restartPolicy: Never
-              securityContext: *id006
+              securityContext:
+                fsGroup: 10001
+                seccompProfile:
+                  type: RuntimeDefault
+                fsGroupChangePolicy: OnRootMismatch
               imagePullSecrets:
               - name: joyride-pull
               containers:
@@ -917,8 +916,6 @@ resources:
             node-role.kubernetes.io/worker: ''
           terminationGracePeriodSeconds: 150
           securityContext:
-            fsGroup: 10001
-            fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:

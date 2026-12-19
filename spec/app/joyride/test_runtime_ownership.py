@@ -29,9 +29,8 @@ class RuntimeOwnership(unittest.TestCase):
         self.assertEqual(volume, {'name': 'source', 'persistentVolumeClaim': {
             'claimName': 'joyride-test-data', 'readOnly': True,
         }})
-        self.assertEqual(pod['securityContext'], {
-            'fsGroup': 10001, 'fsGroupChangePolicy': 'OnRootMismatch',
-        })
+        self.assertNotIn('fsGroup', pod.get('securityContext', {}))
+        self.assertNotIn('fsGroupChangePolicy', pod.get('securityContext', {}))
         security = backup['securityContext']
         self.assertEqual(security['runAsUser'], 0)
         self.assertIs(security['allowPrivilegeEscalation'], False)

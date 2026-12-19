@@ -449,7 +449,6 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext:
-            fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:
@@ -755,7 +754,6 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext:
-            fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:
@@ -876,7 +874,6 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext:
-            fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:
@@ -1028,7 +1025,6 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext:
-            fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:
@@ -1144,7 +1140,6 @@ resources:
           nodeSelector:
             node-role.kubernetes.io/worker: ''
           securityContext:
-            fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault
           imagePullSecrets:
