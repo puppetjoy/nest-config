@@ -1,0 +1,64 @@
+#!/bin/bash
+# Retain only a verified production worker keytab, never a ticket or block grant.
+set -euo pipefail
+umask 077
+ulimit -c 0
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+host=$(hostname -s)
+[[ $EUID == 0 && $host =~ ^(eagle|kite)$ && ! -e /etc/krb5.keytab && ! -L /etc/krb5.keytab ]]
+exec 9>/run/lock/eyrie-nfs-client.lock
+flock -n 9
+live=/run/eyrie-nfs-client
+saved=/var/lib/eyrie-nfs-client
+[[ $(findmnt -nro FSTYPE -T /run) == tmpfs ]]
+ds=$(findmnt -nro SOURCE -t zfs -T /var/lib)
+[[ $(zfs get -Ho value encryptionroot,keystatus "$ds") == "$host/crypt"$'\navailable' ]]
+check() {
+  local dir=$1 file
+  [[ ! -L $dir && -d $dir && $(stat -c %u:%g:%a "$dir") == 0:0:700 ]]
+  [[ $(stat -c %d "$dir") == "$(stat -c %d "${dir%/*}")" ]]
+  [[ $(ls -A "$dir") == $'nfs.env\nnfs.keytab\nreceipt' ]]
+  for file in "$dir"/*; do
+    [[ ! -L $file && -f $file && $(stat -c %u:%g:%a:%h "$file") == 0:0:600:1 ]]
+  done
+  [[ $(<"$dir/receipt") =~ ^[a-f0-9]{64}$ ]]
+  [[ $(klist -k "$dir/nfs.keytab" | awk 'NR>3 {print $2}' | sort -u) == "nfs/$host@NFS.EYRIE" ]]
+  printf '%s\n' "WORKER_PRINCIPAL=nfs/$host@NFS.EYRIE" SERVER_PRINCIPAL=nfs/kestrel.nest@NFS.EYRIE WORKLOAD_UIDS=1001 | cmp -s - "$dir/nfs.env"
+}
+copy() {
+  local src=$1 dst=$2 file
+  [[ ! -e $dst && ! -L $dst ]]
+  mkdir -m700 "$dst.new"
+  for file in nfs.keytab nfs.env receipt; do
+    install -m600 "$src/$file" "$dst.new/$file"
+    cmp -s "$src/$file" "$dst.new/$file"
+  done
+  check "$dst.new"
+  mv -T "$dst.new" "$dst"
+}
+case $1 in
+  restore)
+    [[ $# == 1 && $(systemctl show -p ActiveState --value eyrie-nfs-client) == inactive ]]
+    check "$saved"
+    copy "$saved" "$live" ;;
+  preview|retain|verify)
+    [[ $# == 5 && $2 =~ ^[a-f0-9]{32}$ && $3 =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
+    [[ $4 =~ ^[1-9][0-9]{0,19}$ && $5 =~ ^[a-f0-9]{32}$ ]]
+    check "$live"
+    printf 'production:%s:%s:%s:%s' "$2" "$host" "$3" "$4" | sha256sum | cut -d' ' -f1 | tr -d '\n' | cmp -s - "$live/receipt"
+    systemctl is-active --quiet eyrie-nfs-client
+    [[ $(systemctl show -p InvocationID --value eyrie-nfs-client) == "$5" ]]
+    if [[ $1 == preview ]]; then
+      [[ ! -e $saved && ! -L $saved && ! -e $saved.new && ! -L $saved.new ]]
+      echo preview
+      exit 0
+    fi
+    if [[ $1 == retain ]]; then
+      copy "$live" "$saved"
+      sync -f "$saved"
+    fi
+    check "$saved" ;;
+  *) exit 1 ;;
+esac
+for file in nfs.keytab nfs.env receipt; do cmp -s "$live/$file" "$saved/$file"; done
+echo verified
