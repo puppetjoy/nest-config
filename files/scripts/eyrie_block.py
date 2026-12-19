@@ -6,7 +6,7 @@ import os
 import stat
 import subprocess
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from eyrie_grant import Grant, require
@@ -95,6 +95,27 @@ def session(pin, peer, uid):
     require(type(peer) is bytes and len(peer) == 32)
     require(type(uid) is str and str(uuid.UUID(uid)) == uid)
     return pin.grant(hmac.digest(peer, b'roost-attachment-v1\x00' + uid.encode('ascii'), 'sha256'))
+
+
+def grouped_session(pin, peer, uid, members):
+    """Share a daemon IQN, never a CHAP pair, across a pinned worker set.
+
+    The controller and worker independently supply the same local routing
+    table. Bind it to the receipt so an incomplete or stale set fails shut.
+    """
+    members = tuple(members)
+    require(2 <= len(members) <= 32)
+    for entry in members:
+        entry.validate(worker=True)
+        require(entry.node == pin.node and entry.pod_uid == 'receipt')
+    for field in ('claim_uid', 'pv_uid', 'guid'):
+        require(len({getattr(entry, field) for entry in members}) == len(members))
+    require(replace(pin, pod_uid='receipt') in members)
+    rows = sorted((p.claim_uid, p.pv_uid, p.guid, p.mib) for p in members)
+    context = json.dumps(['roost-group-v1', pin.node, rows], separators=(',', ':')).encode()
+    initiator = 'iqn.2026-12.me.joyfullee:' + pin.node + '-' + hashlib.sha256(context).hexdigest()[:24]
+    grant, secret = session(pin, peer, uid)
+    return replace(grant, initiator=initiator), secret
 
 
 def material(root, derived):

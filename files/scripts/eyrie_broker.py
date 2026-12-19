@@ -138,6 +138,101 @@ def ext4_anchor(grant, window, targets, *, readonly):
             inspect_disk(final, disk)
 
 
+def serve_ext4_series(listeners, peer, network, window, consume, draining):
+    """One private listener per pinned volume, one daemon per worker.
+
+    Stop admissions on any error, but keep unrelated disks open until their
+    own verified releases. Failure still requires independent target fencing.
+    """
+    import selectors
+    from contextlib import ExitStack
+    from dataclasses import replace
+    from eyrie_block import grouped_session
+    from eyrie_daemon import private_daemon
+    from eyrie_session import inventory
+
+    require(type(network) is int and network >= 3)
+    require(os.path.samefile(f'/proc/self/fd/{network}', '/proc/1/ns/net'))
+    listeners = dict(listeners)
+    members = tuple(listeners.values())
+    require(2 <= len(members) <= 32)
+    active = {}
+    failure = None
+    login = None
+    with selectors.DefaultSelector() as events, ExitStack() as daemon, ExitStack() as uncertain:
+        for listener in listeners:
+            require(listener.family == socket.AF_UNIX and listener.type == socket.SOCK_SEQPACKET)
+            events.register(listener, selectors.EVENT_READ)
+        stopped = False
+        while True:
+            try:
+                stopping = stopped or failure or draining()
+            except Exception as error:
+                failure = stopping = error
+            if stopping:
+                if not stopped:
+                    stopped = True
+                    for listener in listeners:
+                        if listener in events.get_map():
+                            events.unregister(listener)
+                        listener.close()
+                if not events.get_map():
+                    if failure:
+                        raise failure
+                    require(not active and not inventory([]))
+                    return
+            for key, _ in events.select(1):
+                if not isinstance(key.fileobj, socket.socket):
+                    raise TypeError('invalid series socket')
+                events.unregister(key.fileobj)
+                stack = ExitStack()
+                conn = None
+                try:
+                    if key.data is None:
+                        if failure or draining():
+                            continue
+                        listener = key.fileobj
+                        pin = listeners[listener]
+                        conn = stack.enter_context(listener.accept()[0])
+                        _peer(conn)
+                        pod = _frame(conn, 36).decode('ascii')
+                        receipt = _frame(conn, 68)
+                        uid = receipt[:36].decode('ascii')
+                        grant, secret = grouped_session(replace(pin, pod_uid=pod), peer, uid, members)
+                        ticket = uuid.UUID(uid)
+                        _, pair = grant.accept(secret, receipt)
+                        require(grant.target not in active and inventory(active) == active)
+                        consume(uid)
+                        if login is None:
+                            login = daemon.enter_context(private_daemon(grant, pair, network))
+                        stack.enter_context(login(grant, pair))
+                        active[grant.target] = inventory([*active, grant.target])[grant.target]
+                        stack.callback(active.pop, grant.target)
+                        fd = stack.enter_context(ext4_anchor(grant, window(grant), active.keys, readonly=False))
+                        identity = describe(fd, ticket)
+                        require(socket.send_fds(conn, [identity], [fd]) == len(identity))
+                        events.register(conn, selectors.EVENT_READ, (listener, stack, fd, ticket, identity))
+                    else:
+                        conn = key.fileobj
+                        listener, stack, fd, ticket, identity = key.data
+                        require(_frame(conn, 25) == b'released ' + ticket.bytes)
+                        require(describe(fd, ticket) == identity)
+                        with conn.dup() as ack:
+                            stack.close()
+                            require(inventory(active) == active)
+                            ack.sendall(b'closed ' + ticket.bytes)
+                        if not stopped and not failure and not draining():
+                            events.register(listener, selectors.EVENT_READ)
+                except Exception as error:
+                    # A failed handoff might already have delivered a disk.
+                    # Never tear down its daemon under another active writer.
+                    uncertain.callback(stack.close)
+                    if conn is not None:
+                        conn.close()
+                    failure = failure or error
+                    print('Block series stopped admitting:', type(error).__name__, flush=True)
+
+
 def serve_ext4_group(listener, admissions, secret, network, window, *, timeout):
     """Serve a bounded set of one-shot grants under the host's exclusive lock.
 
