@@ -659,6 +659,22 @@ the deleting attachment and finalizer again without enabling a target. A
 missing object, missing finalizer or changed UID requires manual reconciliation;
 none proves a safe handoff. Do not run older controllers against this ledger.
 
+### Cold fence after a Kestrel reboot
+
+New reservations also journal the kernel boot ID in `attachment_boot` in
+that same transaction. The witness is removed with the reservation. For an
+interrupted production ext4 grant, keep the controller stopped, quiesce the
+consumer and verify the old worker has no remaining mount or session. Under
+`attacher.lock` on the original live ledger, independently pin the pre-reboot
+Kestrel boot ID and original receipt-free ticket. `cold_fence(directory, api,
+ticket, previous_boot, eyrie_lio.cold_probe)` checks the changed boot, Bound
+Retain pair and exact deleting, protected attachment while holding an
+exclusive unmapped backstore. It records only the fence. Verify clean
+backend teardown before the separate `resume_release` step above. Neither
+step starts automatically. Never use this on restored state or manufacture
+a witness for a legacy reservation. Missing evidence requires manual
+reconciliation.
+
 ## Shared file exports
 
 Use `eyrie_share.export_plan` with a cluster-pinned API, the complete
