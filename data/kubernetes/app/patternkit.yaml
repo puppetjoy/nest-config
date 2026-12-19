@@ -134,6 +134,7 @@ resources:
       oauth_proxy.py: "%{nest::service::patternkit::oauth_proxy_script_base64}"
       egress_proxy.py: "%{nest::service::patternkit::egress_proxy_script_base64}"
       workbench_bridge.py: "%{nest::service::patternkit::workbench_bridge_script_base64}"
+      workbench_chrome.js: "%{nest::service::patternkit::chrome_script_base64}"
       workbench_mobile.js: "%{nest::service::patternkit::mobile_script_base64}"
       workbench_vault.js: "%{nest::service::patternkit::vault_policy_base64}"
       vault_route.py: "%{nest::service::patternkit::vault_route_base64}"
@@ -441,7 +442,7 @@ resources:
                   # Only this container loads the trusted channel filter. Firefox
                   # content sandboxes and add-on signature enforcement stay on.
                   printf '%s\n' 'pref("general.config.sandbox_enabled", false);' > /usr/lib64/firefox/defaults/pref/workbench.js
-                  cat /opt/patternkit/workbench_vault.js >> /usr/lib64/firefox/firefox.cfg
+                  cat /opt/patternkit/workbench_vault.js /opt/patternkit/workbench_chrome.js >> /usr/lib64/firefox/firefox.cfg
                   # Extend only the pinned Workbench UI module, in this container layer.
                   # A distinct URL keeps cached desktop assets out of the mobile path.
                   (
