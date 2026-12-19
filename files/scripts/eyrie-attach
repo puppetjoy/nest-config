@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, '/usr/local/lib/eyrie-storage')
 from eyrie_api import ApiError, StorageAPI
 from eyrie_attachment import Attachment
-from eyrie_block import DRIVER, PEERS, Publication, draining, material, private, session, unique
+from eyrie_block import DRIVER, PEERS, Publication, draining, grouped_session, material, private, session, unique, validate_group
 from eyrie_controller import binding, boot_id, ledger, serve_attachment
 from eyrie_provision import capacity_mib, require
 from eyrie_supervisor import load_policy
@@ -128,8 +128,8 @@ def resolve(api, directory, entry, deadline):
     return pin
 
 
-def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha256=None, recovering=False):
-    """Require the original pending consumer and a live, single-slot registration."""
+def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha256=None, recovering=False, capacity=1):
+    """Require the original pending consumer and a live registration with matching capacity."""
     entry.validate()
     pin.validate()
     require(entry.ext4 and entry.driver == DRIVER and entry.uid == pin.claim_uid)
@@ -162,7 +162,7 @@ def consumer(api, pin, entry, *, pod, node_uid, csinode_uid, driver_uid, pod_sha
     if not drivers:
         return False
     driver, = drivers
-    require(driver['nodeID'] == pin.node and driver['allocatable']['count'] == 1)
+    require(driver['nodeID'] == pin.node and driver['allocatable']['count'] == capacity)
     return True
 
 
@@ -220,7 +220,7 @@ def deleting(api, ticket):
 
 
 @contextmanager
-def publication(api, state, runtime, entry, pin, recovery=None):
+def publication(api, state, runtime, entry, pin, recovery=None, members=()):
     from eyrie_lio import backstore, serve_writer, target
 
     expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
@@ -234,7 +234,8 @@ def publication(api, state, runtime, entry, pin, recovery=None):
     else:
         derived = os.path.lexists(runtime / 'peer')
         key = material(runtime, derived)
-    registered = partial(consumer, api, pin, entry, recovering=recovery is not None, **expected)
+    registered = partial(consumer, api, pin, entry, recovering=recovery is not None,
+                         capacity=len(members) or 1, **expected)
     previous = None
     if recovery is None:
         uid = pending(api, pin, registered)
@@ -242,7 +243,11 @@ def publication(api, state, runtime, entry, pin, recovery=None):
         original_ticket, previous = recovery
         require(derived and original_ticket.node == pin.node and registered())
         uid = original_ticket.uid
-    grant, secret = session(pin, key, uid) if derived else pin.grant(key)
+    if members:
+        require(derived)
+        grant, secret = grouped_session(pin, key, uid, members)
+    else:
+        grant, secret = session(pin, key, uid) if derived else pin.grant(key)
     del key
     ticket, credentials = ticket_for(pin, grant, secret, entry, uid)
     storage_class = api('/apis/storage.k8s.io/v1/storageclasses/' + entry.storage_class)
@@ -377,7 +382,7 @@ def rearm(api, jobs, templates):
             stream.write(raw)
 
 
-def independent_slot(api, state, runtime, directory, entry, template, count, occupied, seen, failed, idle_seconds, recovery=None):
+def independent_slot(api, state, runtime, directory, entry, template, count, occupied, seen, failed, idle_seconds, recovery=None, groups=None):
     raw = private(directory, 'consumer.json')
     expected = json.loads(raw, object_pairs_hook=unique)
     workers, _ = candidates(directory, expected)
@@ -422,19 +427,21 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
                 if recovery is not None:
                     require(node == recovery[0].node)
                     break
-                if node not in occupied:
+                if groups or node not in occupied:
                     break
             yield
         pin = replace(template, node=node, pod_uid=uid)
         pin.validate()
         pin.route(controller=True)
         seen.add(uid)
-        occupied.add(node)
-        with publication(api, state, directory, entry, pin, recovery) as (ticket, writer):
+        slot = (node, entry.uid) if groups else node
+        occupied.add(slot)
+        members = groups[node] if groups else ()
+        with publication(api, state, directory, entry, pin, recovery, members) as (ticket, writer):
             recovery = None
             while not (deleting(api, ticket) and writer.disconnected()):
                 yield
-        occupied.remove(node)
+        occupied.remove(slot)
         if (count is None or turn + 1 < count) and not failed and not draining(runtime):
             rearm(api, [(directory, entry, pin)], {directory: (path, raw)})
             print('Rearmed', entry.uid, flush=True)
@@ -517,7 +524,7 @@ def renewal(config, runtime, api, entries):
     return tick
 
 
-def cold_sessions(state, entries, lio):
+def cold_sessions(state, entries, lio, *, grouped=False):
     root = lio.RTSRoot()
     require(not list(root.targets) and not list(root.storage_objects) and not list(root.sessions))
     allowed = {entry.uid: entry for entry in entries}
@@ -529,7 +536,8 @@ def cold_sessions(state, entries, lio):
             require(entry.environment == 'production' and entry.namespace == 'default')
             require(not fenced and previous and str(uuid.UUID(previous)) == previous != boot_id())
             ticket = Attachment(**json.loads(identity, object_pairs_hook=unique))
-            require(ticket.claim_uid == claim and ticket.guid == guid and ticket.node in PEERS and ticket.node not in nodes)
+            require(ticket.claim_uid == claim and ticket.guid == guid and ticket.node in PEERS)
+            require(claim not in sessions and (grouped or ticket.node not in nodes))
             require(ticket.ext4 and ticket.receipt is None and ticket.claim == entry.claim and ticket.driver == DRIVER)
             require(binding(db, ticket, entry.environment, entry.storage_class) == identity)
             sessions[claim] = (ticket, previous)
@@ -537,7 +545,7 @@ def cold_sessions(state, entries, lio):
     return sessions
 
 
-def independent(api, state, runtime, entries, count, tick=None, *, recoveries=None):
+def independent(api, state, runtime, entries, count, tick=None, *, recoveries=None, grouped=False):
     # A single thread owns configfs. Stop new admissions after an error,
     # but continue servicing already published writers until normal release.
     idle_seconds = 180
@@ -553,11 +561,18 @@ def independent(api, state, runtime, entries, count, tick=None, *, recoveries=No
             idle_seconds = int(raw)
     if count is None:
         require(idle_seconds is None and tick is not None)
-    require(1 <= len(entries) <= 2 and len({entry.uid for entry in entries}) == len(entries))
+    groups = None
+    if grouped:
+        require(count is None and 2 <= len(entries) <= 32)
+        groups = {node: [] for node in PEERS}
+        peers = None
+    else:
+        require(1 <= len(entries) <= 2)
+    require(len({entry.uid for entry in entries}) == len(entries))
     require(len({(entry.namespace, entry.claim) for entry in entries}) == len(entries))
     active, failed = {}, []
     occupied, seen, guids, volumes = set(), set(), set(), set()
-    if recoveries:
+    if recoveries and not grouped:
         occupied.update(ticket.node for ticket, _ in recoveries.values())
     for entry in entries:
         entry.validate()
@@ -570,8 +585,21 @@ def independent(api, state, runtime, entries, count, tick=None, *, recoveries=No
         require(template.guid not in guids and template.pv_uid not in volumes)
         guids.add(template.guid)
         volumes.add(template.pv_uid)
+        if grouped:
+            require(entry.environment == 'production')
+            expected = json.loads(private(directory, 'consumer.json'), object_pairs_hook=unique)
+            _, keys = candidates(directory, expected)
+            if peers is None:
+                peers = keys
+            require(keys == peers)
+            for node in groups:
+                groups[node].append(replace(template, node=node, pod_uid='receipt'))
         active[entry.uid] = independent_slot(api, state, runtime, directory, entry, template, count,
-                                             occupied, seen, failed, idle_seconds, (recoveries or {}).get(entry.uid))
+                                             occupied, seen, failed, idle_seconds, (recoveries or {}).get(entry.uid), groups)
+    if grouped:
+        for node, members in groups.items():
+            validate_group(members, node)
+        del peers, keys
     with ExitStack() as cleanup:
         for slot in active.values():
             cleanup.callback(slot.close)
@@ -619,14 +647,17 @@ def run(config, state, runtime):
         else:
             require(not os.path.lexists(runtime / 'started'))
         if os.path.lexists(runtime / 'independent'):
-            require(os.path.lexists(runtime / 'sessions') and private(runtime, 'independent') == b'1')
+            mode = private(runtime, 'independent')
+            require(os.path.lexists(runtime / 'sessions') and mode in (b'1', b'grouped'))
+            grouped = mode == b'grouped'
             recoveries = None
             if os.path.lexists(runtime / 'cold-start'):
                 require(count is None and private(runtime, 'cold-start') == boot_id().encode('ascii'))
-                recoveries = cold_sessions(state, entries, lio)
+                recoveries = cold_sessions(state, entries, lio, grouped=grouped)
             else:
                 idle(state, lio)
-            independent(api, state, runtime, entries, count, renewal(config, runtime, api, entries), recoveries=recoveries)
+            independent(api, state, runtime, entries, count, renewal(config, runtime, api, entries),
+                        recoveries=recoveries, grouped=grouped)
             idle(state, lio)
             return
         require(count is not None and not os.path.lexists(runtime / 'renew.json'))
