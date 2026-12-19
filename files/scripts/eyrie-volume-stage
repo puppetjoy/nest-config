@@ -140,7 +140,7 @@ def persist(store, files):
 
 def nfs_pins(raw, series, uid, guid):
     pins = json.loads(raw)
-    require(type(pins) is list and len(pins) == 8 and pins[:3] == [series, uid, guid])
+    require(type(pins) is list and 8 <= len(pins) <= 132 and len(pins) % 4 == 0 and pins[:3] == [series, uid, guid])
     require(all(type(value) is str for value in pins))
     return pins
 
