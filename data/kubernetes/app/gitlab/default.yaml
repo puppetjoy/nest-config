@@ -1,4 +1,8 @@
 ---
+# A large archive can exceed two hours. Forbid overlap and let the next
+# schedule retry rather than repeating a capture after an uncertain upload.
+backup_job_active_deadline_seconds: 21600
+config_image: registry.eyrie/nest/config/main@sha256:ee61a39d70ae566d7b61c805c1e4291d1426e8a7c4e46d572a66e459200ddc4e
 resources:
   roost-ca:
     apiVersion: v1
@@ -85,6 +89,17 @@ values:
         connection:
           key: uploads
 patches:
+  21-backup:
+    patch:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: gitlab-backup
+        namespace: default
+      spec:
+        jobTemplate:
+          spec:
+            backoffLimit: 0
   20-toolbox-clients:
     patch:
       apiVersion: apps/v1
