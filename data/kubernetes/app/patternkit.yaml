@@ -135,6 +135,8 @@ resources:
       egress_proxy.py: "%{nest::service::patternkit::egress_proxy_script_base64}"
       workbench_bridge.py: "%{nest::service::patternkit::workbench_bridge_script_base64}"
       workbench_mobile.js: "%{nest::service::patternkit::mobile_script_base64}"
+      workbench_vault.js: "%{nest::service::patternkit::vault_policy_base64}"
+      vault_route.py: "%{nest::service::patternkit::vault_route_base64}"
       smoke_test.py: "%{nest::service::patternkit::smoke_test_script_base64}"
 
   workbench-browser-policy:
@@ -147,6 +149,13 @@ resources:
       policies.json: |-
         {
           "policies": {
+            "ExtensionSettings": {
+              "*": {"installation_mode": "blocked"},
+              "{446900e4-71c2-419f-a6a7-df9c091e268b}": {
+                "installation_mode": "force_installed",
+                "install_url": "file:///opt/nest/firefox/extensions/bitwarden.xpi"
+              }
+            },
             "Proxy": {
               "Mode": "manual",
               "HTTPProxy": "%{nest::kubernetes::service}-workbench-egress.%{nest::kubernetes::namespace}.svc:3128",
@@ -409,6 +418,7 @@ resources:
             joyfullee.me/tab-binding: explicit-visible-browser-generation-checked
             joyfullee.me/tab-identity: focused-bidi-session
             joyfullee.me/mobile-client: "%{nest::service::patternkit::mobile_checksum}"
+            joyfullee.me/vault-policy: "%{nest::service::patternkit::vault_policy_checksum}"
         spec:
           automountServiceAccountToken: false
           affinity: *affinity
@@ -428,6 +438,10 @@ resources:
                 - /bin/sh
                 - -ceu
                 - |
+                  # Only this container loads the trusted channel filter. Firefox
+                  # content sandboxes and add-on signature enforcement stay on.
+                  printf '%s\n' 'pref("general.config.sandbox_enabled", false);' > /usr/lib64/firefox/defaults/pref/workbench.js
+                  cat /opt/patternkit/workbench_vault.js >> /usr/lib64/firefox/firefox.cfg
                   # Extend only the pinned Workbench UI module, in this container layer.
                   # A distinct URL keeps cached desktop assets out of the mobile path.
                   (
@@ -522,6 +536,9 @@ resources:
                 - name: scripts
                   mountPath: /opt/patternkit
                   readOnly: true
+                - name: vault-key
+                  mountPath: /run/vault-route
+                  readOnly: true
                 - name: browser-policy
                   mountPath: /usr/lib64/firefox/distribution/policies.json
                   subPath: policies.json
@@ -586,6 +603,10 @@ resources:
               configMap:
                 name: "%{nest::kubernetes::service}-scripts"
                 defaultMode: 0555
+            - name: vault-key
+              secret:
+                secretName: patternkit-vault-key
+                defaultMode: 0400
             - name: browser-policy
               configMap:
                 name: "%{nest::kubernetes::service}-workbench-browser-policy"
@@ -593,6 +614,165 @@ resources:
               emptyDir:
                 medium: Memory
                 sizeLimit: 1Gi
+
+  vault-key:
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: patternkit-vault-key
+      namespace: "%{nest::kubernetes::namespace}"
+    stringData:
+      key: "%{nest::service::patternkit::vault_route_key}"
+
+  vault-tls:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: patternkit-vault-tls
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      secretName: patternkit-vault-tls
+      issuerRef:
+        name: "%{lookup('cert_issuer')}"
+        kind: "%{lookup('cert_issuer_kind')}"
+      dnsNames: [patternkit-vault-route.ai.svc]
+
+  vault-route:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: "%{nest::kubernetes::service}-vault-route"
+      namespace: "%{nest::kubernetes::namespace}"
+      labels:
+        app: "%{nest::kubernetes::service}-vault-route"
+        app.kubernetes.io/name: patternkit-workbench
+        app.kubernetes.io/component: vault-route
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app: "%{nest::kubernetes::service}-vault-route"
+      template:
+        metadata:
+          annotations:
+            joyfullee.me/vault-route: "%{nest::service::patternkit::vault_route_checksum}"
+          labels:
+            app: "%{nest::kubernetes::service}-vault-route"
+            app.kubernetes.io/name: patternkit-workbench
+            app.kubernetes.io/component: vault-route
+        spec:
+          automountServiceAccountToken: false
+          affinity: *affinity
+          tolerations: *tolerations
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: vault-route
+              image: "%{lookup('runtime_image')}"
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 1000
+              command: [python3, -B, /opt/patternkit/vault_route.py]
+              ports:
+                - name: proxy
+                  containerPort: 3129
+              readinessProbe:
+                tcpSocket:
+                  port: proxy
+                periodSeconds: 5
+                timeoutSeconds: 2
+              livenessProbe:
+                tcpSocket:
+                  port: proxy
+                periodSeconds: 20
+                timeoutSeconds: 2
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 96Mi
+              volumeMounts:
+                - name: route-tls
+                  mountPath: /run/route-tls
+                  readOnly: true
+                - name: vault-key
+                  mountPath: /run/vault-route
+                  readOnly: true
+                - name: scripts
+                  mountPath: /opt/patternkit
+                  readOnly: true
+          volumes:
+            - name: route-tls
+              secret:
+                secretName: patternkit-vault-tls
+            - name: vault-key
+              secret:
+                secretName: patternkit-vault-key
+            - name: scripts
+              configMap:
+                name: "%{nest::kubernetes::service}-scripts"
+                defaultMode: 0555
+
+  vault-route-service:
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: "%{nest::kubernetes::service}-vault-route"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      selector:
+        app: "%{nest::kubernetes::service}-vault-route"
+      ports:
+        - name: proxy
+          port: 3129
+          targetPort: proxy
+
+  vault-route-isolation:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: "%{nest::kubernetes::service}-vault-route-isolation"
+      namespace: "%{nest::kubernetes::namespace}"
+    spec:
+      podSelector:
+        matchLabels:
+          app: "%{nest::kubernetes::service}-vault-route"
+      policyTypes: [Ingress, Egress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  app: "%{nest::kubernetes::service}-workbench"
+          ports:
+            - protocol: TCP
+              port: 3129
+      egress:
+        - to:
+            - namespaceSelector: {}
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+        - to:
+            - ipBlock:
+                cidr: 45.77.156.204/32
+            - ipBlock:
+                cidr: 2001:19f0:1000:e1dc::204/128
+          ports:
+            - protocol: TCP
+              port: 443
 
   workbench-egress:
     apiVersion: apps/v1
@@ -802,6 +982,13 @@ resources:
           ports:
             - protocol: TCP
               port: 3128
+        - to:
+            - podSelector:
+                matchLabels:
+                  app: "%{nest::kubernetes::service}-vault-route"
+          ports:
+            - protocol: TCP
+              port: 3129
 
   workbench-ingress-isolation:
     apiVersion: networking.k8s.io/v1
