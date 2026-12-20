@@ -15,7 +15,27 @@ class nest::service::eyrie_control {
     source => 'puppet:///modules/nest/scripts/eyrie-control-check.py',
   }
 
-  ['control-check', 'apiserver', 'controller-manager', 'scheduler'].each |String $role| {
+  file { '/usr/local/sbin/eyrie-recovery':
+    ensure => file,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0700',
+    source => 'puppet:///modules/nest/scripts/eyrie-recovery.py',
+  }
+
+  file { '/etc/eyrie-recovery.pem':
+    ensure => file,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0644',
+    source => 'puppet:///modules/nest/scripts/eyrie-recovery.pem',
+  }
+
+  systemd::unit_file { 'eyrie-recovery.timer':
+    source => 'puppet:///modules/nest/scripts/eyrie-recovery.timer',
+  }
+
+  ['control-check', 'apiserver', 'controller-manager', 'scheduler', 'recovery'].each |String $role| {
     systemd::unit_file { "eyrie-${role}.service":
       source => "puppet:///modules/nest/scripts/eyrie-${role}.service",
     }
