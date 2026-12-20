@@ -77,6 +77,11 @@ def wall():
     except (OSError, ValueError):
         data = {}
     groups = data.pop('ioPods', {})
+    for agent in data.get('agents', {}).get('rows', {}).values():
+        samples = agent.pop('samples', [])
+        if len(samples) > 1:
+            agent['usage'] = [a - b for a, b in zip(samples[-1], samples[0])]
+
     for kind in IO:
         try:
             data[kind] = rates(kind, groups) if groups else {}
