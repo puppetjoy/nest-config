@@ -276,7 +276,7 @@ function storage(stale){
 }
 function nest(stale){
  const rows=hosts.sort(alphabet).map(k=>{
-  const h=data.hosts?.[k]||{},state=stale?'Stale':h.state||'Unknown',darwin=k==='merlin';
+  const h=data.hosts?.[k]||{},state=stale?'Stale':h.state||'Unknown',darwin=h.os==='Darwin';
   const status=h.report==='failed'?'Failed':!h.reported?'Unknown':h.noop?'No-op':({changed:'Changed',unchanged:'Unchanged'}[h.report]||'Unknown');
   const old=stale||!recent(h.reported,28800),fresh=!stale&&recent(h.sampled,360);
   const name=k[0].toUpperCase()+k.slice(1).replace(/(\d+)/,' $1');
@@ -293,15 +293,16 @@ function nest(stale){
    `<span class="${fresh&&h.load>=100?'warn':''}">${pct(h.load)}</span>`],
    [state,status,fault?'Failed':old||!darwin&&(!fresh||sys==='—')?'Warning':'—']);
  }).join('');
- const systems=new Map();
+ const systems=new Map([['Linux',0],['Mac',0],['Unknown',0]]);
  for(const k of hosts){
-  const os=stale?'Unknown':data.hosts?.[k]?.os||'Unknown';
-  systems.set(os,(systems.get(os)||0)+1);
+  const fact=stale?null:data.hosts?.[k]?.os;
+  const os=fact==='Darwin'?'Mac':fact==='Linux'?'Linux':'Unknown';
+  systems.set(os,systems.get(os)+1);
  }
- const breakdown=[...systems].map(([os,n])=>`${n} ${esc(os)}`).join(' · ');
+ const breakdown=[...systems].filter(([,n])=>n).map(([os,n])=>`${n} ${os}`).join(' · ');
  const usage=!stale&&data.ram?ratio(data.ram[0],data.ram[1],2**30,'GiB'):'—';
  const cores=stale?[]:data.cpu||[];
- return `<aside><section class="fleet">${title('Fleet',`<span>${hosts.length} hosts · ${breakdown}</span>`)}${head('Host','Puppet','Kernel','Uptime','systemd','RAM','Load')}${rows}</section>
+ return `<aside><section class="fleet">${title('Fleet',`<span>${breakdown}</span>`)}${head('Host','Puppet','Kernel','Uptime','systemd','RAM','Load')}${rows}</section>
  <div class="lower">${graph('CPU',stale?[]:data.fleetCPU||[],ratio(cores[0],cores[1],1,'cores'),true)}${graph('RAM',stale?[]:data.weighted||[],usage,true)}</div></aside>${storage(stale)}`;
 }
 const cell=x=>`<span>${esc(x)}</span>`, bold=x=>`<b>${esc(x)}</b>`;
