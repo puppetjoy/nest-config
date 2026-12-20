@@ -112,7 +112,6 @@ nest::cnames:
   # Prod kubernetes services
   auth.registry.eyrie: 'ingress-workstations.eyrie'
   bitwarden.eyrie: 'ingress.eyrie'
-  ceph.eyrie: 'ingress.eyrie'
   gitlab.eyrie: 'ingress-workstations.eyrie'
   joyride.eyrie: 'ingress.eyrie'
   grafana.eyrie: 'ingress.eyrie'
@@ -125,7 +124,6 @@ nest::cnames:
   # Test kubernetes services
   auth.registry-test.eyrie: 'ingress-test.eyrie'
   bitwarden-test.eyrie: 'ingress-test.eyrie'
-  ceph-test.eyrie: 'ingress-test.eyrie'
   gitlab-test.eyrie: 'ingress-test.eyrie'
   joyride-test.eyrie: 'ingress-test.eyrie'
   grafana-test.eyrie: 'ingress-test.eyrie'
@@ -197,15 +195,11 @@ nest::host_records:
 
   # Test services
   ingress-test.eyrie: '172.21.1.0'
-  objectstore-test.eyrie: '172.21.1.0'
-  .objectstore-test.eyrie: '172.21.1.0'
   jump-test.eyrie: '172.21.1.1'
   ssh.gitlab-test.eyrie: '172.21.1.2'
 
   # Workstation services
   ingress-workstations.eyrie: '172.21.2.0'
-  objectstore.eyrie: '172.21.2.0'
-  .objectstore.eyrie: '172.21.2.0'
   ssh.gitlab.eyrie: '172.21.2.1'
 
   # Compute services
