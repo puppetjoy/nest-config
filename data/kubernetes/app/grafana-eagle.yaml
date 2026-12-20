@@ -26,6 +26,26 @@ resources:
       tcpproxy:
         services:
           - {name: grafana-eagle, port: 8443}
+  browser_certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: dash, namespace: monitoring}
+    spec:
+      secretName: dash-tls
+      dnsNames: [dash.eyrie]
+      issuerRef: {name: eyrie-ca, kind: ClusterIssuer}
+  browser_ingress:
+    apiVersion: projectcontour.io/v1
+    kind: HTTPProxy
+    metadata: {name: dash, namespace: monitoring}
+    spec:
+      ingressClassName: contour
+      virtualhost:
+        fqdn: dash.eyrie
+        tls: {secretName: dash-tls}
+      routes:
+        - services:
+            - {name: grafana-eagle, port: 4180}
   service:
     apiVersion: v1
     kind: Service
@@ -34,6 +54,7 @@ resources:
       selector: {app: grafana-eagle}
       ports:
         - {name: https, port: 8443, targetPort: 8443}
+        - {name: dashboard, port: 4180, targetPort: 4180}
   policy:
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
@@ -50,8 +71,12 @@ resources:
                 matchLabels:
                   app.kubernetes.io/component: envoy
                   app.kubernetes.io/instance: ingress
-          ports: [{port: 8443}]
+          ports: [{port: 8443}, {port: 4180}]
       egress:
+        # GitLab OAuth via Falcon's HTTPS front end.
+        - to:
+            - ipBlock: {cidr: 172.22.4.2/32}
+          ports: [{port: 443}]
         - to:
             - podSelector:
                 matchLabels: {prometheus: kube-prometheus-stack-prometheus}
@@ -69,6 +94,7 @@ resources:
     binaryData:
       client-ca.pem: "%{nest::service::grafana_eagle::ca}"
       wall.html: "%{nest::service::grafana_eagle::wall}"
+      browser.py: "%{nest::service::grafana_eagle::browser}"
       queries.py: "%{nest::service::grafana_eagle::queries}"
     data:
       dashboards.yaml: |
@@ -172,6 +198,14 @@ resources:
               volumeMounts:
                 - {name: config, mountPath: /desk, readOnly: true}
                 - {name: tls, mountPath: /tls, readOnly: true}
+            - name: browser
+              image: registry.eyrie/nest/stage1/server
+              command: [python3, -I, /desk/browser.py]
+              securityContext: *restricted
+              readinessProbe:
+                tcpSocket: {port: 4180}
+              volumeMounts:
+                - {name: config, mountPath: /desk, readOnly: true}
             - name: queries
               image: registry.eyrie/nest/stage1/server
               command: [python3, -I, /desk/queries.py]

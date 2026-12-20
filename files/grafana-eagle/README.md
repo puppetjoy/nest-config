@@ -1,5 +1,13 @@
 # Eagle display
 
+Open https://dash.eyrie/ on Nest for the same wall with manual page selection.
+The separate Contour HTTPS route uses GitLab's public Nest Wall client
+(authorization code with PKCE, `read_user`, exact https://dash.eyrie/callback).
+Only Joy's numeric account ID can start a session. The browser sidecar keeps
+opaque sessions in memory for eight hours or until rollout. It serves only
+the mounted wall and the fixed loopback feed, never Grafana or PromQL.
+Keep one replica and update the GitLab egress rule if Falcon moves.
+
 Only the dedicated Firefox profile on Eagle (`~/.local/share/nest-overview/firefox`, mode 0700) holds the client identity. Use `security.default_personal_cert` = `Select Automatically` in that profile only, with the Eyrie server CA trusted. Launch `https://grafana-eagle.eyrie/d/nest-overview/nest-overview?kiosk&refresh=1m`. Do not use this profile for browsing.
 
 The exact kiosk route serves `wall.html`; shared Grafana still serves the
