@@ -16,12 +16,13 @@ header,h2,.legend{display:flex;align-items:center;gap:24px;margin:0}
 header{height:112px}header:before{content:'';height:58px;width:9px;border-radius:6px;background:var(--accent)}
 h1{font-size:54px;color:var(--accent);margin:0;letter-spacing:-1px}time{font-size:42px;font-weight:650}
 #stamp{margin-left:auto}.muted,small,.legend{color:#b5c5da}small,.legend{font-size:22px;font-weight:500}
-#pages,aside{display:grid;gap:24px}#pages{grid-template-columns:1100px 724px;height:936px}aside{grid-template-rows:450px 66px 384px;gap:18px}.shared h2{height:100%}.shared h2 small{font-size:20px}
+#pages,aside{display:grid;gap:24px}#pages{grid-template-columns:1100px 724px;height:936px}aside{grid-template-rows:450px 1fr;gap:18px}
 section{background:#111e2e;border:1px solid #27394d;border-radius:22px;padding:0 22px}
 h2{font-size:32px;height:74px;justify-content:space-between}h2 span{color:var(--accent)}
 .row{display:grid;align-items:center;white-space:nowrap;border-bottom:1px solid #28394a;padding:0 12px;border-left:5px solid transparent;height:40px;grid-template-columns:26% 18% 19% 19% 18%}
 .row:last-child{border-bottom:none}.legend{font-size:20px;text-transform:uppercase;letter-spacing:1.6px;font-weight:650;color:var(--accent);gap:0}
-.backup .row{height:min(42px,calc(270px / var(--rows)));grid-template-columns:44% 24% 32%}.backup .row:not(.legend){font-size:min(26px,calc(220px / var(--rows)))}.backup .legend{height:40px}
+.backup{display:grid;grid-template-rows:60px 40px repeat(var(--rows),1fr);padding-bottom:14px}
+.backup .row{height:auto;grid-template-columns:44% 24% 32%}.backup .row:not(.legend){font-size:min(26px,calc(280px / var(--rows)))}
 .row b{font-weight:630}.row span:last-child{text-align:right}.good{color:#65e6b1}.warn{color:#ffce74}.bad{color:#ff9398}.watch{color:#a8bbff}
 .row.alert{background:#ffaf290d;border-left-color:#ffbe55}.row.fault{background:#ff637419;border-left-color:#ff7882}
 .nest #pages{grid-template-columns:1100px 724px}
@@ -47,7 +48,7 @@ svg{width:100%;height:112px;display:block}.nest svg{height:132px}.lower .legend:
 .tools .row span:last-child{text-align:left}.fleet b i{font-style:normal;font-size:18px}
 .puppet{display:grid;grid-template-columns:136px auto;align-items:center}
 .apps .legend,.tools .legend,.workers .legend,.storage .legend{font-size:18px;letter-spacing:.6px}
-.apps .good{color:#a7d6ce}.workers h2 small{font-size:20px}
+.apps .good{color:#a7d6ce}.workers h2 small,.backup h2 small{font-size:20px}
 .storage .meter{width:54px}.storage .row:not(.legend){font-size:22px}
 .lower h2 small{font-size:20px}.lower h2{gap:8px}
 </style>
@@ -161,8 +162,7 @@ function eyrie(stale){
  return `<section class="apps">${title('Applications')}${head('Service','Readiness','Current','Latest','Importance','Cores','RAM')}${releases(apps,stale)}</section>
  <aside><section class="workers">${title('Workers',`<span>${workers.length} nodes</span> · ${detail}`)}${head('Node','Kubelet','Cores','RAM · GiB')}${rows}
  <div class="charts">${trend('CPU','cores',0,1,'cores')}${trend('RAM','workingSet',1,2**30,'GiB')}</div></section>
- <section class="shared">${title('Storage',`Shared ZFS · ${disk('eyrie',stale)}`)}</section>
- <section class="backup" style="--rows:${Math.max(1,backups.length)}">${title('Backups')}${head('Producer','Last good','Status')}${backups.join('')}</section></aside>`;
+ <section class="backup" style="--rows:${Math.max(1,backups.length)}">${title('Storage &amp; backups',`Shared ZFS · ${disk('eyrie',stale)}`)}${head('Producer','Last good','Status')}${backups.join('')}</section></aside>`;
 }
 function storage(stale){
  const pools=(data.pools||[]).map(p=>{
