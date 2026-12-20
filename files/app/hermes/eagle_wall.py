@@ -461,6 +461,22 @@ def cached(previous, key, now, fn):
     return dict(last if now - last.get('time', 0) < 1800 else {}, stale=True)
 
 
+def token_samples(samples, now, totals):
+    # The facade subtracts the first observation from the last. Keep the
+    # boundary nearest 15 minutes (two-minute cadence), never interpolate.
+    if None in totals:
+        return []
+    current = [now, *totals]
+    result = [current]
+    for point in reversed(samples):
+        if not 0 < result[0][0] - point[0] <= 180 or any(a > b for a, b in zip(point[1:], result[0][1:])):
+            break  # Missing tick or counter reset: start a new contiguous window.
+        if abs(now - point[0] - 900) >= abs(now - result[0][0] - 900):
+            break
+        result.insert(0, point)
+    return result
+
+
 def roster(previous, now):
     gateway = json.loads((ROOT / 'gateway_state.json').read_text())
     with closing(sqlite3.connect(f'file:{ROOT}/state.db?mode=ro', uri=True, timeout=1)) as db:
@@ -477,11 +493,10 @@ def roster(previous, now):
         online = name in gateway['served_profiles'] and name not in gateway['parked_profiles']
         state = 'Unknown' if not alive else 'Offline' if not online else 'Active' if runs else 'Idle'
         # Difference cumulative provider accounting, not whole sessions touched in the window.
-        samples = [x for x in previous.get('agents', {}).get('rows', {}).get(name, {}).get('samples', [])
-                   if 0 < now - x[0] <= 960 and all(a >= b for a, b in zip(totals, x[1:]))][-8:]
+        samples = previous.get('agents', {}).get('rows', {}).get(name, {}).get('samples', [])
         return dict(state=state, runs=runs if alive and online else None,
                     model=model if re.fullmatch(r'[\w.:-]{1,48}', model) else None,
-                    samples=samples + [[now, *totals]])
+                    samples=token_samples(samples, now, totals))
     rows = {name: attempt(name, lambda: agent(name), {}) for name in ('beryl', 'quill', 'star', 'talon')}
     pairs = [((row or {}).get('samples') or [])[-2:] for row in rows.values()]
     rates = None
