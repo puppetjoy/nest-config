@@ -12,7 +12,7 @@ HTTPS upstream removes the extra unfiltered Apache routing listener from the
 upstream Apache example. Both ordinary requests and WebSocket rewrite targets
 point to the same filter. No alternate backend listener is introduced.
 
-The image is upstream Anubis v1.28.2, pinned by its published OCI digest. No
+The image is upstream Anubis v1.29.0, pinned by its published OCI digest. No
 Anubis package was present in gateway's configured repository snapshot; the
 unconfigured GURU overlay is not added for one package. The existing
 `nest::lib::container` and `nest::lib::secret` resources own the service and
@@ -33,8 +33,9 @@ difficulty 4. This includes empty or changed User-Agent strings and anonymous
 REST/GraphQL. Firefox needs JavaScript and first-party cookies. Browsers with
 JavaScript disabled and non-JavaScript crawlers lose direct web access; a
 successful challenge is not proof of human identity or complete bot exclusion.
-Signed, IP-bound, host-only clearance lasts 24 hours. Cookie names and GitLab
-session-cookie presence never grant an exemption.
+Signed, host-only clearance lasts 24 hours. Upstream reverted strict session
+binding in v1.29.0, but the default JWT restriction still checks X-Real-IP.
+Cookie names and GitLab session-cookie presence never grant an exemption.
 
 Narrow machine rules cover smart HTTP discovery/RPC, LFS protocol paths,
 runner job/trace/artifact endpoints and the registry's scoped token endpoint.
