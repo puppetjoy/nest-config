@@ -6,7 +6,6 @@ service_name: "%{nest::kubernetes::service}"
 cert_issuer: eyrie-ca
 cert_issuer_kind: ClusterIssuer
 ingress_class: contour
-storage_class: ceph-filesystem
 
 resources:
   registry_auths: {}
@@ -40,11 +39,9 @@ values:
   adminToken:
     value: "%{nest::service::bitwarden::admin_token_hash}"
   storage:
-    data:
-      name: vaultwarden-data
-      size: 10Gi
-      class: "%{lookup('storage_class')}"
-      accessMode: ReadWriteMany
+    existingVolumeClaim:
+      claimName: "%{nest::kubernetes::service}-roost-data"
+      dataPath: /data
   database:
     type: mysql
     existingSecret: "%{nest::kubernetes::service}-secrets"
@@ -77,6 +74,15 @@ patches:
           template:
             spec:
               initContainers: []
+    # With an existing claim the chart omits DATA_FOLDER.
+    - patch:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: "%{nest::kubernetes::service}-vaultwarden"
+          namespace: "%{nest::kubernetes::namespace}"
+        data:
+          DATA_FOLDER: /data
     - patch:
         apiVersion: v1
         kind: Service
