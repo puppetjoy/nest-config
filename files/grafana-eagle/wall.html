@@ -63,6 +63,11 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 .roster{grid-column:1/-1}.roster .row>*:nth-child(n+4){text-align:right}
 .agents h2,.builds h2{height:60px}.agents h2 small,.builds h2 small{color:var(--accent);font-size:20px}
 .agents .row{height:46px;font-size:23px}.agents .legend{font-size:19px}
+.agents .codex .row{height:38px;grid-template-columns:48% 52%}
+.weekly{padding:0 12px 10px 17px;font-size:23px}
+.weekly small{display:flex;justify-content:space-between;margin:2px 0 7px}
+.weekly div{height:8px;border-radius:8px;background:#35465d}
+.weekly div div{background:var(--accent)}
 .trends{display:flex;gap:32px;margin-top:10px}.trends div{flex:1}.trends small{display:flex;justify-content:space-between;font-size:19px}
 .trends svg{height:84px}.local svg{height:112px}.local .trends{margin-top:34px}
 .builds #pages{grid-template-columns:1050px 774px}.builds aside{grid-template-rows:378px 540px}
@@ -313,6 +318,14 @@ function trends(panel,names,unit){
    <path d="${bars}" stroke="${i?'#c5acff':'#65e6b1'}" stroke-width="12"/></svg></div>`;
  }).join('')+'</div>';
 }
+function weeklyLimit(left,seconds){
+ const hours=Math.floor(seconds/3600), minutes=Math.floor(seconds/60)%60;
+ const countdown=hours>=24?`${Math.floor(hours/24)}d ${hours%24}h`:
+  hours?`${hours}h ${minutes}m`:minutes?`${minutes}m`:'&lt;1m';
+ return `<div class="weekly"><b>Weekly limit</b>
+  <small>Resets in ${countdown}<span>${number(left)}% left</span></small>
+  <div aria-hidden="true"><div style="width:${left}%"></div></div></div>`;
+}
 function agents(stale){
  const {agents:a={},limits:l={},memory:m={},inference:f={}}=data;
  const roster=Object.entries(a.rows||{}).sort(([x],[y])=>alphabet(x,y));
@@ -323,8 +336,16 @@ function agents(stale){
  }).join('');
  const [duration,prefill,generated]=f.activity||[];
  const pair=(k,v)=>row([bold(k),cell(v)]);
- const windows=(l.windows||[]).map(([label,used,t])=>{
-  const reset=t?new Date(t*1000).toLocaleDateString('en-US',{weekday:'short'})+' '+clock(t):'—';
+ const limitsStale=stale||l.stale||!recent(l.time,420);
+ const windows=(l.windows||[]).filter(Array.isArray).map(([label,used,t])=>{
+  const weekly=label==='Weekly', name=weekly?'Weekly limit':label;
+  if(limitsStale)return pair(name,'Data stale');
+  if(!Number.isFinite(used)||used<0||used>100)return pair(name,'Quota unavailable');
+  if(!Number.isFinite(t)||t<=0)return pair(name,'Reset time unavailable');
+  const seconds=t-now();
+  if(seconds<=0)return pair(name,'Awaiting new data');
+  if(weekly)return weeklyLimit(100-used,seconds);
+  const reset=new Date(t*1000).toLocaleDateString('en-US',{weekday:'short'})+' '+clock(t);
   return pair(label+` · ${used}% used · ${number(100-used)}% left`,'Reset '+reset);
  }).join('');
  const expiry=l.expiry?new Date(l.expiry*1000).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' '+clock(l.expiry):'unknown';
@@ -335,8 +356,8 @@ function agents(stale){
  ${pair('Prompt prefill',number(f.prompt)+' tokens/s')}${pair('Generation',number(f.generation)+' tokens/s')}
  ${pair(duration?'Tokens · '+number(duration/60)+' min':'Tokens · collecting',number(prefill)+' in · '+number(generated)+' out')}
  ${trends(f,['Prefill','Generation'],'tokens/s')}</section>
- <section>${title('Codex · shared account',source(l))}${windows||pair('Quota unavailable','—')}
- ${pair('Banked resets',l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}
+ <section class="codex">${title('Codex',source(l))}${windows||pair('Quota unavailable','—')}
+ ${pair('Banked resets',limitsStale||l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}
  ${title('Honcho SDK',`${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
  ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section>`;
 }
