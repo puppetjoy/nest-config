@@ -54,10 +54,12 @@ unknown. On permanent retirement remove the old identity from both inventories.
 Keep RUNNERS aligned with the managed services. Mixed shows the minimum
 installed version; Partial means not all runners reported.
 Capacity turns amber at 80% and red at 90%, independent of ZFS health.
-Headlines use logical processors and total memory (fleet facts within a day,
-worker Node capacity). Nest totals all ZFS pool sizes, including any beyond
-the visible rows. Eyrie counts shared backing pools, not dedicated space or
-free bytes. Maintain EXPECTED_POOLS on pool changes. Keep BACKING aligned with active LocalPV roots on current nodes
+Fleet counts logical processors from facts within a day. Worker trends
+compare aggregate use with Node capacity. Storage sums size minus free
+and size in bytes once per host and pool, including pools beyond Nest's
+visible rows. Eyrie counts shared backing pools, not dedicated space.
+Maintain EXPECTED_POOLS on pool changes. Keep BACKING aligned with active
+LocalPV roots on current nodes
 (Falcon data and nest, Owl owl) and Roost on Kestrel, not released volumes
 or orphaned affinities on retired nodes. Update WORKERS with the page roster.
 Missing inputs suppress the affected total. The `eagle_wall`

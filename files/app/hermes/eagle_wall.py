@@ -339,13 +339,37 @@ def capacity(hosts, nodes, pools):
         if values and all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in values):
             return sum(values)
 
-    sizes = {(p['host'], p['name']): p.get('size') for p in pools}
+    unique = {}
+    for pool in pools:
+        key = pool['host'], pool['name']
+        reading = pool.get('size'), pool.get('free'), pool.get('time')
+        if unique.setdefault(key, reading) != reading:
+            unique[key] = None  # Conflicting samples cannot establish a total.
+
+    def storage(keys):
+        used = size = 0
+        times = []
+        for key in keys:
+            reading = unique.get(key)
+            if not reading:
+                return None
+            capacity, free, stamp = reading
+            if not (type(capacity) is int and capacity > 0 and type(free) is int and 0 <= free <= capacity and stamp):
+                return None
+            used += capacity - free
+            size += capacity
+            times.append(stamp)
+        return dict(used=used, total=size, time=min(times))
+
+    nest = storage(EXPECTED_POOLS | unique.keys())
+    shared = storage(BACKING)
     fleet = [hosts.get(h, {}) for h in HOSTS]
     workers = [nodes.get(h, {}).get('capacity', [None, None]) for h in WORKERS | nodes.keys()]
     return dict(nest=[total(h.get('cpu') for h in fleet), total(h.get('total') for h in fleet),
-                      total(sizes.values()) if EXPECTED_POOLS <= sizes.keys() else None],
+                      nest and nest['total']],
                 eyrie=[total(n[0] for n in workers), total(n[1] for n in workers),
-                       total(sizes.get(key) for key in BACKING)])
+                       shared and shared['total']],
+                storage=dict(nest=nest, eyrie=shared))
 
 
 def quantity(value):
