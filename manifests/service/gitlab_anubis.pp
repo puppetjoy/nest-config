@@ -30,8 +30,8 @@ class nest::service::gitlab_anubis (
   }
 
   nest::lib::container { 'gitlab-anubis':
-    # Upstream v1.28.2, immutable published image digest.
-    image   => 'ghcr.io/techarohq/anubis@sha256:7be540e764715f583f2c6a429e94075a79942b935c2a96c462111c380bd12c21',
+    # Upstream v1.29.0, immutable published image digest.
+    image   => 'ghcr.io/techarohq/anubis@sha256:cb7de96564da9b3f9de363af9f931ac7cb4cbc02243befc58387e31745b96e27',
     network => 'host',
     env     => [
       'BIND=127.0.0.1:8923',
