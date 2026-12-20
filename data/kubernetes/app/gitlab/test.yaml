@@ -1,10 +1,7 @@
 ---
-ceph_namespace: "%{nest::kubernetes::namespace}"
-ceph_object_store: "ceph-%{nest::kubernetes::namespace}-objectstore"
 cert_issuer: "eyrie-ca-%{nest::kubernetes::namespace}"
 cert_issuer_kind: Issuer
 ingress_class: "contour-%{nest::kubernetes::namespace}"
-nest::service::gitlab::backups_namespace: default
 restore_hour: '7' # Restore requires downtime; pick up 6 AM backup only
 restore_suspended: true # Preserve the installed suspension during controlled upgrades
 restore_job_ttl: 86400 # 24h; keep last restore job in history

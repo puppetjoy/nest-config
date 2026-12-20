@@ -1,8 +1,5 @@
 ---
 resources:
-  # Helm must leave the retained source claim alone.
-  cnpg-backups-bucket: {}
-
   cnpg-roost:
     apiVersion: v1
     kind: Secret

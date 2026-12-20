@@ -2,8 +2,6 @@
 include:
   - 'nest::service::gitlab'
 
-ceph_namespace: rook-ceph
-ceph_object_store: ceph-objectstore
 cert_issuer: eyrie-ca
 cert_issuer_kind: ClusterIssuer
 external_name: "%{nest::kubernetes::fqdn}"

@@ -37,19 +37,11 @@ plan nest::eyrie::gitlab::backup (
     $access = $client['accessKeyID']
     $secret = $client['accessSecretKey']
     $ca = generate('/bin/sh', '-c', 'kubectl get secret -n default gitlab-roost-ca -o json').parsejson['data']['roost.crt']
-  } elsif $bucket == 'gitlab-backups-061777e8-e3fc-4f55-9dc7-e7554f434773' {
-    $legacy = nest::kubernetes::bucket_config('gitlab-backups', 'default')
-    unless $legacy['BUCKET_NAME'] == $bucket and $legacy['BUCKET_HOST'] == 'objectstore.eyrie' {
-      fail('GitLab legacy backup binding mismatch')
-    }
-    $access = $legacy['AWS_ACCESS_KEY_ID']
-    $secret = $legacy['AWS_SECRET_ACCESS_KEY']
-    $ca = ''
   } else {
     fail('Unknown Toolbox backup bucket')
   }
   $rails = generate('/bin/sh', '-c', 'kubectl get secret -n default gitlab-rails-secret -o json').parsejson['data']['secrets.yml']
-  if empty($access) or empty($secret) or empty($rails) {
+  if empty($access) or empty($secret) or empty($rails) or empty($ca) {
     fail('Missing backup credentials')
   }
   $options = {

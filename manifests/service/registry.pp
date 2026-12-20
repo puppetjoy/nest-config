@@ -27,8 +27,8 @@ class nest::service::registry (
         'BUCKET_HOST'           => $s3['endpoint'],
         'BUCKET_NAME'           => $info['bucketName'],
       }
-    } else {
-      $bucket_config = nest::kubernetes::bucket_config($nest::kubernetes::service)
+    } elsif !($nest::kubernetes::namespace in ['default', 'test']) or $nest::kubernetes::service != 'registry-resources' {
+      fail('Registry requires scoped Roost bindings')
     }
 
     # Random value used for load balancing
