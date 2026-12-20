@@ -14,8 +14,8 @@ def allowed():
             for target in panel.get('targets', []) if 'expr' in target}
 
 
-def instant(expr):
-    upstream = http.client.HTTPConnection('kube-prometheus-stack-prometheus', 9090, timeout=4)
+def instant(expr, timeout=4):
+    upstream = http.client.HTTPConnection('kube-prometheus-stack-prometheus', 9090, timeout=timeout)
     try:
         upstream.request('POST', '/api/v1/query', url.urlencode({'query': expr}),
                          {'Content-Type': 'application/x-www-form-urlencoded'})
@@ -24,11 +24,64 @@ def instant(expr):
         upstream.close()
 
 
+# Fixed queries only; never add these to the browser query allowlist.
+# Network belongs to the sandbox. Block accounting is hierarchical: use
+# the pod slice alone, never its containers or the sandbox as well.
+IO = {
+    'network': ('network_receive', 'network_transmit', 'container="POD",interface="eth0"', 'interface'),
+    'disk': ('fs_reads', 'fs_writes', 'container="",id=~".*pod[^/]+[.]slice",device!=""', 'device'),
+}
+
+
+def rates(kind, groups):
+    first, second, selector, dimension = IO[kind]
+    def counter(name):
+        series = f'container_{name}_bytes_total{{job="kubelet",metrics_path="/metrics/cadvisor",namespace!="",pod!="",{selector}}}'
+        # Keep an invalid sentinel for sparse/stale devices instead of
+        # allowing a partial pod total. rate handles resets per series.
+        return (f'(rate({series}[5m]) and (timestamp({series}) > time()-90))',
+                f'present_over_time({series}[5m])')
+
+    left, seen_left = counter(first)
+    right, seen_right = counter(second)
+    rows = instant(f'({left} + {right}) or (({seen_left} or {seen_right}) * NaN)', timeout=2)
+    pods = {}
+    for row in rows:
+        labels = row['metric']
+        key = labels['namespace'], labels['pod']
+        pods.setdefault(key, []).append((labels, float(row['value'][1])))
+
+    def total(members):
+        values = []
+        for namespace, pod, uid, host in members:
+            entries = pods.get((namespace, pod))
+            if not entries or (host and kind == 'network'):
+                return None
+            seen = set()
+            for labels, value in entries:
+                part = labels[dimension]
+                pod_slice = labels['id'].split('/')[-2 if kind == 'network' else -1]
+                if (part in seen or not math.isfinite(value) or value < 0 or
+                        not pod_slice.endswith('pod' + uid.replace('-', '_') + '.slice')):
+                    return None
+                seen.add(part)
+                values.append(value)
+        return sum(values) if values else None
+
+    return {app: total(members) for app, members in groups.items()}
+
+
 def wall():
     try:
         data = json.loads(Path('/wall/wall.json').read_text())
     except (OSError, ValueError):
         data = {}
+    groups = data.pop('ioPods', {})
+    for kind in IO:
+        try:
+            data[kind] = rates(kind, groups) if groups else {}
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, IndexError):
+            data[kind] = {}
     dashboard = json.loads(Path('/dashboards/nest-overview.json').read_text())
     rows = next(panel['targets'][0]['expr'] for panel in dashboard['panels'] if panel['id'] == 1)
     try:
