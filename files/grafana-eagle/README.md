@@ -24,7 +24,8 @@ via server-side apply. The mounted file has no credentials. Without --publish
 the script prints a read-only preview. After seven minutes the snapshot is
 stale. Update HOSTS and the page roster together on fleet changes; put explicit
 outage expiry times (Unix seconds) in PLANNED_UNTIL. Online is TCP reachability,
-not Puppet success. The Linux RAM trend averages per-host percentages (MemTotal minus MemAvailable),
+not Puppet success. The RAM panel shows Linux used / total GiB and trends the ratio of summed
+used bytes (MemTotal minus MemAvailable) to summed MemTotal,
 leaving gaps on incomplete coverage. Uptime, failed unit count, system manager
 state and normalized load come from the same sample. Darwin shows only fresh
 facts for dynamic values; dashes mean no current reading, not zero.
@@ -36,7 +37,7 @@ RAM is working set. Worker graphs sum node readings including system overhead;
 the individual bars use each node's own allocatable denominator. History is
 sampled every two minutes. Missing metrics do not imply zero consumption.
 
-Versions come from application images, immutable revisions, service APIs or
+Versions come from application images, service APIs or
 app metadata, not chart numbers. Puppet uses the openvox-server package pin
 in the running image's build history. Watch and Major are informational;
 question marks indicate unconfirmed releases. Only the wall filters routine
@@ -51,9 +52,15 @@ it prints the sample. Owl rejects samples older than six minutes. Pool identity
 is (host, name); Puppet mounts and the last snapshot retain missing pools as
 unknown. On permanent retirement remove the old identity from both inventories.
 Keep RUNNERS aligned with the managed services. Mixed shows the minimum
-installed version with a plus; Partial means not all runners reported.
+installed version; Partial means not all runners reported.
 Capacity turns amber at 80% and red at 90%, independent of ZFS health.
-The summary includes pools outside the 19 visible rows. The `eagle_wall`
+Headlines use logical processors and total memory (fleet facts within a day,
+worker Node capacity). Nest totals all ZFS pool sizes, including any beyond
+the visible rows. Eyrie counts shared backing pools, not dedicated space or
+free bytes. Maintain EXPECTED_POOLS on pool changes. Keep BACKING aligned with active LocalPV roots on current nodes
+(Falcon data and nest, Owl owl) and Roost on Kestrel, not released volumes
+or orphaned affinities on retired nodes. Update WORKERS with the page roster.
+Missing inputs suppress the affected total. The `eagle_wall`
 tag updates the publisher on Owl. Deploy only these tags for a display change.
 
 Contour passes TLS through to nginx so a direct Service connection also requires the certificate. Grafana trusts only the loopback proxy, which replaces the identity, strips cookies and allows dashboard queries from the expected origin. The datasource accepts only expressions from the two mounted dashboard ConfigMaps. Review dashboard query changes as changes to this allowlist. Bump `desk/provisioning` when changing inline configuration. Server certificates come from cert-manager.
