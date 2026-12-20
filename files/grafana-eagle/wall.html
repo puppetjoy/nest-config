@@ -358,7 +358,7 @@ function agents(stale){
  ${trends(f,['Prefill','Generation'],'tokens/s')}</section>
  <section class="codex">${title('Codex',source(l))}${windows||pair('Quota unavailable','—')}
  ${pair('Banked resets',limitsStale||l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}
- ${title('Honcho SDK',`${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
+ ${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
  ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section>`;
 }
 function builds(stale){
