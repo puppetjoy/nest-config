@@ -2,7 +2,7 @@
 include:
   - 'nest::service::mysql'
 
-storage_class: ceph-block
+storage_class: roost-production-block
 
 resources:
   registry_auths: {}
@@ -19,7 +19,7 @@ values:
   primary:
     persistence:
       storageClass: "%{lookup('storage_class')}"
-    # Increase check intervals for slow workers and db initialization on ceph
+    # Increase check intervals for slow workers and database initialization
     livenessProbe:
       initialDelaySeconds: 300
       periodSeconds: 30

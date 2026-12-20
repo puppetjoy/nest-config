@@ -1,5 +1,4 @@
 ---
-# Keep the original chart PVC in Helm's inventory until archival is complete.
 # Both the vault and the backup sidecar use the same named volume.
 patches:
   50-roost:
@@ -20,10 +19,6 @@ patches:
               containers:
                 - name: vaultwarden
                   image: docker.io/vaultwarden/server@sha256:e6443e3d5ed8fcee2204b89ec778d7f24d0173bcc42d1ea34f990304f5f63f51
-              volumes:
-                - name: vaultwarden-data
-                  persistentVolumeClaim:
-                    claimName: bitwarden-roost-data
     - target:
         kind: StatefulSet
         name: bitwarden-mariadb
