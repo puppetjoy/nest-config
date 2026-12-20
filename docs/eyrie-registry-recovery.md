@@ -8,7 +8,7 @@ empty replacement bucket as a restore. Keep the old endpoint fenced.
 ## Bind the recovered identity
 
 Use `registry` in `roost-s3-test` or `roost-s3-production`, **not** the
-`gitlab-registry` claim. Match the bucket name and HTTPS endpoint in the
+[GitLab Registry](gitlab-registry-recovery.md) `gitlab-registry` claim. Match the bucket name and HTTPS endpoint in the
 registry Secret's BucketInfo against `manifests/service/registry.pp` and
 the recovered inventory. Match the BucketAccess UID against the recovery
 record. Require `status.accessGranted` and `status.accountID` equal to

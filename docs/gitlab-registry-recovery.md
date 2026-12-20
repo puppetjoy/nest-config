@@ -1,0 +1,65 @@
+# GitLab Registry on Kestrel
+
+The GitLab chart uses `gitlab-registry` in `roost-s3-test` (namespace
+`test`) or `roost-s3-production` (`default`). Never substitute the standalone
+[Distribution claim](eyrie-registry-recovery.md). Restore the matching
+registry database, objects, filer policy, IAM and COSI state together with
+writers and garbage collection fenced. Keep the old endpoint offline. Do
+not recreate a claim or initialize an empty bucket to resolve a mismatch.
+
+## Reconcile the write contract
+
+Hold exclusive ownership of bucket policy changes throughout: S3 policy PUT
+replaces the entire document and has no compare-and-swap here. From the
+published Nest project with Eyrie inventory and the authorized kubeconfig:
+
+```sh
+bolt plan run nest::eyrie::gitlab::registry_policy scope=test
+# Only for an explicitly missing policy on the recovered binding:
+bolt plan run nest::eyrie::gitlab::registry_policy scope=test restore=true
+bolt plan run nest::eyrie::gitlab::registry_policy scope=test
+```
+
+The plan compares the claim, granted account, BucketInfo and chart storage
+Secret, then checks the pinned UID-derived principal and physical bucket on
+Kestrel. The admin key stays there. A different policy, new identity or
+ambiguous read requires reconciliation, not replacement. The check reports
+`missing policy` or `verified private GitLab Registry policy`; a successful
+check invocation alone is not readiness. Recheck after any interrupted PUT.
+
+The chart's S3 driver sends `x-amz-acl: private` on upload marker PUT and
+multipart initiation. `scripts/gitlab_registry_policy.py` adds only
+`PutObjectAcl` and `CreateMultipartUpload` for that ACL and that account
+under `docker/registry/v2/*`. The ordinary COSI permissions remain in force.
+Do not broaden the grant to lockfiles, the whole bucket or other ACLs.
+
+Using the application binding and pinned TLS, compare a unique private PUT
+and GET, delete it and confirm absence. Initiate and abort a private multipart
+upload by its exact ID. Require AccessDenied for private PUT and initiation
+outside the prefix. Verify authenticated push and byte-checked pull of an
+isolated image, then remove its manifest and verify absence. Never delete
+shared blobs or run bucket-wide cleanup. Repeat the sequence with
+`scope=production` only after TEST storage passes. Verify normal registry
+reads before releasing writers. During a live repair do not restart GitLab
+or activate the parked GitLab mirror to change an S3 policy.
+
+## Standalone TEST publication window
+
+Coordinate one window owner. Verify both installed deployments are parked,
+no competing writers or active collection jobs exist, and the installed
+registry and auth configuration, ingress, trust and image versions match
+the intended TEST release. Record the initial replicas and job suspension.
+
+```sh
+bolt plan run nest::eyrie::registry::test_window action=open
+# After the publication consumer confirms completion and writers drain:
+bolt plan run nest::eyrie::registry::test_window action=close
+```
+
+This operates on the installed `test` deployments only. Opening checks the
+standalone binding and suspended collection schedule before starting auth
+then registry. Verify a TLS challenge, authenticated round trip and cleanup
+at `registry-test.eyrie` before handoff. On partial startup inspect the two
+deployments and close the window if not handed off. Confirm zero replicas,
+no serving endpoints and unchanged schedules after closure. Neither action
+starts GitLab, migrations, restores or the rest of infrastructure TEST.
