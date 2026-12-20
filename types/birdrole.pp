@@ -1,1 +1,1 @@
-type Nest::BirdRole = Enum['client', 'server', 'control-plane', 'worker']
+type Nest::BirdRole = Enum['client', 'server', 'worker']
