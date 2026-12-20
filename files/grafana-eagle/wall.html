@@ -57,20 +57,30 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 #story{display:flex;gap:10px;position:absolute;top:10px;left:50%;transform:translateX(-50%);width:400px;opacity:.55}
 #story i{flex:1;background:#27394d;border-radius:4px;overflow:hidden}
 #story b{display:block;height:3px;background:var(--accent);transform-origin:left}
-.agents #pages{grid-template-columns:1fr 1fr;grid-template-rows:465px 447px}
-.agents .row{height:49px;grid-template-columns:55% 45%}
-.agents .roster>.row{grid-template-columns:13% 13% 23% 10% 11% 15% 15%;height:53px}
-.roster{grid-column:1/-1}.roster .row>*:nth-child(n+4){text-align:right}
+.agents #pages{grid-template-columns:1060px 764px}
+.agents aside{grid-template-rows:1fr auto;gap:24px}
+.agents section{padding-bottom:20px}
+.agents .row{grid-template-columns:52% 48%}
+.agents .roster>.row{grid-template-columns:13% 16% 29% 20% 22%;height:62px}
+.roster .row>*:nth-child(n+4){text-align:right}
+.roster .row>*{overflow:hidden;text-overflow:ellipsis}
+.roster h2 small:first-of-type{margin-right:auto;color:#b5c5da}
 .agents h2,.builds h2{height:60px}.agents h2 small,.builds h2 small{color:var(--accent);font-size:20px}
 .agents .row{height:46px;font-size:23px}.agents .legend{font-size:19px}
-.agents .codex .row{height:38px;grid-template-columns:48% 52%}
+.agents .codex .row{height:44px;grid-template-columns:48% 52%}
+.agents .honcho .row{height:58px}
+.agents .local .row{height:54px}
+.agents .roster,.agents .local{display:flex;flex-direction:column}
+.agents .trends{flex:1;min-height:100px}
+.agents .trends div{display:flex;flex-direction:column}
+.agents .trends svg{flex:1;height:0;width:100%}
 .weekly{padding:4px 12px 18px 17px;font-size:23px}
 .weekly p{display:flex;align-items:baseline;gap:7px;margin:0 0 10px}
 .weekly span{margin-left:auto}
 .weekly div{height:8px;border-radius:8px;background:#35465d}
 .weekly div div{background:var(--accent)}
 .trends{display:flex;gap:32px;margin-top:10px}.trends div{flex:1}.trends small{display:flex;justify-content:space-between;font-size:19px}
-.trends svg{height:84px}.local svg{height:112px}.local .trends{margin-top:34px}
+.local .trends,.roster .trends{margin-top:24px}
 .builds #pages{grid-template-columns:1050px 774px}.builds aside{grid-template-rows:378px 540px}
 .builds .row{height:39px;font-size:20px;padding:0 6px;grid-template-columns:27% 30% 20% 14% 9%}
 .builds .row>*{overflow:hidden;text-overflow:ellipsis;padding-right:4px}
@@ -330,9 +340,18 @@ function weeklyLimit(left,seconds){
 function agents(stale){
  const {agents:a={},limits:l={},memory:m={},inference:f={}}=data;
  const roster=Object.entries(a.rows||{}).sort(([x],[y])=>alphabet(x,y));
+ const expired=stale||a.stale||!recent(a.time,420);
+ // All rows end at a.time. Suppress shorter histories after a missed read
+ // or reset rather than comparing them with the common measured period.
+ const seconds=Math.max(0,...roster.map(([,r])=>r.usage?.[0]||0));
+ const partial=roster.some(([,r])=>r.usage?.[0]!==seconds);
+ const period=expired?'Tokens unavailable':!seconds?'Tokens collecting':
+  `Tokens · ${Math.floor(seconds/60)}m ${seconds%60}s${seconds<810?' · warming up':partial?' · partial':''}`;
  const rows=roster.map(([name,r])=>{
-  const [seconds,input,output]=r.usage||[];
-  return row([bold(name[0].toUpperCase()+name.slice(1)),word(r.state||'Unknown'),cell(modelName(r.model)),cell(r.runs),cell(seconds?number(seconds/60)+' min':null),
+  const state=expired?'Unknown':r.state||'Unknown';
+  const count=state==='Active'&&Number.isInteger(r.runs)&&r.runs>1?` ×${r.runs}`:'';
+  const [,input,output]=!expired&&seconds&&r.usage?.[0]===seconds?r.usage:[];
+  return row([bold(name[0].toUpperCase()+name.slice(1)),`<span class="${color(state)}">${esc(state)}${count}</span>`,cell(modelName(r.model)),
    cell(number(input)),cell(number(output))]);
  }).join('');
  const [duration,prefill,generated]=f.activity||[];
@@ -350,17 +369,17 @@ function agents(stale){
   return pair(label+` · ${used}% used · ${number(100-used)}% left`,'Reset '+reset);
  }).join('');
  const expiry=l.expiry?new Date(l.expiry*1000).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' '+clock(l.expiry):'unknown';
- return `<section class="roster">${title('Hermes',`${version('Hermes',stale)} · ${source(a)}`)}
- ${head('Agent','Gateway','Default model','Runs','Window','Input','Output')}${rows}
+ return `<aside><section class="roster">${title(`Hermes<small>${period}</small>`,`${version('Hermes',stale)} · ${source(a)}`)}
+ ${head('Agent','Status','Model','Input tokens','Output tokens')}${rows}
  ${trends(a,['Input','Output'],'tokens/min')}</section>
- <section class="local">${title('Local LLM',source(f))}${pair(modelName(f.model)||'Model unavailable',`${f.busy??'—'} busy · ${f.queued??'—'} queued`)}
+ <section class="codex">${title('Codex',source(l))}${windows||pair('Quota unavailable','—')}
+ ${pair('Banked resets',limitsStale||l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}</section></aside>
+ <aside><section class="local">${title('Local LLM',source(f))}${pair(modelName(f.model)||'Model unavailable',`${f.busy??'—'} busy · ${f.queued??'—'} queued`)}
  ${pair('Prompt prefill',number(f.prompt)+' tokens/s')}${pair('Generation',number(f.generation)+' tokens/s')}
  ${pair(duration?'Tokens · '+number(duration/60)+' min':'Tokens · collecting',number(prefill)+' in · '+number(generated)+' out')}
  ${trends(f,['Prefill','Generation'],'tokens/s')}</section>
- <section class="codex">${title('Codex',source(l))}${windows||pair('Quota unavailable','—')}
- ${pair('Banked resets',limitsStale||l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}
- ${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
- ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section>`;
+ <section class="honcho">${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
+ ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section></aside>`;
 }
 function builds(stale){
  const {builds:b={},runners:r={}}=data;
