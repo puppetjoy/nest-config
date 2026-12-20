@@ -17,7 +17,6 @@ import tempfile
 
 ROOT = Path('/nest/backup/gitlab')
 ROOST = 'bucket-b8f76091-ae70-406e-b989-64cc85d97ad0'
-LEGACY = 'gitlab-backups-061777e8-e3fc-4f55-9dc7-e7554f434773'
 NAME = re.compile(r'[0-9]{10}_[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]+\.[0-9]+\.[0-9]+_gitlab_backup\.tar')
 
 
@@ -81,19 +80,17 @@ def main(request):
         require(NAME.fullmatch(name) and re.fullmatch('[a-f0-9]{64}', digest))
     rails = base64.b64decode(request['rails'], validate=True)
     require(rails and (ROOT / 'gitlab-secrets.yaml').read_bytes() == rails)
-    require(bucket in (LEGACY, ROOST))
-    tls = bucket == ROOST
-    host = '172.22.4.3:19443' if tls else 'objectstore.eyrie'
+    require(bucket == ROOST and request['ca'])
+    host = '172.22.4.3:19443'
     config = configparser.RawConfigParser()
     config['default'] = {'access_key': request['access'], 'secret_key': request['secret'],
-                         'host_base': host, 'host_bucket': '' if tls else '%(bucket)s.' + host,
-                         'bucket_location': 'us-east-1', 'use_https': str(tls)}
+                         'host_base': host, 'host_bucket': '',
+                         'bucket_location': 'us-east-1', 'use_https': 'True'}
     with tempfile.TemporaryDirectory(dir='/run') as runtime, tempfile.TemporaryDirectory(dir=ROOT) as stage:
         cfg = Path(runtime) / 'config'
-        if tls:
-            ca = Path(runtime) / 'ca.crt'
-            ca.write_bytes(base64.b64decode(request['ca'], validate=True))
-            config['default']['ca_certs_file'] = str(ca)
+        ca = Path(runtime) / 'ca.crt'
+        ca.write_bytes(base64.b64decode(request['ca'], validate=True))
+        config['default']['ca_certs_file'] = str(ca)
         with cfg.open('x') as out:
             config.write(out)
         if request['preflight']:

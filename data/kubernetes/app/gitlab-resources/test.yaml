@@ -59,17 +59,6 @@ resources:
       owner: registry
       databaseReclaimPolicy: retain
 
-  # Roost supplies object storage. Leave retained Ceph sources outside Helm.
-  object-store-user: {}
-  artifacts-bucket: {}
-  backups-bucket: {}
-  backups-tmp-bucket: {}
-  cnpg-backups-bucket: {}
-  lfs-bucket: {}
-  packages-bucket: {}
-  registry-bucket: {}
-  uploads-bucket: {}
-
   cnpg-roost:
     apiVersion: v1
     kind: Secret
