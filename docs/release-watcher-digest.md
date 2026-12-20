@@ -28,7 +28,7 @@ to private archives in October 2026):
 - GitLab release feeds vs live self-managed GitLab API version, plus chart context
 - Vaultwarden server image, `guerzon/vaultwarden` chart, and Bitnami MariaDB chart
 - Honcho server image, `honcho-ai`, CNPG PostgreSQL image, and Redis image
-- Kubernetes platform pins: Rook/Ceph, Ceph image, Calico/Tigera, MetalLB,
+- Kubernetes platform pins: Calico/Tigera, MetalLB,
   Contour, cert-manager, kube-prometheus-stack, NFS CSI, and ZFS LocalPV
 
 The output is grouped by Joy-actionable classification:
@@ -89,12 +89,6 @@ branch.
 ```text
 Joy, here is the daily Nest release digest.
 
-ACTION NEEDED
-- Kubernetes platform: Rook/Ceph chart 1.18.2 -> 1.19.0
-  Priority: high
-  Context: Storage-platform maintenance: schedule a storage window; preflight test/prod Ceph health before rollout.
-  Source: https://github.com/rook/rook/releases
-
 WATCH ONLY
 - Vaultwarden: guerzon/vaultwarden Helm chart 0.37.0 -> 0.38.0
   Priority: low
@@ -102,5 +96,5 @@ WATCH ONLY
   Source: https://github.com/guerzon/vaultwarden/releases
 
 Checked: 2026-06-08T20:00:00+00:00
-Scope: Hermes Agent, GitLab, Vaultwarden, Honcho, Kubernetes platform (Rook/Ceph, Calico, MetalLB, Contour, cert-manager, kube-prometheus-stack, NFS CSI, ZFS LocalPV).
+Scope: Hermes Agent, GitLab, Vaultwarden, Honcho, Kubernetes platform (Calico, MetalLB, Contour, cert-manager, kube-prometheus-stack, NFS CSI, ZFS LocalPV).
 ```

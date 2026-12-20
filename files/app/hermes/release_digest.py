@@ -393,18 +393,7 @@ def watch_honcho() -> WatchResult:
     return WatchResult("Honcho", [i for i in items if i], [])
 
 
-def ceph_latest_tag() -> str:
-    data = fetch_json("https://quay.io/api/v1/repository/ceph/ceph/tag/?limit=100&onlyActiveTags=true")
-    tags = [str(t.get("name") or "") for t in data.get("tags") or []]
-    stable = [t for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+(?:-\d{8})?", t)]
-    if not stable:
-        raise WatcherError("could not find Ceph image tags")
-    return max(stable, key=version_key)
-
-
 def watch_kubernetes_platform() -> WatchResult:
-    prod = read(REPO / "plans/kubernetes/deploy_ceph.pp")
-    test = read(REPO / "plans/eyrie/test/deploy_ceph.pp")
     network = read(REPO / "plans/kubernetes/deploy_network.yaml")
     ingress = read(REPO / "plans/kubernetes/deploy_ingress.yaml")
     eyrie_ingress = read(REPO / "plans/eyrie/deploy_ingress.yaml")
@@ -412,13 +401,7 @@ def watch_kubernetes_platform() -> WatchResult:
     monitoring = read(REPO / "plans/kubernetes/deploy_monitoring.yaml")
     test_monitoring = read(REPO / "plans/eyrie/test/deploy_monitoring.yaml")
     storage = read(REPO / "plans/kubernetes/deploy_storage.yaml")
-    ceph_values = read(REPO / "data/kubernetes/app/rook-ceph-cluster.yaml")
-    rook_versions = re.findall(r"'chart'\s*=>\s*'rook-release/rook-ceph(?:-cluster)?'.*?'version'\s*=>\s*'([^']+)'", prod + "\n" + test, re.S)
-    if not rook_versions:
-        raise WatcherError("could not find Rook chart pins")
     pins = {
-        "rook": sorted(set(rook_versions), key=version_key)[-1],
-        "ceph": first_match(r"(?m)^\s*repository:\s*quay\.io/ceph/ceph\s*\n\s*tag:\s*(v\S+)\s*$", ceph_values, "Ceph image tag", flags=0),
         "calico": first_match(r"(?ms)^\s+chart:\s*'projectcalico/tigera-operator'\s*$.*?^\s+version:\s*'([^']+)'\s*$", network, "Calico chart"),
         "metallb": first_match(r"(?ms)^\s+chart:\s*'metallb/metallb'\s*$.*?^\s+version:\s*'([^']+)'\s*$", network, "MetalLB chart"),
         "cert_manager": first_match(r"(?ms)^\s+chart:\s*'oci://quay\.io/jetstack/charts/cert-manager'\s*$.*?^\s+version:\s*'([^']+)'\s*$", ingress, "cert-manager chart"),
@@ -427,11 +410,8 @@ def watch_kubernetes_platform() -> WatchResult:
         "nfs_csi": first_match(r"(?ms)^\s+chart:\s*'csi-driver-nfs/csi-driver-nfs'\s*$.*?^\s+version:\s*'([^']+)'\s*$", storage, "NFS CSI chart"),
         "zfs_localpv": first_match(r"(?ms)^\s+chart:\s*'openebs-zfslocalpv/zfs-localpv'\s*$.*?^\s+version:\s*'([^']+)'\s*$", storage, "ZFS LocalPV chart"),
     }
-    rook_rel = fetch_json("https://api.github.com/repos/rook/rook/releases/latest")
     cert_rel = fetch_json("https://api.github.com/repos/cert-manager/cert-manager/releases/latest")
     latest = {
-        "rook": str(rook_rel.get("tag_name") or "").lstrip("v"),
-        "ceph": ceph_latest_tag(),
         "calico": str(chart_index_latest("https://docs.tigera.io/calico/charts/index.yaml", "tigera-operator").get("version") or "").lstrip("v"),
         "metallb": str(chart_index_latest("https://metallb.github.io/metallb/index.yaml", "metallb").get("version") or ""),
         "cert_manager": str(cert_rel.get("tag_name") or "").lstrip("v"),
@@ -441,8 +421,6 @@ def watch_kubernetes_platform() -> WatchResult:
         "zfs_localpv": str(chart_index_latest("https://openebs.github.io/zfs-localpv/index.yaml", "zfs-localpv").get("version") or ""),
     }
     contexts = {
-        "rook": ("Rook/Ceph chart", "action needed", "high", "Storage-platform maintenance: preflight both clusters, roll test, wait for Ready/HEALTH_OK, then prod."),
-        "ceph": ("Ceph daemon image", "action needed", "high", "Ceph data-plane maintenance: do not silently combine with chart bumps; require explicit storage window gates."),
         "calico": ("Calico/Tigera chart", "action needed", "high", "Foundational network maintenance: render, roll network component, verify Tigerastatus, APIService, node readiness."),
         "metallb": ("MetalLB chart", "action needed", "high", "Load-balancer/BGP maintenance: verify controller, speaker, FRR-k8s/backend, VIP advertisements and routes."),
         "cert_manager": ("cert-manager chart", "action needed", "medium-high", "Certificate platform maintenance: verify webhook/cainjector/controller and all Certificates Ready."),
@@ -529,7 +507,7 @@ def render_digest(items: list[Component], errors: list[str], *, force: bool, che
             lines.append(f"- {err}")
         lines.append("")
     lines.append(f"Checked: {checked_at.isoformat()}")
-    lines.append("Scope: Hermes Agent, GitLab, Vaultwarden, Honcho, Kubernetes platform (Rook/Ceph, Calico, MetalLB, Contour, cert-manager, kube-prometheus-stack, NFS CSI, ZFS LocalPV).")
+    lines.append("Scope: Hermes Agent, GitLab, Vaultwarden, Honcho, Kubernetes platform (Calico, MetalLB, Contour, cert-manager, kube-prometheus-stack, NFS CSI, ZFS LocalPV).")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -537,7 +515,6 @@ def offline_sample() -> str:
     checked_at = dt.datetime(2026, 6, 8, 20, 0, tzinfo=dt.timezone.utc)
     items = [
         Component("vaultwarden-chart", "guerzon/vaultwarden Helm chart", "Vaultwarden", "0.37.0", "0.38.0", "watch only", "low", "Chart-only maintenance: appVersion still matches the pinned server image; render before deciding whether to roll.", "https://github.com/guerzon/vaultwarden/releases"),
-        Component("k8s-rook", "Rook/Ceph chart", "Kubernetes platform", "1.18.2", "1.19.0", "action needed", "high", "Storage-platform maintenance: schedule a storage window; preflight test/prod Ceph health before rollout.", "https://github.com/rook/rook/releases"),
     ]
     return render_digest(items, [], force=True, checked_at=checked_at)
 
