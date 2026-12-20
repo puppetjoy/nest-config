@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 import release_digest as digest
 
@@ -17,17 +18,13 @@ HOSTS = 'builder1 builder2 builder3 eagle falcon gateway hawk kestrel kite merli
 # Planned outages expire; never infer intent from a failed probe.
 PLANNED_UNTIL = {}
 PDB = 'https://puppetdb.eyrie/pdb/query/v4/'
-CHARTS = {
-    'Calico': ('calico', 'tigera-operator', 'https://docs.tigera.io/calico/charts'),
-    'Contour': ('ingress', 'contour', 'https://projectcontour.github.io/helm-charts'),
-    'GitLab chart': ('gitlab', 'gitlab', 'https://charts.gitlab.io'),
-    'MetalLB': ('metallb', 'metallb', 'https://metallb.github.io/metallb'),
-    'NFS CSI': ('csi-driver-nfs', 'csi-driver-nfs', 'https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts'),
-    'Prometheus': ('kube-prometheus-stack', 'kube-prometheus-stack', 'https://prometheus-community.github.io/helm-charts'),
-    'Vault chart': ('bitwarden', 'vaultwarden', 'https://guerzon.github.io/vaultwarden'),
-    'ZFS LocalPV': ('zfs-localpv', 'zfs-localpv', 'https://openebs.github.io/zfs-localpv'),
+WATCH = {'Honcho SDK', 'NFS CSI', 'Prometheus', 'Redis', 'ZFS LocalPV', 'Kubernetes', 'MariaDB'}
+GITHUB = {
+    'Calico': 'projectcalico/calico', 'Contour': 'projectcontour/contour',
+    'MetalLB': 'metallb/metallb', 'NFS CSI': 'kubernetes-csi/csi-driver-nfs',
+    'Prometheus': 'prometheus/prometheus', 'Puppet': 'OpenVoxProject/openvox-server',
+    'ZFS LocalPV': 'openebs/zfs-localpv',
 }
-WATCH = {'GitLab chart', 'Honcho SDK', 'NFS CSI', 'Prometheus', 'Redis', 'Vault chart', 'ZFS LocalPV'}
 # Production controllers only. Missing controllers are not successful deployments.
 APPS = {
     'Calico': 'calico-system/calico-node calico-system/calico-kube-controllers',
@@ -79,19 +76,24 @@ def endpoint(host):
 def fleet(now, pool):
     def records(path):
         return {r['certname']: r for r in json.loads(digest.fetch_bytes(PDB + path, timeout=8))}
-    nodes, loads, cpus, builds = pool.map(lambda p: attempt(p, lambda: records(p), {}),
-                                         ['nodes', 'facts/load_averages', 'facts/processorcount', 'facts/kernelrelease'])
+    nodes, builds, memory, uptime, loads, cpus = pool.map(
+        lambda p: attempt(p, lambda: records(p), {}),
+        ['nodes', 'facts/kernelrelease', 'facts/memory', 'facts/system_uptime', 'facts/load_averages', 'facts/processorcount'])
     result = {}
     for host, state in zip(HOSTS, pool.map(endpoint, HOSTS)):
         node = nodes.get(host, {})
         def stamp(key):
             return datetime.fromisoformat(node[key]).timestamp() if node.get(key) else None
-        means = attempt(host, lambda: {k: round(100 * loads[host]['value'][k] / cpus[host]['value'], 1)
-                                       for k in ('1m', '5m', '15m')}, {})
         result[host] = dict(state='Planned' if PLANNED_UNTIL.get(host, 0) > now else state,
                             report=node.get('latest_report_status'), noop=node.get('latest_report_noop'),
                             reported=stamp('report_timestamp'), sampled=stamp('facts_timestamp'),
-                            kernel=builds.get(host, {}).get('value'), load=means.get('5m'), means=means)
+                            kernel=builds.get(host, {}).get('value'))
+        if host == 'merlin' and -30 <= now - (stamp('facts_timestamp') or 0) < 360:
+            def darwin():
+                ram = memory[host]['value']['system']
+                return dict(load=100 * loads[host]['value']['5m'] / cpus[host]['value'],
+                            ram=100 * ram['used_bytes'] / ram['total_bytes'], uptime=uptime[host]['value']['seconds'])
+            result[host].update(attempt(host, darwin, {}))
     return result
 
 
@@ -116,7 +118,7 @@ def health(obj):
 
 def stable(value):
     v = str(value).removeprefix('v')
-    if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?(?:-\d+)?', v):
+    if not re.fullmatch(r'\d+\.\d+(?:\.\d+){0,2}(?:-\d+)?', v):
         raise ValueError('not a stable version')
     return v
 
@@ -168,40 +170,93 @@ def check(name, current, fetch, previous, now):
     return row
 
 
-def releases(objects, pg, previous, now, pool):
-    helm = attempt('helm', lambda: json.loads(command('helm', 'list', '-A', '-o', 'json')), [])
-    charts = {r['name']: r['chart'] for r in helm if r['namespace'] != 'test' and r['status'] == 'deployed'}
-    def image(key):
-        return objects[key]['spec']['template']['spec']['containers'][0]['image'].split('@')[0].split(':')[-1]
+def mariadb():
+    base = 'https://downloads.mariadb.org/rest-api/mariadb/'
+    branch = max((x['release_id'] for x in digest.fetch_json(base, timeout=8)['major_releases']
+                  if x['release_status'] == 'Stable'), key=digest.version_key)
+    return latest(digest.fetch_json(base + stable(branch) + '/', timeout=8)['releases'], r'\d+\.\d+\.\d+')
+
+
+def server_package(image):
+    # Resolve the running immutable manifest, not the rolling tag or base OS version.
+    repo = 'openvoxproject/openvoxserver'
+    ref = image.removeprefix('ghcr.io/' + repo + '@')
+    if not re.fullmatch('sha256:[a-f0-9]{64}', ref):
+        raise ValueError
+    headers = {'Authorization': 'Bearer ' + digest.ghcr_token(repo),
+               'Accept': 'application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'}
+    base = 'https://ghcr.io/v2/' + repo + '/'
+    config = digest.fetch_json(base + 'manifests/' + ref, headers=headers, timeout=8)['config']['digest']
+    request = urllib.request.Request(base + 'blobs/' + config)
+    request.add_unredirected_header('Authorization', headers['Authorization'])
+    with urllib.request.urlopen(request, timeout=8) as response:
+        meta = json.loads(response.read(1048576))
+    step = next(x['created_by'] for x in meta['history'] if 'openvox-server=${OPENVOXSERVER_VERSION}' in x.get('created_by', ''))
+    match = re.search(r' OPENVOXSERVER_VERSION=(\d+\.\d+\.\d+)-', step)
+    if not match:
+        raise ValueError
+    return match[1]
+
+
+def releases(objects, pg, previous, now, pool, image_id, api):
+    def image(key, index=0):
+        return objects[key]['spec']['template']['spec']['containers'][index]['image'].split('@')[0].split(':')[-1]
+    def puppet():
+        prior = previous.get('Puppet', {})
+        if image_id and image_id == prior.get('image') and prior.get('current'):
+            return prior['current']
+        return server_package(image_id)
+    def plex():
+        return digest.fetch_json('https://plex.eyrie/identity', timeout=8)['MediaContainer']['version'].split('-')[0]
     live = {
+        'Calico': lambda: image('calico-system/calico-node'),
+        'Contour': lambda: image('projectcontour/ingress-contour'),
+        'MetalLB': lambda: image('metallb-system/metallb-controller'),
+        'NFS CSI': lambda: image('kube-system/csi-nfs-node', -1),
+        'Prometheus': lambda: image('monitoring/prometheus-kube-prometheus-stack-prometheus').removesuffix('-distroless'),
+        'Puppet': puppet, 'Plex': plex, 'Kubernetes': lambda: api,
+        'ZFS LocalPV': lambda: image('openebs/zfs-localpv-node', -1),
         'GitLab': lambda: image('default/gitlab-webservice-default'),
         'Hermes': lambda: command('/opt/hermes-agent/bin/hermes-python', '-c', 'import hermes_cli; print(hermes_cli.__version__)'),
         'Honcho': lambda: digest.fetch_json('https://honcho.eyrie/openapi.json', timeout=8)['info']['version'],
         'Honcho SDK': lambda: digest.installed_python_package_version('honcho-ai'),
-        'MariaDB': lambda: objects['default/bitwarden-mariadb']['metadata']['labels']['helm.sh/chart'].removeprefix('mariadb-'),
+        'MariaDB': lambda: objects['default/bitwarden-mariadb']['metadata']['labels']['app.kubernetes.io/version'],
         'PostgreSQL': lambda: pg['spec']['imageName'].split(':')[-1].split('@')[0],
         'Redis': lambda: image('ai/honcho-redis'),
         'Vaultwarden': lambda: digest.fetch_json('https://bitwarden.eyrie/api/version', timeout=8),
-        'cert-manager': lambda: charts['cert-manager'].removeprefix('cert-manager-'),
+        'cert-manager': lambda: image('cert-manager/cert-manager'),
     }
     upstream = {
         'GitLab': gitlab,
         'Hermes': lambda: github('NousResearch/hermes-agent'),
         'Honcho': lambda: latest(registry_tags('plastic-labs/honcho'), r'v\d+\.\d+\.\d+'),
         'Honcho SDK': lambda: digest.fetch_json('https://pypi.org/pypi/honcho-ai/json')['info']['version'],
-        'MariaDB': lambda: latest(digest.docker_tags('bitnamicharts/mariadb', ''), r'\d+\.\d+\.\d+'),
+        'MariaDB': mariadb,
+        'Plex': lambda: digest.fetch_json('https://plex.tv/api/downloads/5.json', timeout=8)['computer']['Linux']['version'].split('-')[0],
+        'Kubernetes': lambda: digest.fetch_text('https://dl.k8s.io/release/stable.txt', timeout=8).strip(),
         'PostgreSQL': lambda: latest(registry_tags('cloudnative-pg/postgresql'), major('PostgreSQL') + r'\.\d+(?:-\d+)?'),
         'Redis': lambda: latest(digest.docker_tags('library/redis', major('Redis') + '.'), major('Redis') + r'\.\d+(?:\.\d+)?'),
         'Vaultwarden': lambda: github('dani-garcia/vaultwarden'),
         'cert-manager': lambda: github('cert-manager/cert-manager'),
     }
-    for name, (release, chart, base) in CHARTS.items():
-        live[name] = lambda r=release, c=chart: charts[r].removeprefix(c + '-')
-        upstream[name] = lambda b=base, c=chart: digest.chart_index_latest(b + '/index.yaml', c)['version']
+    upstream.update({name: lambda r=repo: github(r) for name, repo in GITHUB.items()})
     current = dict(zip(live, pool.map(lambda k: attempt(k, lambda: stable(live[k]())), live)))
     def major(key):
         return current[key].split('.')[0]
-    return dict(zip(live, pool.map(lambda k: check(k, current[k], upstream[k], previous, now), live)))
+    result = dict(zip(live, pool.map(lambda k: check(k, current[k], upstream[k], previous, now), live)))
+    for name, key in [('Flight Deck', 'source'), ('PatternKit', 'patternkit'), ('Joyride', None)]:
+        def build():
+            template = objects[APPS[name].split()[0]]['spec']['template']
+            if key:
+                ref = template['metadata']['annotations'][f'joyfullee.me/{key}-revision']
+            else:
+                ref = template['spec']['containers'][0]['image'].split('@sha256:')[1]
+            if re.fullmatch('[a-f0-9]{40}|[a-f0-9]{64}', ref):
+                return ('rev ' if key else 'image ') + ref[:9]
+        result[name] = dict(build=attempt(name, build))
+    if result['Puppet']['current']:
+        result['Puppet']['image'] = image_id
+    return result
 
 
 SAMPLES = Path('/nest/home/.eagle-wall')
@@ -229,7 +284,12 @@ def sample(host, now):
     load = float(raw['load'])
     if not math.isfinite(load) or load < 0:
         return {}
-    return dict(time=raw['time'], pools=pools, load=load,
+    extra = {k: raw[k] for k in ('uptime', 'failed') if type(raw.get(k)) is int and 0 <= raw[k] < 2**40}
+    if type(raw.get('ram')) in (int, float) and 0 <= raw['ram'] <= 100:
+        extra['ram'] = raw['ram']
+    if raw.get('system') in ('running', 'degraded', 'starting', 'initializing', 'maintenance', 'stopping'):
+        extra['system'] = raw['system']
+    return dict(**extra, time=raw['time'], pools=pools, load=load,
                 apps={k: stable(v) for k, v in raw['apps'].items() if k in ('gitlab', 'gitlab-runner')})
 
 
@@ -245,7 +305,7 @@ def metrics(now, previous, hosts, versions):
         current = record.get('pools', {})
         for name in (names | current.keys()) or {'—'}:
             pools.append(dict(host=host, name=name, time=record.get('time'), **current.get(name, {})))
-        hosts[host].update(load=record.get('load'), sampled=record.get('time'))
+        hosts[host].update(sampled=record.get('time'), **{k: record.get(k) for k in ('load', 'ram', 'uptime', 'system', 'failed')})
 
     def installed(host, app):
         return samples[host].get('apps', {}).get(app)
@@ -259,10 +319,73 @@ def metrics(now, previous, hosts, versions):
     runner = check('GitLab Runner', seen[0] if seen else None, runner_latest, previous.get('versions', {}), now)
     runner.update(mixed=len(seen) > 1, partial=None in runners, sampled=min(samples[h].get('time', 0) for h in RUNNERS))
     versions['GitLab Runner'] = runner
-    history = [p for p in previous.get('linuxHistory', []) if 0 < now - p[0] < 7200]
-    loads = [r['load'] for r in samples.values() if r]
-    history.append([now, round(sum(loads) / len(loads), 1) if len(loads) == len(linux) else None])
-    return pools, history
+    ram = [r['ram'] for r in samples.values() if 'ram' in r]
+    return pools, sum(ram) / len(linux) if len(ram) == len(linux) else None
+
+
+def quantity(value):
+    match = re.fullmatch(r'(\d+(?:\.\d+)?)([a-zA-Z]*)', value)
+    if not match:
+        raise ValueError
+    number, suffix = match.groups()
+    return float(number) * {'': 1, 'n': 1e-9, 'u': 1e-6, 'm': .001, 'Ki': 1024, 'Mi': 2**20, 'Gi': 2**30}[suffix]
+
+
+def usage(values):
+    return [quantity(values[k]) for k in ('cpu', 'memory')]
+
+
+def readings(kind, now):
+    rows = json.loads(command('kubectl', 'get', '--raw', '/apis/metrics.k8s.io/v1beta1/' + kind))['items']
+    return {(r['metadata'].get('namespace'), r['metadata']['name']): r for r in rows
+            if -30 <= now - datetime.fromisoformat(r['timestamp']).timestamp() < 90
+            and 0 < float(r['window'].removesuffix('s')) <= 90}
+
+
+def workloads(objects, pg, now):
+    # Walk controller UIDs, not name prefixes (dev, TEST and sidecars overlap).
+    owners = {objects[k]['metadata']['uid']: app for app, keys in APPS.items() for k in keys.split() if k in objects}
+    if pg:
+        owners[pg['metadata']['uid']] = 'PostgreSQL'
+    def owner(obj):
+        return next((o['uid'] for o in obj['metadata'].get('ownerReferences', []) if o.get('controller')), None)
+    for rs in kube('rs', '-A')['items']:
+        if owner(rs) in owners:
+            owners[rs['metadata']['uid']] = owners[owner(rs)]
+    rows = attempt('pod metrics', lambda: readings('pods', now), {})
+    groups, images = {}, set()
+    for pod in kube('pods', '-A', '--field-selector=status.phase=Running')['items']:
+        app = owners.get(owner(pod))
+        if not app:
+            continue
+        meta = pod['metadata']
+        if app == 'Puppet':
+            images.update(c['imageID'] for c in pod['status'].get('containerStatuses', []) if c['name'] == 'puppet-puppetserver')
+        key = meta['namespace'], meta['name']
+        groups.setdefault(app, {})[key] = {c['name'] for c in pod['spec']['containers']}
+    def total(group):
+        values = []
+        for key, expected in group.items():
+            containers = {c['name']: usage(c['usage']) for c in rows[key]['containers']}
+            if not expected <= containers.keys():
+                return None
+            values.extend(containers.values())
+        return list(map(sum, zip(*values)))
+    return {app: attempt(app, lambda: total(group)) for app, group in groups.items()}, next(iter(images)) if len(images) == 1 else None
+
+
+def workers(now):
+    rows = attempt('node metrics', lambda: readings('nodes', now), {})
+    result = {}
+    for node in kube('nodes')['items']:
+        name, status = node['metadata']['name'], node['status']
+        result[name] = dict(cap=usage(status['allocatable']), version=status['nodeInfo']['kubeletVersion'].lstrip('v'),
+                            used=attempt(name, lambda: usage(rows[None, name]['usage'])))
+    return result
+
+
+def history(previous, key, now, value):
+    return [p for p in previous.get(key, []) if 0 < now - p[0] < 7200][-60:] + [[now, value]]
 
 
 def snapshot(previous):
@@ -273,11 +396,20 @@ def snapshot(previous):
     apps = {name: min((health(objects.get(k)) for k in keys.split()), key=order.index) for name, keys in APPS.items()}
     apps['PostgreSQL'] = next(({'True': 'Ready', 'False': 'Down'}.get(c['status'], 'Unknown')
                                for c in pg.get('status', {}).get('conditions', []) if c['type'] == 'Ready'), 'Unknown')
+    api = attempt('API', lambda: stable(json.loads(command('kubectl', 'get', '--raw', '/version'))['gitVersion']))
+    apps['Kubernetes'] = 'Ready' if attempt('readyz', lambda: command('kubectl', 'get', '--raw', '/readyz')) == 'ok' else 'Unknown'
     with ThreadPoolExecutor(6) as pool:
         hosts = fleet(now, pool)
-        versions = releases(objects, pg, previous.get('versions', {}), now, pool)
-    pools, history = metrics(now, previous, hosts, versions)
-    return dict(time=now, apps=apps, versions=versions, hosts=hosts, linuxHistory=history, pools=pools)
+        resources, image = attempt('workloads', lambda: workloads(objects, pg, now), ({}, None))
+        nodes = attempt('workers', lambda: workers(now), {})
+        cache = previous.get('versions', {}) if previous.get('appVersions') else {}
+        versions = releases(objects, pg, cache, now, pool, image, api)
+    pools, ram = metrics(now, previous, hosts, versions)
+    complete = {'eagle', 'kite', 'owl', 'falcon'} <= nodes.keys() and all(n['used'] for n in nodes.values())
+    trends = {key: history(previous, key, now, sum(n['used'][i] for n in nodes.values()) if complete else None)
+              for i, key in enumerate(('cores', 'workingSet'))}
+    return dict(time=now, apps=apps, versions=versions, appVersions=True, hosts=hosts, pools=pools,
+                resources=resources, workers=nodes, memory=history(previous, 'memory', now, ram), **trends)
 
 
 if __name__ == '__main__':

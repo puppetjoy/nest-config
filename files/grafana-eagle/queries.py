@@ -31,11 +31,10 @@ def wall():
         data = {}
     dashboard = json.loads(Path('/dashboards/nest-overview.json').read_text())
     rows = next(panel['targets'][0]['expr'] for panel in dashboard['panels'] if panel['id'] == 1)
-    for key, expr in [('backups', rows), ('trend', 'avg(instance:node_load1_per_cpu:ratio)[2h:2m]')]:
-        try:
-            data[key] = instant(expr)
-        except (OSError, http.client.HTTPException, ValueError, KeyError):
-            data[key] = []
+    try:
+        data['backups'] = instant(rows)
+    except (OSError, http.client.HTTPException, ValueError, KeyError):
+        data['backups'] = []
     return json.dumps(data).encode()
 
 
