@@ -171,7 +171,11 @@ async function refresh(){
  try{
   const response=await fetch('/wall.json',{cache:'no-store',signal:AbortSignal.timeout(12000)});
   if(browser && response.status===401)return location.replace('/');
-  if(response.ok){data=await response.json();received=now();render();}
+  if(response.ok){
+   data=await response.json();received=now();render();
+   // Eagle's supervisor recognizes a loaded dashboard by its Grafana title suffix.
+   if(!browser)document.title='Nest Overview - Grafana';
+  }
  }catch{}finally{setTimeout(refresh,20000);}
 }
 render();refresh();setInterval(render,5000);
