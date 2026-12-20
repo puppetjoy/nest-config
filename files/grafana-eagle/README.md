@@ -14,7 +14,7 @@ The exact kiosk route serves `wall.html`; shared Grafana still serves the
 original dashboards. The page alternates every 30 seconds and retries its
 fixed `/wall.json` every 20 seconds. The query sidecar joins the mounted
 snapshot with panel 1 from nest-overview (including its producer floor and
-freshness rules) and a fixed two-hour worker load series. No query parameters
+freshness rules) and the publisher's two-hour series. No query parameters
 are forwarded by this route. Restart `nest-overview.service` in Eagle's user
 session to pick up HTML changes; the existing local startup probe stays intact.
 
@@ -24,11 +24,23 @@ via server-side apply. The mounted file has no credentials. Without --publish
 the script prints a read-only preview. After seven minutes the snapshot is
 stale. Update HOSTS and the page roster together on fleet changes; put explicit
 outage expiry times (Unix seconds) in PLANNED_UNTIL. Online is TCP reachability,
-not Puppet success. The two-hour graph averages five-minute load divided by
-logical CPUs across the Linux fleet, with gaps for incomplete samples. Merlin
-retains its separate Puppet fact reading. Kernel values
-are last observed releases (Darwin on Merlin). A missing version dash on a
-health-only row means no release watcher, not current.
+not Puppet success. The Linux RAM trend averages per-host percentages (MemTotal minus MemAvailable),
+leaving gaps on incomplete coverage. Uptime, failed unit count, system manager
+state and normalized load come from the same sample. Darwin shows only fresh
+facts for dynamic values; dashes mean no current reading, not zero.
+
+The publisher joins production controller UIDs through ReplicaSets to running
+pods. It sums each pod/container once, rejecting incomplete group readings.
+Metrics API CPU is recent cores over the reported window (at most 90 seconds);
+RAM is working set. Worker graphs sum node readings including system overhead;
+the individual bars use each node's own allocatable denominator. History is
+sampled every two minutes. Missing metrics do not imply zero consumption.
+
+Versions come from application images, immutable revisions, service APIs or
+app metadata, not chart numbers. Puppet uses the openvox-server package pin
+in the running image's build history. Watch and Major are informational;
+question marks indicate unconfirmed releases. Only the wall filters routine
+TEST and maintenance rows, not the backup policy or shared dashboards.
 
 On ZFS hosts the `eagle_sample` Puppet tag manages `eagle-sample.timer`.
 Every two minutes the sampler reads running GitLab and Runner image tags

@@ -176,7 +176,7 @@ resources:
         metadata:
           labels: {app: grafana-eagle}
           annotations:
-            desk/provisioning: '2'
+            desk/provisioning: '3'
             desk/config: "%{nest::service::grafana_eagle::version}"
         spec:
           automountServiceAccountToken: false

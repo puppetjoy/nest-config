@@ -52,6 +52,20 @@ def pools():
     return result
 
 
+def vitals():
+    result: dict = {'uptime': int(float(Path('/proc/uptime').read_text().split()[0]))}
+    mem = {line.split(':')[0]: int(line.split()[1]) for line in Path('/proc/meminfo').read_text().splitlines()
+           if line.startswith(('MemTotal:', 'MemAvailable:'))}
+    if mem.get('MemTotal') and 'MemAvailable' in mem:
+        result['ram'] = round(100 * (1 - mem['MemAvailable'] / mem['MemTotal']), 1)
+    try:
+        fields = dict(line.split('=', 1) for line in read('/usr/bin/systemctl', 'show', '-p', 'SystemState', '-p', 'NFailedUnits').splitlines())
+        result.update(system=fields['SystemState'], failed=int(fields['NFailedUnits']))
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+        pass
+    return result
+
+
 if __name__ == '__main__':
     apps = versions() if os.getuid() == 0 else {}
     if os.getuid() == 0:
@@ -59,7 +73,7 @@ if __name__ == '__main__':
         os.setgroups([])
         os.setgid(user.pw_gid)
         os.setuid(user.pw_uid)
-    sample = dict(time=int(time.time()), apps=apps, load=round(100 * os.getloadavg()[1] / os.sysconf('SC_NPROCESSORS_ONLN'), 1), pools=pools())
+    sample = dict(time=int(time.time()), apps=apps, load=round(100 * os.getloadavg()[1] / os.sysconf('SC_NPROCESSORS_ONLN'), 1), pools=pools(), **vitals())
     if '--publish' not in sys.argv:
         print(json.dumps(sample))
     else:
