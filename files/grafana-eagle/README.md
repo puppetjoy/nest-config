@@ -2,6 +2,26 @@
 
 Only the dedicated Firefox profile on Eagle (`~/.local/share/nest-overview/firefox`, mode 0700) holds the client identity. Use `security.default_personal_cert` = `Select Automatically` in that profile only, with the Eyrie server CA trusted. Launch `https://grafana-eagle.eyrie/d/nest-overview/nest-overview?kiosk&refresh=1m`. Do not use this profile for browsing.
 
+The exact kiosk route serves `wall.html`; shared Grafana still serves the
+original dashboards. The page alternates every 30 seconds and retries its
+fixed `/wall.json` every 20 seconds. The query sidecar joins the mounted
+snapshot with panel 1 from nest-overview (including its producer floor and
+freshness rules) and a fixed two-hour worker load series. No query parameters
+are forwarded by this route. Restart `nest-overview.service` in Eagle's user
+session to pick up HTML changes; the existing local startup probe stays intact.
+
+On Owl, the Puppet-managed `eagle-wall.timer` runs `eagle_wall.py --publish`
+as the digest owner every two minutes. It only writes monitoring/eagle-wall
+via server-side apply. The mounted file has no credentials. Without --publish
+the script prints a read-only preview. After seven minutes the snapshot is
+stale. Update HOSTS and the page roster together on fleet changes; put explicit
+outage expiry times (Unix seconds) in PLANNED_UNTIL. Online is TCP reachability,
+not Puppet success. The 5-minute load is a fact sample divided by logical CPUs,
+not instantaneous utilization. The mean requires the complete fleet; after six
+samples the window comparison becomes a rolling 24-hour trend. Kernel values
+are last observed releases (Darwin on Merlin). A missing version dash on a
+health-only row means no release watcher, not current.
+
 Contour passes TLS through to nginx so a direct Service connection also requires the certificate. Grafana trusts only the loopback proxy, which replaces the identity, strips cookies and allows dashboard queries from the expected origin. The datasource accepts only expressions from the two mounted dashboard ConfigMaps. Review dashboard query changes as changes to this allowlist. Bump `desk/provisioning` when changing inline configuration. Server certificates come from cert-manager.
 
 Check expiry with `certutil -L -d sql:$HOME/.local/share/nest-overview/firefox -n eagle-desk` on Eagle. Rotate before December 2029 or on device replacement. Stop the kiosk, retire the old profile and enclosing nest-overview directory securely, then run `bolt script run files/grafana-eagle/enroll.sh -t eagle` as the normal Bolt operator. Existing enrollment is read-only on rerun. Only the public PEM belongs in client-ca.pem. Merge the new anchor and run `bolt plan run nest::kubernetes::deploy_grafana_eagle`. Verify the rollout, denial without the new identity and live Viewer data before restarting the kiosk. To revoke immediately, withdraw this isolated endpoint; shared Grafana is independent.

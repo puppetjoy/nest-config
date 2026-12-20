@@ -68,6 +68,7 @@ resources:
     metadata: {name: grafana-eagle, namespace: monitoring}
     binaryData:
       client-ca.pem: "%{nest::service::grafana_eagle::ca}"
+      wall.html: "%{nest::service::grafana_eagle::wall}"
       queries.py: "%{nest::service::grafana_eagle::queries}"
     data:
       dashboards.yaml: |
@@ -110,6 +111,17 @@ resources:
             ssl_verify_client on;
             ssl_protocols TLSv1.2 TLSv1.3;
             if ($host != grafana-eagle.eyrie) { return 421; }
+            location = /d/nest-overview/nest-overview {
+              alias /desk/wall.html;
+              default_type text/html;
+              add_header Cache-Control no-store;
+              add_header Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
+            }
+            location = /wall.json {
+              limit_except GET { deny all; }
+              proxy_pass http://127.0.0.1:9091/wall.json;
+              add_header Cache-Control no-store;
+            }
             location / {
               limit_except GET { deny all; }
               proxy_pass http://127.0.0.1:3000;
@@ -138,7 +150,7 @@ resources:
         metadata:
           labels: {app: grafana-eagle}
           annotations:
-            desk/provisioning: '1'
+            desk/provisioning: '2'
             desk/config: "%{nest::service::grafana_eagle::version}"
         spec:
           automountServiceAccountToken: false
@@ -165,6 +177,7 @@ resources:
               command: [python3, -I, /desk/queries.py]
               securityContext: *restricted
               volumeMounts:
+                - {name: wall, mountPath: /wall, readOnly: true}
                 - {name: config, mountPath: /desk, readOnly: true}
                 - {name: dashboards, mountPath: /dashboards, readOnly: true}
             - name: grafana
@@ -195,6 +208,8 @@ resources:
           volumes:
             - name: state
               emptyDir: {}
+            - name: wall
+              configMap: {name: eagle-wall, optional: true}
             - name: tls
               secret: {secretName: grafana-eagle-tls}
             - name: config

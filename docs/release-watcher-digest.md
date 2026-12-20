@@ -1,4 +1,24 @@
-# Release watcher digest consolidation
+# Eagle release watch
+
+`files/app/hermes/eagle_wall.py` replaces the daily notification with an
+Owl systemd timer and the private Eagle wall. It uses the digest's network
+helpers, not its state or Telegram formatting. Look at `versions` in the
+read-only preview for current, latest, checked, error and watch. A failed
+check retains the last known target, retries after 30 minutes and cannot mark
+a version current. Successful checks refresh every six hours (stale after
+eight). The collector never upgrades anything. To revert to chat, first
+verify the historical script against current pins: its Honcho tag parser
+cannot read digest-only pins and package metadata may report Hermes 0.0.0.
+
+The wall compares installed Helm chart versions, the GitLab webservice image
+and matching release feeds, Vaultwarden API, Honcho OpenAPI, CNPG cluster
+image, Redis workload, Hermes CLI and installed Honcho SDK. PostgreSQL and
+Redis follow the deployed major. Platform rows use chart versions, including
+Prometheus stack, not the embedded component version. MariaDB is the chart
+label on the installed StatefulSet. The GitLab chart now has its own row.
+Watch-only stays separate from actionable drift. Backup alerts are independent.
+
+## Historical digest consolidation
 
 ## Before cron inventory (2026-06-08)
 

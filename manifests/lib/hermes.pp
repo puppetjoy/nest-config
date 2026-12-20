@@ -284,6 +284,34 @@ define nest::lib::hermes (
       require => File[$profile_dir],
     }
 
+    file { "${profile_dir}/scripts/eagle_wall.py":
+      ensure  => file,
+      mode    => '0644',
+      owner   => $user,
+      group   => $user,
+      source  => 'puppet:///modules/nest/app/hermes/eagle_wall.py',
+      tag     => 'eagle_wall',
+      require => File["${profile_dir}/scripts"],
+    }
+
+    systemd::timer_wrapper { 'eagle-wall':
+      ensure            => present,
+      command           => "/usr/bin/python3 -B ${profile_dir}/scripts/eagle_wall.py --publish",
+      on_active_sec     => '5s',
+      on_calendar       => '*-*-* *:0/2:00',
+      timer_overrides   => { 'AccuracySec' => '5s' },
+      service_overrides => {
+        'User'            => $user,
+        'Group'           => $user,
+        'Environment'     => ["KUBECONFIG=${effective_kubeconfig_path}"],
+        'UMask'           => '0077',
+        'TimeoutStartSec' => '4min',
+        'NoNewPrivileges' => true,
+      },
+      tag               => 'eagle_wall',
+      require           => [File["${profile_dir}/scripts/eagle_wall.py"], File["${profile_dir}/scripts/release_digest.py"]],
+    }
+
     file { "${profile_dir}/scripts/release_digest.py":
       ensure  => file,
       mode    => '0755',
