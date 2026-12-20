@@ -1,5 +1,9 @@
 """Publish only display fields to Eagle, never raw inventory or credentials."""
 import argparse
+from contextlib import closing
+import os
+import sqlite3
+import yaml
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
@@ -284,6 +288,9 @@ def sample(host, now):
         extra['ram'] = raw['ram']
     if type(raw.get('used')) is int and type(raw.get('total')) is int and 0 <= raw['used'] <= raw['total'] and 0 < raw['total'] < 2**60:
         extra.update(used=raw['used'], total=raw['total'])
+    busy, count = raw.get('cpuUsage') or (None, None)
+    if isinstance(count, int) and 0 < count <= 4096 and isinstance(busy, (float, int)) and 0 <= busy <= count:
+        extra['cpuUsage'] = [busy, count]
     if raw.get('system') in ('running', 'degraded', 'starting', 'initializing', 'maintenance', 'stopping'):
         extra['system'] = raw['system']
     return dict(**extra, time=raw['time'], pools=pools, load=load,
@@ -316,7 +323,9 @@ def metrics(now, previous, hosts, versions):
     runner = check('GitLab Runner', seen[0] if seen else None, runner_latest, previous.get('versions', {}), now)
     runner.update(mixed=len(seen) > 1, partial=None in runners, sampled=min(samples[h].get('time', 0) for h in RUNNERS))
     versions['GitLab Runner'] = runner
-    return pools, aggregate_ram(samples)
+    pairs = [sample.get('cpuUsage') for sample in samples.values()]
+    cpu = list(map(sum, zip(*pairs))) if all(pairs) else None
+    return pools, aggregate_ram(samples), cpu
 
 
 def aggregate_ram(samples):
@@ -440,6 +449,138 @@ def history(previous, key, now, value):
     return [p for p in previous.get(key, []) if 0 < now - p[0] < 7200][-60:] + [[now, value]]
 
 
+ROOT = Path.home() / '.hermes'
+PROFILE = ROOT / 'profiles/talon'
+
+
+def cached(previous, key, now, fn):
+    result = attempt(key, fn)
+    if result is not None:
+        return dict(result, time=now)
+    last = previous.get(key, {})
+    return dict(last if now - last.get('time', 0) < 1800 else {}, stale=True)
+
+
+def roster(previous, now):
+    gateway = json.loads((ROOT / 'gateway_state.json').read_text())
+    with closing(sqlite3.connect(f'file:{ROOT}/state.db?mode=ro', uri=True, timeout=1)) as db:
+        beat = db.execute('SELECT max(last_heartbeat) FROM gateway_heartbeats').fetchone()[0]
+    alive = -10 <= now - (beat or 0) < 100 and gateway['gateway_state'] == 'running'
+
+    def agent(name):
+        home = ROOT / 'profiles' / name
+        with closing(sqlite3.connect(f'file:{home}/state.db?mode=ro', uri=True, timeout=1)) as db:
+            runs = db.execute("SELECT count(*) FROM session_admissions WHERE status='started' "
+                              "AND owner_epoch=(SELECT epoch FROM runtime_epoch)").fetchone()[0]
+            totals = list(db.execute('SELECT sum(input_tokens), sum(output_tokens) FROM session_model_usage').fetchone())
+        model = yaml.safe_load((home / 'config.yaml').read_text())['model']['default']
+        online = name in gateway['served_profiles'] and name not in gateway['parked_profiles']
+        state = 'Unknown' if not alive else 'Offline' if not online else 'Active' if runs else 'Idle'
+        # Difference cumulative provider accounting, not whole sessions touched in the window.
+        samples = [x for x in previous.get('agents', {}).get('rows', {}).get(name, {}).get('samples', [])
+                   if 0 < now - x[0] <= 960 and all(a >= b for a, b in zip(totals, x[1:]))][-8:]
+        return dict(state=state, runs=runs if alive and online else None,
+                    model=model if re.fullmatch(r'[\w.:-]{1,48}', model) else None,
+                    samples=samples + [[now, *totals]])
+    return dict(rows={name: attempt(name, lambda: agent(name), {}) for name in ('beryl', 'quill', 'star', 'talon')})
+
+
+def limits():
+    # One shared login, one read-only query. Never serialize the snapshot or its identity.
+    program = """
+import json
+from agent.account_usage import fetch_account_usage
+s = fetch_account_usage('openai-codex', read_only=True)
+print(json.dumps([[w.label, w.used_percent, w.reset_at.timestamp() if w.reset_at else None]
+                  for w in s.windows if w.scope == 'account' and w.used_percent is not None]))
+"""
+    windows = json.loads(subprocess.check_output(['/opt/hermes-agent/venv/bin/python', '-B', '-c', program],
+                         env=dict(os.environ, HERMES_HOME=str(PROFILE)), stderr=subprocess.DEVNULL, timeout=15))
+    return dict(windows=windows) if windows else None
+
+
+def inference(previous, now):
+    metrics = digest.fetch_bytes('https://llm.eyrie/metrics', timeout=5).decode()
+    model = json.loads(digest.fetch_bytes('https://llm.eyrie/v1/models', timeout=5))['data'][0]['id']
+    values = {k: float(v) for k, v in re.findall(r'^llamacpp:(\w+) ([0-9.eE+-]+)$', metrics, re.M)}
+    totals = [values['prompt_tokens_total'], values['tokens_predicted_total']]
+    old = previous.get('inference', {})
+    activity = None
+    if old.get('model') == model and old.get('totals') and 0 < now - old['time'] < 420:
+        deltas = [a - b for a, b in zip(totals, old['totals'])]
+        if min(deltas) >= 0:
+            activity = [now - old['time'], *deltas]
+    return dict(model=model, totals=totals, activity=activity, busy=values['requests_processing'], queued=values['requests_deferred'],
+                prompt=values['prompt_tokens_seconds'], generation=values['predicted_tokens_seconds'])
+
+
+def memory():
+    node = kube('cluster.postgresql.cnpg.io', 'honcho-cnpg', '-n', 'ai')['status']['currentPrimary']
+    sql = """BEGIN READ ONLY; SET LOCAL statement_timeout='4s';
+        SELECT (SELECT count(*) FROM messages WHERE deleted_at IS NULL),
+               (SELECT count(*) FROM documents WHERE deleted_at IS NULL),
+               (SELECT count(*) FROM queue WHERE NOT processed),
+               (SELECT count(*) FROM documents WHERE deleted_at IS NULL AND created_at > now()-interval '24 hours');
+        COMMIT;"""
+    result = command('kubectl', '-n', 'ai', 'exec', node, '-c', 'postgres', '--', 'psql', '-XqAt', '-d', 'honcho', '-c', sql)
+    return dict(zip(('messages', 'documents', 'queued', 'growth'), map(int, result.split('|')), strict=True))
+
+
+def git(*args):
+    return json.loads(subprocess.check_output(['/usr/bin/glab', 'api', '--hostname', 'gitlab.joyfullee.me', *args],
+                      env=dict(os.environ, GLAB_CONFIG_DIR=str(PROFILE / 'glab')), timeout=7, stderr=subprocess.DEVNULL))
+
+
+def pipelines(project):
+    query = """query($path: ID!, $branch: String!) {
+      project(fullPath:$path) {
+        visibility
+        main:pipelines(ref:$branch,first:1){nodes{status updatedAt}}
+        mr:pipelines(source:"merge_request_event",first:1){nodes{status updatedAt}}
+        failures:pipelines(status:FAILED,first:1){nodes{updatedAt}}
+        jobs(statuses:[RUNNING,PENDING,WAITING_FOR_RESOURCE,PREPARING],first:20){
+          pageInfo{hasNextPage}
+          nodes{name stage{name} runner{id} startedAt createdAt status pipeline{... on Pipeline{source}}}
+        }
+      }
+    }"""
+    path = project['path_with_namespace']
+    obj = git('graphql', '-f', 'query=' + query, '-f', 'path=' + path, '-f', 'branch=' + project['default_branch'])['data']['project']
+    if obj['visibility'] != 'public':
+        return None
+    def stamp(value):
+        return int(datetime.fromisoformat(value).timestamp())
+    result = dict(name=path[5:], jobs=[], more=obj['jobs']['pageInfo']['hasNextPage'])
+    for key in ('main', 'mr', 'failures'):
+        for item in obj[key]['nodes']:
+            result[key] = [item.get('status'), stamp(item['updatedAt'])]
+    for job in obj['jobs']['nodes']:
+        runner = job['runner']
+        result['jobs'].append(dict(name=job['name'][:64], stage=job['stage']['name'][:32], status=job['status'],
+                                   mr=job['pipeline'].get('source') == 'merge_request_event',
+                                   runner=runner['id'].split('/')[-1] if runner else None,
+                                   since=stamp(job['startedAt'] or job['createdAt'])))
+    return result
+
+
+def builds():
+    projects = git('groups/nest/projects?include_subgroups=true&with_shared=false&archived=false&visibility=public&per_page=100')
+    public = [p for p in projects if p.get('public_jobs') and p.get('builds_access_level') == 'enabled' and p['visibility'] == 'public' and p['path_with_namespace'].startswith('nest/') and p.get('default_branch')]
+    with ThreadPoolExecutor(4) as pool:
+        rows = list(pool.map(lambda p: attempt('pipeline', lambda: pipelines(p)), public))
+    return dict(rows=list(filter(None, rows)), partial=None in rows or len(projects) == 100)
+
+
+def runners():
+    def runner(r):
+        version = attempt('runner', lambda: stable(git('runners/' + str(r['id']))['version']))
+        return dict(id=r['id'], host=r['description'] if r['description'] in RUNNERS else 'Runner', version=version,
+                    state='Paused' if r['paused'] else 'Offline' if r['status'] != 'online' else
+                    {'active': 'Busy', 'idle': 'Online'}.get(r.get('job_execution_status'), 'Unknown'))
+    with ThreadPoolExecutor(3) as pool:
+        return dict(rows=list(pool.map(runner, git('groups/nest/runners?per_page=100'))))
+
+
 def snapshot(previous):
     now = int(time.time())
     objects = {m['namespace'] + '/' + m['name']: obj for obj in kube('deploy,sts,ds', '-A')['items'] for m in [obj['metadata']]}
@@ -456,11 +597,16 @@ def snapshot(previous):
         nodes = attempt('workers', lambda: workers(now), {})
         cache = previous.get('versions', {}) if previous.get('appVersions') else {}
         versions = releases(objects, pg, cache, now, pool, image, api)
-    pools, ram = metrics(now, previous, hosts, versions)
+    pools, ram, cpu = metrics(now, previous, hosts, versions)
     complete = WORKERS <= nodes.keys() and all(n['used'] for n in nodes.values())
     trends = {key: history(previous, key, now, sum(n['used'][i] for n in nodes.values()) if complete else None)
               for i, key in enumerate(('cores', 'workingSet'))}
-    return dict(time=now, apps=apps, versions=versions, appVersions=True, hosts=hosts, pools=pools,
+    sources = dict(agents=lambda: roster(previous, now), inference=lambda: inference(previous, now), memory=memory, limits=limits,
+                   builds=builds, runners=runners)
+    with ThreadPoolExecutor(6) as pool:
+        panels = dict(zip(sources, pool.map(lambda k: cached(previous, k, now, sources[k]), sources)))
+    return dict(**panels, fleetCPU=history(previous, 'fleetCPU', now, cpu[0] if cpu else None), cpu=cpu,
+                time=now, apps=apps, versions=versions, appVersions=True, hosts=hosts, pools=pools,
                 ioPods=pods, resources=resources, workers=nodes, capacity=capacity(hosts, nodes, pools), ram=ram,
                 weighted=history(previous, 'weighted', now, 100 * ram[0] / ram[1] if ram else None), **trends)
 

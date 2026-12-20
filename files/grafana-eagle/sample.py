@@ -69,6 +69,20 @@ def vitals():
     return result
 
 
+def cpu_usage():
+    # Exclude guest and guest_nice (already charged to user and nice).
+    def counters():
+        with open('/proc/stat') as stream:
+            ticks = list(map(int, stream.readline().split()[1:9]))
+        return sum(ticks), ticks[3] + ticks[4]
+    count = os.sysconf('SC_NPROCESSORS_ONLN')
+    total, idle = counters()
+    time.sleep(2)
+    end, free = counters()
+    if end > total and 0 <= free - idle <= end - total and count == os.sysconf('SC_NPROCESSORS_ONLN'):
+        return [count * (1 - (free - idle) / (end - total)), count]
+
+
 if __name__ == '__main__':
     apps = versions() if os.getuid() == 0 else {}
     if os.getuid() == 0:
@@ -76,7 +90,7 @@ if __name__ == '__main__':
         os.setgroups([])
         os.setgid(user.pw_gid)
         os.setuid(user.pw_uid)
-    sample = dict(time=int(time.time()), apps=apps, load=round(100 * os.getloadavg()[1] / os.sysconf('SC_NPROCESSORS_ONLN'), 1), pools=pools(), **vitals())
+    sample = dict(cpuUsage=cpu_usage(), time=int(time.time()), apps=apps, load=round(100 * os.getloadavg()[1] / os.sysconf('SC_NPROCESSORS_ONLN'), 1), pools=pools(), **vitals())
     if '--publish' not in sys.argv:
         print(json.dumps(sample))
     else:
