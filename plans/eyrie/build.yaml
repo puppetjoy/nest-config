@@ -75,9 +75,5 @@ steps:
   - description: 'Deploy monitoring'
     plan: nest::kubernetes::deploy_monitoring
 
-
-  - description: 'Deploy Ceph'
-    plan: nest::kubernetes::deploy_ceph
-
   - description: 'Deploy database operators'
     plan: nest::eyrie::deploy_database
