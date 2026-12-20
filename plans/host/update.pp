@@ -9,7 +9,7 @@
 # @param $preparation Exact per-host native transaction, root generation and capacity policy paths
 # @param $observations Exact per-host stored transaction identities for read-only status
 # @param $output_dir Existing canonical supervisor directory for retained reports
-# @param $maintenance Exact per-controller survivor/storage/physical admission inputs for preparation
+# @param $maintenance Reserved for dispatch compatibility; must be undef
 # @param $release_manifest Complete runtime release manifest, required only for preparation
 plan nest::host::update (
   TargetSpec                                                $targets,
@@ -60,11 +60,11 @@ plan nest::host::update (
       $result_kind = 'nest_update_observation'
     }
     $nodes = get_targets($targets)
-    # Maintenance policy and native hostname receipts use canonical inventory
-    # names. Never reinterpret a qualified controller as an ordinary leaf, or
-    # silently rewrite its transaction identity to a guessed short name.
-    if $mode == 'prepare' and $nodes.any |$node| { $node.name =~ Pattern[/\Acontrol[123]\./] } {
-      fail_plan('Controller preparation requires canonical control1/control2/control3 inventory names and bound maintenance inputs', 'nest/maintenance-scope')
+    if $mode == 'prepare' and $nodes.any |$node| { $node.name =~ Pattern[/(?i)\A(?:kestrel|control-plane\.eyrie|172\.22\.4\.3|control[123]|storage[1-4])(?:\.|\z)/] } {
+      fail_plan('Standalone control and retired nodes cannot use automated host updates', 'nest/maintenance-scope')
+    }
+    if $maintenance != undef {
+      fail_plan('Controller maintenance inputs are no longer supported', 'nest/maintenance-scope')
     }
     $bound = run_task($input_task, 'localhost', {
       'policy'  => $policy,
@@ -75,33 +75,13 @@ plan nest::host::update (
       $generation_policies = $bound['inputs'].reduce({}) |$memo, $entry| {
         $memo + { $entry[0] => $entry[1]['generation_policy'] }
       }
-      # Reconcile the COMPLETE scope before maintenance, backup or generation
+      # Reconcile the COMPLETE scope before backup or generation
       # contact. Native checks remain separate resource admission.
       run_task('nest::update_generation_binding', 'localhost', {
         'manifest' => $release_manifest,
         'policies' => $generation_policies,
         'scope'    => $policy,
       })
-    }
-    $controllers = $nodes.filter |$node| { $node.name in ['control1', 'control2', 'control3'] }.map |$node| { $node.name }
-    if $mode == 'prepare' and !$controllers.empty {
-      if $maintenance == undef or $maintenance.keys.sort != $controllers.sort or
-        !$maintenance.values.all |$entry| {
-          $entry =~ Hash and $entry.keys.sort == ['advertisers', 'ceph_fsid', 'client', 'physical_domains', 'survivor'] and
-            $entry['ceph_fsid'] =~ Pattern[/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/]
-        } {
-        fail_plan('Controller preparation requires exact complete per-controller maintenance inputs', 'nest/maintenance-scope')
-      }
-      if $bound['waves'].any |$wave| { $wave.any |$name| { $name in $controllers } and $wave.length != 1 } {
-        fail_plan('Controller preparation must be isolated from every concurrent host preparation', 'nest/maintenance-wave')
-      }
-      # Validate every controller before preparing any host. Repeat immediately
-      # before each affected native command: an earlier sample is not a lease.
-      $controllers.each |$name| {
-        run_plan('nest::kubernetes::check_control_plane_maintenance', $maintenance[$name] + { 'target' => $name })
-      }
-    } elsif $maintenance != undef {
-      fail_plan('Maintenance inputs apply only to controller preparation', 'nest/maintenance-scope')
     }
     $scope_context = {
       'mode'         => $mode,
@@ -201,9 +181,6 @@ plan nest::host::update (
       # next wave starts. A failure never starts the next wave or a reboot.
       parallelize($wave) |$name| {
         $node = $nodes.filter |$candidate| { $candidate.name == $name }[0]
-        if $mode == 'prepare' and $name in $controllers {
-          run_plan('nest::kubernetes::check_control_plane_maintenance', $maintenance[$name] + { 'target' => $name })
-        }
         if $mode == 'prepare' {
           $backup_verification = $bound['backup_requirements'][$name].map |$check| {
             run_plan('nest::host::check_update_backup', {
@@ -327,8 +304,8 @@ plan nest::host::update (
   if $legacy_nodes.any |$node| { $node.name =~ Pattern[/\A[^.]*-console(?:\.|\z)/] } {
     fail_plan('Recovery consoles are excluded from operating system updates; no host in this selection was updated', 'nest/update-excluded-console')
   }
-  if $legacy_nodes.any |$node| { $node.name =~ Pattern[/\Acontrol[123](?:\.|\z)/] } {
-    fail_plan('Legacy updates cannot admit a control-plane outage; use explicit bound preparation and maintenance policy', 'nest/maintenance-scope')
+  if $legacy_nodes.any |$node| { $node.name =~ Pattern[/(?i)\A(?:kestrel|control-plane\.eyrie|172\.22\.4\.3|control[123]|storage[1-4])(?:\.|\z)/] } {
+    fail_plan('Standalone control and retired nodes cannot use automated host updates', 'nest/maintenance-scope')
   }
   if $reset {
     $verb = 'reset'

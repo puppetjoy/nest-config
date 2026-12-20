@@ -58,24 +58,10 @@ groups:
 
   - name: 'eyrie'
     groups:
-      - name: 'eyrie-control-plane'
-        targets:
-          - _plugin: puppetdb
-            query: "inventory[certname] { certname ~ '^control\\d+' }"
-            target_mapping:
-              name: certname
-              uri: facts.fqdn
       - name: 'eyrie-workers'
         targets:
           - _plugin: puppetdb
             query: "inventory[certname] { (certname = 'eagle' or certname = 'kite') }"
-            target_mapping:
-              name: certname
-              uri: facts.fqdn
-      - name: 'eyrie-storage'
-        targets:
-          - _plugin: puppetdb
-            query: "inventory[certname] { certname ~ '^storage\\d+' }"
             target_mapping:
               name: certname
               uri: facts.fqdn

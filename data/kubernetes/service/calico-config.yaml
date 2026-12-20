@@ -9,4 +9,4 @@ resources:
     metadata:
       name: default
     spec:
-      listenPort: 1790 # avoid conflicts with kube-vip and MetalLB
+      listenPort: 1790 # avoid conflicts with MetalLB

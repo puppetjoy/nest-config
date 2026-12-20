@@ -524,36 +524,13 @@ supervisor paths under `/modules/nest` correspond to the mounted project path.
 
 ### Controller admission
 
-For `control1`, `control2` or `control3`, preparation additionally requires
-`maintenance`, keyed by exactly the selected controller names. Each value has
-exactly `survivor`, `client`, `advertisers`, `physical_domains` and `ceph_fsid`
-as documented in `kubernetes-api-vip-health.md`. The target is always taken
-from the resolved transaction host, never from an unbound maintenance field.
-Every controller preflight must pass before any host preparation begins and is
-rechecked immediately before that controller's native command. Admission failure
-cannot start reset, resume, reboot or a later wave. Each controller must be alone
-in its preparation wave, even if incomplete scheduling domains would otherwise
-permit parallelism; unrelated independent-host waves retain bounded concurrency.
-
-Maintenance inputs supplied to planning, observation, non-controller-only
-preparation or legacy execution refuse. Read-only status observation does not
-require live service readiness, so a failed maintenance gate never prevents
-inspection of an existing transaction. Legacy controller updates now refuse
-instead of bypassing the bound service-aware path, including qualified names
-such as `control2.nest`. A mixed selection refuses as a whole before host actions.
-Preparation requires the canonical inventory names `control1`, `control2` and
-`control3`; qualified controller names refuse before any task or host command,
-rather than silently losing maintenance admission or rewriting bound transaction
-identity. Planning and stored-status observation remain read-only and do not
-rewrite names. Similarly prefixed names such as `control3-extra` are not classified
-as controllers. An unrelated inventory alias cannot be identified by this
-name-based floor; review exact inventory scope and do not use aliases to evade
-the canonical controller contract. Non-controller legacy
-behavior and the explicit no-reboot default are unchanged. Preparation remains
-mutating and separately authorized: these additional point-in-time checks do
-not supply that authority, withdraw an advertiser, or enable transactional
-reboot. All physical declarations must reflect reviewed real dependencies;
-synthetic test singleton domains are not production evidence.
+Kestrel hosts the standalone API, etcd and storage. No other controller can
+serve through its outage. Legacy updates, preparation and lifecycle execution
+refuse Kestrel and retired control and storage nodes, including mixed selections.
+Use canonical inventory names: the name guard cannot resolve arbitrary aliases.
+Planning and stored observation remain read-only. Dispatch must pass null for
+`maintenance`; a former VIP admission cannot authorize this outage. Follow
+[standalone recovery](eyrie-control.md) and plan Kestrel maintenance separately.
 
 Rollback removes use of explicit prepare mode while retaining all native state,
 prepared BEs and reports. Do not fall back to legacy execution or invent a new
