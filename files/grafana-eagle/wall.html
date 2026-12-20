@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Nest Overview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#080f19;color:#f4f7ff;font:26px system-ui,sans-serif;font-variant-numeric:tabular-nums;cursor:none}
+main{width:1920px;height:1080px;padding:0 36px 32px;transform-origin:top left;--accent:#68deff}
+main.nest{--accent:#c5acff}
+header,h2,.legend{display:flex;align-items:center;gap:24px;margin:0}
+header{height:112px}header:before{content:'';height:58px;width:9px;border-radius:6px;background:var(--accent)}
+h1{font-size:54px;color:var(--accent);margin:0;letter-spacing:-1px}time{font-size:42px;font-weight:650}
+#summary{flex:1;font-size:28px}.muted,small,.legend{color:#b5c5da}small,.legend{font-size:22px;font-weight:500}
+#pages,aside{display:grid;gap:24px}#pages{grid-template-columns:1190px 634px;height:936px}aside{grid-template-rows:666px 246px}
+section{background:#111e2e;border:1px solid #27394d;border-radius:22px;padding:0 22px}
+h2{font-size:32px;height:74px;justify-content:space-between}h2 span{color:var(--accent)}
+.row{display:grid;align-items:center;white-space:nowrap;border-bottom:1px solid #28394a;padding:0 12px;border-left:5px solid transparent;height:40px;grid-template-columns:26% 18% 19% 19% 18%}
+.row:last-child{border-bottom:none}.legend{font-size:20px;text-transform:uppercase;letter-spacing:1.6px;font-weight:650;color:var(--accent);gap:0}
+.backup .row{height:53px;grid-template-columns:44% 24% 32%}.backup .legend{height:40px}
+.row b{font-weight:630}.row span:last-child{text-align:right}.good{color:#65e6b1}.warn{color:#ffce74}.bad{color:#ff9398}.watch{color:#a8bbff}
+.row.alert{background:#ffaf290d;border-left-color:#ffbe55}.row.fault{background:#ff637419;border-left-color:#ff7882}
+.fleet .row{height:61px;grid-template-columns:21% 15% 20% 13% 21% 10%}.fleet .legend{height:44px}.fleet .row span:nth-child(4).warn{font-size:20px;white-space:normal}
+.fleet .row:not(.legend){font-size:27px}.meter{background:#27394d;height:6px;border-radius:4px;width:84px;margin-top:2px;margin-left:auto}.meter i{display:block;height:100%;border-radius:4px;background:currentColor}
+.nest aside{grid-template-rows:302px 286px 300px}.tools .row{grid-template-columns:31% 22% 23% 24%;height:62px}.tools .legend{height:43px}
+svg{width:100%;height:112px;display:block}.nest svg{height:163px}.legend{justify-content:space-between}.note{line-height:1.55;color:#c5d3e4}.note b{color:white}
+</style>
+<main><header><h1></h1><div id="summary"></div><small id="stamp"></small><time></time></header><div id="pages"></div></main>
+<script>
+'use strict';
+const $ = s => document.querySelector(s), main = $('main');
+function size(){main.style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`;}
+size(); addEventListener('resize',size);
+const start=performance.now(), now=()=>Date.now()/1000;
+const clock=t=>new Date(t*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true});
+const esc=s=>String(s??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const recent=(t,limit)=>t>0 && now()-t>=-30 && now()-t<limit;
+const age=t=>!t||t>now()+30?'—':now()-t<3600?Math.max(0,Math.floor((now()-t)/60))+' min':now()-t<86400?((now()-t)/3600).toFixed(1)+' hr':Math.floor((now()-t)/86400)+' days';
+const color=s=>['Online','Ready','Healthy','Current','Changed','Unchanged'].includes(s)?'good':
+ ['Watch','Planned','Maintenance','No-op'].includes(s)?'watch':
+ ['Failed','Offline','Down','Degraded'].includes(s)?'bad':s==='—'?'muted':'warn';
+const word=s=>`<span class="${color(s)}">${esc(s)}</span>`;
+const row=(items,states=[])=>`<div class="row ${states.some(x=>color(x)==='bad')?'fault':states.some(x=>color(x)==='warn')?'alert':''}">${items.join('')}</div>`;
+const head=(...labels)=>`<div class="row legend">${labels.map(s=>`<span>${s}</span>`).join('')}</div>`;
+const title=(name,detail)=>`<h2>${name}<small>${detail}</small></h2>`;
+const alphabet=(a,b)=>a.localeCompare(b,'en',{numeric:true,sensitivity:'base'});
+const backupNames=['Bitwarden','GitLab','GitLab DB','GitLab DB · Test','Hermes','Honcho','Joyride','Joyride · Test','Media','Puppet'];
+const apps=['Calico','cert-manager','Contour','Flight Deck','GitLab','GitLab chart','Honcho','Joyride','MariaDB','MetalLB','NFS CSI','PatternKit','Plex','PostgreSQL','Prometheus','Puppet','Redis','Vault chart','Vaultwarden','ZFS LocalPV'];
+const names={'MariaDB':'MariaDB chart','Prometheus':'Prometheus stack','Vault chart':'Vaultwarden chart'};
+const hosts='builder1 builder2 builder3 eagle falcon gateway hawk kestrel kite merlin osprey owl runner1'.split(' ');
+const display=k=>names[k]||k;
+let data={},received=0;
+function behind(current,latest){
+ const parts=v=>v.split(/[.-]/).map(Number),a=parts(current),b=parts(latest);
+ for(let i=0;i<Math.max(a.length,b.length);i++)if((a[i]||0)!==(b[i]||0))return (b[i]||0)>(a[i]||0);
+ return false;
+}
+function releases(keys,stale,tools=false){
+ let updates=0,watch=0;
+ const html=keys.sort((a,b)=>alphabet(display(a),display(b))).map(k=>{
+  const v=data.versions?.[k]||{}, healthOnly=['Flight Deck','Joyride','PatternKit','Plex','Puppet'].includes(k);
+  const deploy=k.endsWith(' chart')?'—':!data.time?'Unknown':stale?'Stale':data.apps?.[k]||'Unknown';
+  const newer=v.current&&v.latest&&behind(v.current,v.latest);
+  const state=healthOnly?'—':!data.time?'Unknown':stale?'Stale':v.error?'Failed':!v.current||!v.latest?'Unknown':!recent(v.checked,28800)?'Stale':newer?v.watch?'Watch':'Update':'Current';
+  if(newer){if(v.watch)watch++;else updates++;}
+  return row([`<b>${esc(display(k))}</b>`,...(tools?[]:[word(deploy)]),`<span>${esc(v.current)}</span>`,`<span class="${newer?'warn':'muted'}">${newer?'→ '+esc(v.latest):'—'}</span>`,word(state)],tools?[state]:[deploy,state]);
+ }).join('');
+ return {html,updates,watch};
+}
+function graph(label,points,period){
+ const clean=points.filter(p=>Number.isFinite(p[1]));
+ const top=Math.max(1,...clean.map(p=>p[1]))*1.15, last=points.at(-1)?.[1];
+ let path='',prev=0;
+ for(const [t,v] of points){
+  if(!Number.isFinite(v)){prev=0;continue;}
+  path+=(prev&&t-prev<period/30?'L':'M')+Math.max(0,580*(1-(now()-t)/period))+','+(96-90*v/top);prev=t;
+ }
+ const value=Number.isFinite(last)?last.toFixed(1)+'%':'Unknown';
+ return `<section>${title(label,`<span>${value}</span>`)}<svg viewBox="0 0 584 104" preserveAspectRatio="none"><path d="M0 24H584M0 60H584M0 96H584" stroke="#30435a"/><path d="${path}" stroke="var(--accent)" stroke-width="4" fill="none"/>${Number.isFinite(last)?`<circle cx="578" cy="${96-90*last/top}" r="5" fill="var(--accent)"/>`:''}</svg><div class="legend"><small>${period/3600} hours</small><small>${clean.length<2?'Collecting samples':'Load per CPU'}</small></div></section>`;
+}
+function eyrie(stale){
+ const r=releases(apps,stale),byName=new Map((data.backups||[]).map(x=>[x.metric.name,x]));
+ const list=[...new Set([...backupNames,...byName.keys()])].sort(alphabet);
+ const backups=list.map(n=>{
+  const item=byName.get(n),state=!recent(received,90)?'Stale':['Unknown','Healthy','Maintenance','Warning','Failed'][Number(item?.value[1])]||'Unknown';
+  return row([`<b>${esc(n)}</b>`,`<span>${esc(item?.metric.age)}</span>`,word(state)],[state]);
+ }).join('');
+ const trend=recent(received,90)?(data.trend?.[0]?.values||[]).map(([t,v])=>[t,100*Number(v)]):[];
+ $('#summary').textContent=stale?'Application data unavailable':`${r.updates} updates   ·   ${r.watch} watch only`;
+ return `<section>${title('Applications & platform','Production · stable releases')}${head('Service','Deployment','Running','Available','Release')}${r.html}</section><aside><section class="backup">${title('Backups','Last success')}${head('Producer','Age','Status')}${backups}</section>${graph('Worker load',trend,7200)}</aside>`;
+}
+function fleetGraph(stale){
+ const history=stale?[]:data.history||[];
+ if(history.filter(p=>Number.isFinite(p[1])).length>=6)return graph('Fleet mean',history,86400);
+ const bars=['15m','5m','1m'].map(interval=>{
+  const values=hosts.map(k=>data.hosts?.[k]).map(h=>recent(h?.sampled,28800)?h?.means?.[interval]:null);
+  const mean=!stale&&values.every(Number.isFinite)?values.reduce((a,b)=>a+b)/values.length:null;
+  return `<div style="display:grid;grid-template-columns:16% 65% 19%;align-items:center;height:62px"><span>${interval}</span><div style="background:#26364d;border-radius:8px"><div style="height:16px;border-radius:8px;background:var(--accent);width:${Math.min(100,(mean||0)*2)}%"></div></div><span style="text-align:right">${mean===null?'—':mean.toFixed(1)+'%'}</span></div>`;
+ });
+ return `<section>${title('Fleet load','Mean per CPU · at collection')}${bars.join('')}</section>`;
+}
+function nest(stale){
+ let online=0,failed=0;
+ const rows=hosts.sort(alphabet).map(k=>{
+  const h=data.hosts?.[k]||{},state=!data.time?'Unknown':stale?'Stale':h.state||'Unknown';
+  const status=h.report==='failed'?'Failed':!h.reported?'Unknown':h.noop?'No-op':({changed:'Changed',unchanged:'Unchanged'}[h.report]||'Unknown');
+  const old=stale||!recent(h.reported,28800),load=recent(h.sampled,28800)&&!stale&&Number.isFinite(h.load)?h.load:null;
+  if(state==='Online')online++;if(status==='Failed')failed++;
+  const name=k[0].toUpperCase()+k.slice(1).replace(/(\d+)/,' $1');
+  return row([`<b>${name}</b>`,word(state),word(status),`<span class="${old?'warn':'muted'}">${old?'Stale · ':''}${age(h.reported)}</span>`,`<span>${esc(h.kernel)}</span>`,`<span class="${load===null||load>=100?'warn':''}">${load===null?'—':Math.round(load)+'%'}<div class="meter"><i style="width:${Math.min(100,load||0)}%"></i></div></span>`],[state,status,old?'Stale':'—',load===null||load>=100?'Warning':'—']);
+ }).join('');
+ $('#summary').textContent=stale?'Fleet data stale':`${online} of ${hosts.length} online   ·   ${failed} failed reports`;
+ const tools=releases(['Hermes','Honcho SDK'],stale,true);
+ return `<section class="fleet">${title('Active fleet','5 min load per CPU at fact collection')}${head('Host','Node','Puppet','Age','Kernel','Load')}${rows}</section><aside>${fleetGraph(stale)}<section class="tools">${title('Owl runtime','Stable releases')}${head('Package','Local','Stable','Status')}${tools.html}</section><section>${title('Eyrie roles','Nest')}<div class="note"><b>Kestrel</b> · Control & storage<br><b>Workers</b> · Eagle, Falcon, Kite, Owl<br><br>Online checks the host SSH port.<br>Reports go stale after 8 hours.</div></section></aside>`;
+}
+function render(){
+ const second=Math.floor((performance.now()-start)/30000)%2,stale=!recent(data.time,420)||!recent(received,90);
+ main.className=second?'nest':'';$('h1').textContent=second?'Nest':'Eyrie';
+ $('time').textContent=clock(now());$('#stamp').textContent=(stale?'Stale · ':'Sampled · ')+(data.time?clock(data.time):'Connecting');
+ $('#stamp').className=stale?'warn':'';$('#pages').innerHTML=second?nest(stale):eyrie(stale);
+}
+async function refresh(){
+ try{
+  const response=await fetch('/wall.json',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  if(response.ok){data=await response.json();received=now();render();}
+ }catch{}finally{setTimeout(refresh,20000);}
+}
+render();refresh();setInterval(render,5000);
+</script>
+</html>
