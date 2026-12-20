@@ -1,0 +1,13 @@
+[Unit]
+Description=Seal Eyrie control and provisioning state for Falcon
+After=eyrie-control.target network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/eyrie-recovery
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+LimitCORE=0
+MemoryMax=3G
+TimeoutStartSec=10min
