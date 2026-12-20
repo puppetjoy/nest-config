@@ -88,6 +88,9 @@ def fleet(now, pool):
                             report=node.get('latest_report_status'), noop=node.get('latest_report_noop'),
                             reported=stamp('report_timestamp'), sampled=stamp('facts_timestamp'),
                             kernel=builds.get(host, {}).get('value'))
+        if -30 <= now - (stamp('facts_timestamp') or 0) < 86400:
+            result[host].update(cpu=cpus.get(host, {}).get('value'),
+                                total=memory.get(host, {}).get('value', {}).get('system', {}).get('total_bytes'))
         if host == 'merlin' and -30 <= now - (stamp('facts_timestamp') or 0) < 360:
             def darwin():
                 ram = memory[host]['value']['system']
@@ -244,16 +247,6 @@ def releases(objects, pg, previous, now, pool, image_id, api):
     def major(key):
         return current[key].split('.')[0]
     result = dict(zip(live, pool.map(lambda k: check(k, current[k], upstream[k], previous, now), live)))
-    for name, key in [('Flight Deck', 'source'), ('PatternKit', 'patternkit'), ('Joyride', None)]:
-        def build():
-            template = objects[APPS[name].split()[0]]['spec']['template']
-            if key:
-                ref = template['metadata']['annotations'][f'joyfullee.me/{key}-revision']
-            else:
-                ref = template['spec']['containers'][0]['image'].split('@sha256:')[1]
-            if re.fullmatch('[a-f0-9]{40}|[a-f0-9]{64}', ref):
-                return ('rev ' if key else 'image ') + ref[:9]
-        result[name] = dict(build=attempt(name, build))
     if result['Puppet']['current']:
         result['Puppet']['image'] = image_id
     return result
@@ -280,6 +273,8 @@ def sample(host, now):
         if not all(type(n) is int and n >= 0 for n in values.values()) or values['used'] > 100:
             pools[name] = dict(state=state, scan=scan)
             continue
+        if type(item.get('size')) is int and 0 < item['size'] < 2**63:
+            values['size'] = item['size']
         pools[name] = dict(state=state, scan=scan, io=item['io'], **values)
     load = float(raw['load'])
     if not math.isfinite(load) or load < 0:
@@ -287,6 +282,8 @@ def sample(host, now):
     extra = {k: raw[k] for k in ('uptime', 'failed') if type(raw.get(k)) is int and 0 <= raw[k] < 2**40}
     if type(raw.get('ram')) in (int, float) and 0 <= raw['ram'] <= 100:
         extra['ram'] = raw['ram']
+    if type(raw.get('used')) is int and type(raw.get('total')) is int and 0 <= raw['used'] <= raw['total'] and 0 < raw['total'] < 2**60:
+        extra.update(used=raw['used'], total=raw['total'])
     if raw.get('system') in ('running', 'degraded', 'starting', 'initializing', 'maintenance', 'stopping'):
         extra['system'] = raw['system']
     return dict(**extra, time=raw['time'], pools=pools, load=load,
@@ -319,8 +316,36 @@ def metrics(now, previous, hosts, versions):
     runner = check('GitLab Runner', seen[0] if seen else None, runner_latest, previous.get('versions', {}), now)
     runner.update(mixed=len(seen) > 1, partial=None in runners, sampled=min(samples[h].get('time', 0) for h in RUNNERS))
     versions['GitLab Runner'] = runner
-    ram = [r['ram'] for r in samples.values() if 'ram' in r]
-    return pools, sum(ram) / len(linux) if len(ram) == len(linux) else None
+    return pools, aggregate_ram(samples)
+
+
+def aggregate_ram(samples):
+    # Use the exact same Linux cohort for numerator and denominator.
+    if not samples or any('used' not in r or 'total' not in r for r in samples.values()):
+        return None
+    return [sum(r[key] for r in samples.values()) for key in ('used', 'total')]
+
+
+# Active LocalPV roots and Kestrel's Roost (files and block share one pool).
+BACKING = {('falcon', 'data'), ('falcon', 'nest'), ('owl', 'owl'), ('kestrel', 'roost')}
+EXPECTED_POOLS = BACKING | {(h, h) for h in HOSTS if h != 'merlin'} | {
+    (h, 'data') for h in ('builder1', 'builder2', 'builder3', 'runner1')}
+WORKERS = {'eagle', 'kite', 'owl', 'falcon'}
+
+
+def capacity(hosts, nodes, pools):
+    def total(values):
+        values = list(values)
+        if values and all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in values):
+            return sum(values)
+
+    sizes = {(p['host'], p['name']): p.get('size') for p in pools}
+    fleet = [hosts.get(h, {}) for h in HOSTS]
+    workers = [nodes.get(h, {}).get('capacity', [None, None]) for h in WORKERS | nodes.keys()]
+    return dict(nest=[total(h.get('cpu') for h in fleet), total(h.get('total') for h in fleet),
+                      total(sizes.values()) if EXPECTED_POOLS <= sizes.keys() else None],
+                eyrie=[total(n[0] for n in workers), total(n[1] for n in workers),
+                       total(sizes.get(key) for key in BACKING)])
 
 
 def quantity(value):
@@ -379,7 +404,8 @@ def workers(now):
     result = {}
     for node in kube('nodes')['items']:
         name, status = node['metadata']['name'], node['status']
-        result[name] = dict(cap=usage(status['allocatable']), version=status['nodeInfo']['kubeletVersion'].lstrip('v'),
+        result[name] = dict(cap=usage(status['allocatable']), capacity=usage(status['capacity']),
+                            version=status['nodeInfo']['kubeletVersion'].lstrip('v'),
                             used=attempt(name, lambda: usage(rows[None, name]['usage'])))
     return result
 
@@ -405,11 +431,12 @@ def snapshot(previous):
         cache = previous.get('versions', {}) if previous.get('appVersions') else {}
         versions = releases(objects, pg, cache, now, pool, image, api)
     pools, ram = metrics(now, previous, hosts, versions)
-    complete = {'eagle', 'kite', 'owl', 'falcon'} <= nodes.keys() and all(n['used'] for n in nodes.values())
+    complete = WORKERS <= nodes.keys() and all(n['used'] for n in nodes.values())
     trends = {key: history(previous, key, now, sum(n['used'][i] for n in nodes.values()) if complete else None)
               for i, key in enumerate(('cores', 'workingSet'))}
     return dict(time=now, apps=apps, versions=versions, appVersions=True, hosts=hosts, pools=pools,
-                resources=resources, workers=nodes, memory=history(previous, 'memory', now, ram), **trends)
+                resources=resources, workers=nodes, capacity=capacity(hosts, nodes, pools), ram=ram,
+                weighted=history(previous, 'weighted', now, 100 * ram[0] / ram[1] if ram else None), **trends)
 
 
 if __name__ == '__main__':
