@@ -74,8 +74,9 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 .agents .trends{flex:1;min-height:100px}
 .agents .trends div{display:flex;flex-direction:column}
 .agents .trends svg{flex:1;height:0;width:100%}
-.weekly{padding:0 12px 10px 17px;font-size:23px}
-.weekly small{display:flex;justify-content:space-between;margin:2px 0 7px}
+.weekly{padding:4px 12px 18px 17px;font-size:23px}
+.weekly p{display:flex;align-items:baseline;gap:7px;margin:0 0 10px}
+.weekly span{margin-left:auto}
 .weekly div{height:8px;border-radius:8px;background:#35465d}
 .weekly div div{background:var(--accent)}
 .trends{display:flex;gap:32px;margin-top:10px}.trends div{flex:1}.trends small{display:flex;justify-content:space-between;font-size:19px}
@@ -332,8 +333,8 @@ function weeklyLimit(left,seconds){
  const hours=Math.floor(seconds/3600), minutes=Math.floor(seconds/60)%60;
  const countdown=hours>=24?`${Math.floor(hours/24)}d ${hours%24}h`:
   hours?`${hours}h ${minutes}m`:minutes?`${minutes}m`:'&lt;1m';
- return `<div class="weekly"><b>Weekly limit</b>
-  <small>Resets in ${countdown}<span>${number(left)}% left</span></small>
+ return `<div class="weekly">
+  <p><b>Weekly limit</b><small>· Resets in ${countdown}</small><span>${number(left)}% left</span></p>
   <div aria-hidden="true"><div style="width:${left}%"></div></div></div>`;
 }
 function agents(stale){
