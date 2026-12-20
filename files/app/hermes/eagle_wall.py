@@ -82,7 +82,7 @@ def fleet(now, pool):
         return {r['certname']: r for r in json.loads(digest.fetch_bytes(PDB + path, timeout=8))}
     nodes, builds, memory, uptime, loads, cpus, systems = pool.map(
         lambda p: attempt(p, lambda: records(p), {}),
-        ['nodes', 'facts/kernelrelease', 'facts/memory', 'facts/system_uptime', 'facts/load_averages', 'facts/processorcount', 'facts/os'])
+        ['nodes', 'facts/kernelrelease', 'facts/memory', 'facts/system_uptime', 'facts/load_averages', 'facts/processorcount', 'facts/kernel'])
     result = {}
     for host, state in zip(HOSTS, pool.map(endpoint, HOSTS)):
         node = nodes.get(host, {})
@@ -91,12 +91,12 @@ def fleet(now, pool):
         result[host] = dict(state='Planned' if PLANNED_UNTIL.get(host, 0) > now else state,
                             report=node.get('latest_report_status'), noop=node.get('latest_report_noop'),
                             reported=stamp('report_timestamp'), sampled=stamp('facts_timestamp'),
-                            os=(systems.get(host, {}).get('value') or {}).get('name'),
+                            os=systems.get(host, {}).get('value'),
                             kernel=builds.get(host, {}).get('value'))
         if -30 <= now - (stamp('facts_timestamp') or 0) < 86400:
             result[host].update(cpu=cpus.get(host, {}).get('value'),
                                 total=memory.get(host, {}).get('value', {}).get('system', {}).get('total_bytes'))
-        if host == 'merlin' and -30 <= now - (stamp('facts_timestamp') or 0) < 360:
+        if result[host]['os'] == 'Darwin' and -30 <= now - (stamp('facts_timestamp') or 0) < 360:
             def darwin():
                 ram = memory[host]['value']['system']
                 return dict(load=100 * loads[host]['value']['5m'] / cpus[host]['value'],
