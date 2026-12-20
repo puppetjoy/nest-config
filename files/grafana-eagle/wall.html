@@ -30,15 +30,16 @@ h2{font-size:32px;height:74px;justify-content:space-between}h2 span{color:var(--
 .fleet .row{height:41px;grid-template-columns:15% 23% 21% 10% 13% 10% 8%}
 .fleet .row:not(.legend){font-size:22px}.fleet small{font-size:18px}.fleet .legend{letter-spacing:0;font-size:18px}
 .meter{background:#30435a;height:7px;border-radius:4px;width:84px;margin:3px 0 0 auto}.meter i{display:block;height:100%;border-radius:4px;background:currentColor}
-.nest h2{height:63px}.tools .row{grid-template-columns:33% 21% 21% 25%;height:34px;font-size:22px}
+.nest h2{height:63px}.tools .row{grid-template-columns:42% 29% 29%;height:34px;font-size:22px}
 .tools .legend,.storage .legend{font-size:20px;letter-spacing:1px}.tools .row,.storage .row{padding:0 6px}
 .storage .row{grid-template-columns:18% 18% 27% 18% 19%;height:41px;font-size:23px}
 .storage .legend{font-size:20px}.storage .meter{height:10px;width:66px;margin:0 0 0 8px;display:inline-block}
 .storage .used{font-weight:650}.storage footer{font-size:22px;line-height:42px;text-align:center}
 .storage b,.storage .health{overflow:hidden;text-overflow:ellipsis}.storage .health{font-size:22px}.health:has(small){font-size:20px;line-height:20px}.health small{display:block;font-size:20px}
 svg{width:100%;height:112px;display:block}.nest svg{height:132px}.lower .legend:not(.row){gap:0;letter-spacing:0}.lower .legend small{font-size:20px}.lower h2{font-size:30px}.legend{justify-content:space-between}
-.apps .row{grid-template-columns:18% 14% 16% 16% 15% 9% 12%;height:45px;font-size:23px}
-.apps .legend,.workers .legend{font-size:20px}.apps span:nth-child(6){text-align:right}
+.apps .row{grid-template-columns:16% 13% 14% 14% 7% 12% 12% 12%;height:45px;font-size:21px}
+.apps .legend,.workers .legend{font-size:20px}.apps span:nth-child(n+5){text-align:right}
+.upgrade{color:#87d9eb}.major{color:#ffce74}.observe{color:#c5acff}.expired{color:#aab6ca;text-decoration:underline dotted}
 .apps h2,.workers h2,.backup h2{height:60px}
 .workers .row{height:45px;font-size:23px;grid-template-columns:20% 21% 28% 31%}
 .workers .meter{width:100%;margin:3px 0 0;height:5px}.workers .row span:nth-child(3){margin-right:16px}
@@ -89,6 +90,13 @@ function behind(current,latest){
  for(let i=0;i<Math.max(a.length,b.length);i++)if((a[i]||0)!==(b[i]||0))return (b[i]||0)>(a[i]||0);
  return false;
 }
+function throughput(value,label){
+ const valid=Number.isFinite(value)&&value>=0;
+ const unit=valid&&value>=1?Math.min(4,Math.floor(Math.log10(value)/3)):0;
+ const n=value/1000**unit;
+ const text=!valid?'—':value>0&&value<1?'&lt;1 B/s':n.toFixed(unit&&n<10?1:0)+' '+['B','kB','MB','GB','TB'][unit]+'/s';
+ return `<span role="img" title="${label}, 5-minute average" aria-label="${label}, 5-minute average: ${valid?text:'unavailable'}">${text}</span>`;
+}
 function releases(keys,stale,tools=false){
  return keys.sort(alphabet).map(k=>{
   const v=data.appVersions&&data.versions?.[k]||{}, healthOnly=['Flight Deck','Joyride','PatternKit'].includes(k);
@@ -96,18 +104,25 @@ function releases(keys,stale,tools=false){
   const newer=v.current&&v.latest&&behind(v.current,v.latest);
   const major=newer&&Number(v.latest.split('.')[0])>Number(v.current.split('.')[0]);
   const expired=stale||('sampled' in v&&!recent(v.sampled,420));
-  const cue=healthOnly?'—':expired?'Stale':v.mixed?'Mixed':v.partial?'Partial':
-   !v.current||!v.latest||v.error?'?':!recent(v.checked,28800)?'Stale':major?'Major':newer&&v.watch?'Watch':'—';
-  const tone=cue==='—'?'muted':['Major','Watch'].includes(cue)?'watch':'warn';
+  const [tone,cue]=healthOnly?['muted','Internal app']:expired?['expired','Stale sample']:
+   v.mixed?['warn','Mixed versions']:v.partial?['warn','Incomplete inventory']:
+   v.error?['bad','Release check failed']:!v.current||!v.latest?['warn','Unconfirmed release']:
+   !recent(v.checked,28800)?['expired','Stale release check']:major?['major','Major upgrade']:
+   newer&&v.watch?['observe','Watch upgrade']:newer?['upgrade','Routine upgrade']:['muted','No upgrade'];
+  const version=(label,value,style)=>{
+   const number=esc(healthOnly?null:value).replaceAll('"','&quot;');
+   return `<span role="img" class="${style}" title="${cue}" aria-label="${label}: ${number}, ${cue}">${number}</span>`;
+  };
   const cells=[`<b>${k==='PatternKit'?'Pattern Kit':esc(k)}</b>`];
   if(!tools)cells.push(word(deploy));
-  cells.push(`<span>${esc(healthOnly?null:v.current)}</span>`,
-   `<span class="${newer?'':'muted'}">${esc(healthOnly?null:v.latest)}</span>`,`<span class="${tone}">${cue}</span>`);
+  cells.push(version('Current',v.current,expired&&!healthOnly?'expired':v.mixed||v.partial?'warn':''),version('Latest',v.latest,tone));
   if(tools)return row(cells);
   const [cpu,ram]=stale?[]:data.resources?.[k]||[];
   const cores=Number.isFinite(cpu)?cpu>0&&cpu<.01?'&lt;0.01':cpu.toFixed(2):'—';
   const size=Number.isFinite(ram)?ram>=2**30?(ram/2**30).toFixed(1)+' GiB':Math.ceil(ram/2**20)+' MiB':'—';
-  return row([...cells,`<span>${cores}</span>`,`<span>${size}</span>`],[deploy]);
+  return row([...cells,`<span>${cores}</span>`,`<span>${size}</span>`,
+   throughput(stale?null:data.network?.[k],'Network received + sent'),
+   throughput(stale?null:data.disk?.[k],'Attributed block reads + writes, excludes unaccounted remote I/O')],[deploy]);
  }).join('');
 }
 function graph(label,points,value,linux=false){
@@ -159,7 +174,7 @@ function eyrie(stale){
   const used=last?.[0]===data.time?last?.[1]:null;
   return graph(label,points,ratio(used,data.capacity?.eyrie?.[index],scale,unit));
  }
- return `<section class="apps">${title('Applications')}${head('Service','Readiness','Current','Latest','Importance','Cores','RAM')}${releases(apps,stale)}</section>
+ return `<section class="apps">${title('Applications')}${head('Service','Readiness','Current','Latest','Cores','RAM','Network','Disk I/O')}${releases(apps,stale)}</section>
  <aside><section class="workers">${title('Workers',`<span>${workers.length} nodes</span> · ${detail}`)}${head('Node','Kubelet','Cores','RAM · GiB')}${rows}
  <div class="charts">${trend('CPU','cores',0,1,'cores')}${trend('RAM','workingSet',1,2**30,'GiB')}</div></section>
  <section class="backup" style="--rows:${Math.max(1,backups.length)}">${title('Storage &amp; backups',`Shared ZFS · ${disk('eyrie',stale)}`)}${head('Producer','Last good','Status')}${backups.join('')}</section></aside>`;
@@ -214,7 +229,7 @@ function nest(stale){
  const usage=!stale&&data.ram?ratio(data.ram[0],data.ram[1],2**30,'GiB'):'—';
  const tools=releases(['GitLab · Hawk','GitLab Runner','Hermes','Honcho SDK'],stale,true);
  return `<aside><section class="fleet">${title('Fleet',`<span>${hosts.length} hosts · ${cpu??'—'} logical CPUs</span>`)}${head('Host','Puppet','Kernel','Uptime','systemd','RAM','Load')}${rows}</section>
- <div class="lower"><section class="tools">${title('Apps')}${head('Software','Current','Latest','Importance')}${tools}</section>${graph('RAM',stale?[]:data.weighted||[],usage,true)}</div></aside>${storage(stale)}`;
+ <div class="lower"><section class="tools">${title('Apps')}${head('Software','Current','Latest')}${tools}</section>${graph('RAM',stale?[]:data.weighted||[],usage,true)}</div></aside>${storage(stale)}`;
 }
 function render(){
  const second=browser?selected:Math.floor((performance.now()-start)/30000)%2,stale=!recent(data.time,420)||!recent(received,90);

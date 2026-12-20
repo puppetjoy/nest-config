@@ -402,7 +402,7 @@ def workloads(objects, pg, now):
         if owner(rs) in owners:
             owners[rs['metadata']['uid']] = owners[owner(rs)]
     rows = attempt('pod metrics', lambda: readings('pods', now), {})
-    groups, images = {}, set()
+    groups, images, pods = {}, set(), {}
     for pod in kube('pods', '-A', '--field-selector=status.phase=Running')['items']:
         app = owners.get(owner(pod))
         if not app:
@@ -411,6 +411,7 @@ def workloads(objects, pg, now):
         if app == 'Puppet':
             images.update(c['imageID'] for c in pod['status'].get('containerStatuses', []) if c['name'] == 'puppet-puppetserver')
         key = meta['namespace'], meta['name']
+        pods.setdefault(app, []).append([*key, meta['uid'], pod['spec'].get('hostNetwork', False)])
         groups.setdefault(app, {})[key] = {c['name'] for c in pod['spec']['containers']}
     def total(group):
         values = []
@@ -420,7 +421,8 @@ def workloads(objects, pg, now):
                 return None
             values.extend(containers.values())
         return list(map(sum, zip(*values)))
-    return {app: attempt(app, lambda: total(group)) for app, group in groups.items()}, next(iter(images)) if len(images) == 1 else None
+    resources = {app: attempt(app, lambda: total(group)) for app, group in groups.items()}
+    return resources, next(iter(images)) if len(images) == 1 else None, pods
 
 
 def workers(now):
@@ -450,7 +452,7 @@ def snapshot(previous):
     apps['Kubernetes'] = 'Ready' if attempt('readyz', lambda: command('kubectl', 'get', '--raw', '/readyz')) == 'ok' else 'Unknown'
     with ThreadPoolExecutor(6) as pool:
         hosts = fleet(now, pool)
-        resources, image = attempt('workloads', lambda: workloads(objects, pg, now), ({}, None))
+        resources, image, pods = attempt('workloads', lambda: workloads(objects, pg, now), ({}, None, {}))
         nodes = attempt('workers', lambda: workers(now), {})
         cache = previous.get('versions', {}) if previous.get('appVersions') else {}
         versions = releases(objects, pg, cache, now, pool, image, api)
@@ -459,7 +461,7 @@ def snapshot(previous):
     trends = {key: history(previous, key, now, sum(n['used'][i] for n in nodes.values()) if complete else None)
               for i, key in enumerate(('cores', 'workingSet'))}
     return dict(time=now, apps=apps, versions=versions, appVersions=True, hosts=hosts, pools=pools,
-                resources=resources, workers=nodes, capacity=capacity(hosts, nodes, pools), ram=ram,
+                ioPods=pods, resources=resources, workers=nodes, capacity=capacity(hosts, nodes, pools), ram=ram,
                 weighted=history(previous, 'weighted', now, 100 * ram[0] / ram[1] if ram else None), **trends)
 
 

@@ -37,10 +37,20 @@ RAM is working set. Worker graphs sum node readings including system overhead;
 the individual bars use each node's own allocatable denominator. History is
 sampled every two minutes. Missing metrics do not imply zero consumption.
 
+The query sidecar strips the publisher's pod membership before serving JSON.
+It sums five-minute cAdvisor counter rates by namespace, pod and cgroup UID:
+RX + TX on each sandbox eth0, and reads + writes on each pod slice's block
+devices. Disk I/O is attributed block traffic, not logical file writes or
+all NFS, ZFS or remote storage traffic. Writes can be sparse. Zero means
+fresh counters with no measured activity. Missing pairs, duplicate devices,
+stale samples or incomplete groups show a dash, as does network for any
+app with host-network pods. Rates use decimal bytes per second.
+
 Versions come from application images, service APIs or
 app metadata, not chart numbers. Puppet uses the openvox-server package pin
-in the running image's build history. Watch and Major are informational;
-question marks indicate unconfirmed releases. Only the wall filters routine
+in the running image's build history. Latest is cyan for routine upgrades,
+amber for major and lavender for watch. Dotted underlining indicates stale
+data, red a failed check. Hover or use accessible labels for details. Only the wall filters routine
 TEST and maintenance rows, not the backup policy or shared dashboards.
 
 On ZFS hosts the `eagle_sample` Puppet tag manages `eagle-sample.timer`.
@@ -51,8 +61,7 @@ No network listener or browser credentials are added. Without `--publish`
 it prints the sample. Owl rejects samples older than six minutes. Pool identity
 is (host, name); Puppet mounts and the last snapshot retain missing pools as
 unknown. On permanent retirement remove the old identity from both inventories.
-Keep RUNNERS aligned with the managed services. Mixed shows the minimum
-installed version; Partial means not all runners reported.
+Keep RUNNERS aligned with the managed services. Mixed and partial runner inventories flag Current in amber.
 Capacity turns amber at 80% and red at 90%, independent of ZFS health.
 Fleet counts logical processors from facts within a day. Worker trends
 compare aggregate use with Node capacity. Storage sums size minus free
