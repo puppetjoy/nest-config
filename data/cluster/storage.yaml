@@ -1,7 +1,0 @@
----
-nest::classes:
-  - 'nest::service::kubernetes'
-
-nest::bird_role: worker
-nest::external_interfaces: ['bond0']
-nest::journal: persistent
