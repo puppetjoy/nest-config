@@ -16,11 +16,25 @@ via server-side apply. The mounted file has no credentials. Without --publish
 the script prints a read-only preview. After seven minutes the snapshot is
 stale. Update HOSTS and the page roster together on fleet changes; put explicit
 outage expiry times (Unix seconds) in PLANNED_UNTIL. Online is TCP reachability,
-not Puppet success. The 5-minute load is a fact sample divided by logical CPUs,
-not instantaneous utilization. The mean requires the complete fleet; after six
-samples the window comparison becomes a rolling 24-hour trend. Kernel values
+not Puppet success. The two-hour graph averages five-minute load divided by
+logical CPUs across the Linux fleet, with gaps for incomplete samples. Merlin
+retains its separate Puppet fact reading. Kernel values
 are last observed releases (Darwin on Merlin). A missing version dash on a
 health-only row means no release watcher, not current.
+
+On ZFS hosts the `eagle_sample` Puppet tag manages `eagle-sample.timer`.
+Every two minutes the sampler reads running GitLab and Runner image tags
+from rootful Podman, drops to the Nest user, reads ZFS list/status and load,
+and atomically replaces one private JSON file per host in `/nest/home/.eagle-wall`.
+No network listener or browser credentials are added. Without `--publish`
+it prints the sample. Owl rejects samples older than six minutes. Pool identity
+is (host, name); Puppet mounts and the last snapshot retain missing pools as
+unknown. On permanent retirement remove the old identity from both inventories.
+Keep RUNNERS aligned with the managed services. Mixed shows the minimum
+installed version with a plus; Partial means not all runners reported.
+Capacity turns amber at 80% and red at 90%, independent of ZFS health.
+The summary includes pools outside the 19 visible rows. The `eagle_wall`
+tag updates the publisher on Owl. Deploy only these tags for a display change.
 
 Contour passes TLS through to nginx so a direct Service connection also requires the certificate. Grafana trusts only the loopback proxy, which replaces the identity, strips cookies and allows dashboard queries from the expected origin. The datasource accepts only expressions from the two mounted dashboard ConfigMaps. Review dashboard query changes as changes to this allowlist. Bump `desk/provisioning` when changing inline configuration. Server certificates come from cert-manager.
 

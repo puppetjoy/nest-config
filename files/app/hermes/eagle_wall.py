@@ -3,6 +3,8 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
+import math
+from pathlib import Path
 import re
 import socket
 import subprocess
@@ -202,6 +204,67 @@ def releases(objects, pg, previous, now, pool):
     return dict(zip(live, pool.map(lambda k: check(k, current[k], upstream[k], previous, now), live)))
 
 
+SAMPLES = Path('/nest/home/.eagle-wall')
+RUNNERS = 'builder1 builder2 builder3 falcon hawk kestrel owl runner1'.split()
+
+
+def sample(host, now):
+    with (SAMPLES / (host + '.json')).open() as stream:
+        raw = json.loads(stream.read(32768))
+    if not -30 <= now - raw['time'] < 360:
+        return {}
+    pools = {}
+    for name, item in raw['pools'].items():
+        if not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,255}', name):
+            continue
+        state = item['state']
+        if not re.fullmatch('[A-Z]+', state) or type(item['io']) is not bool:
+            continue
+        scan = item['scan'] if item['scan'] in ('SCRUB', 'RESILVER') else None
+        values = {k: item[k] for k in ('used', 'free', 'errors')}
+        if not all(type(n) is int and n >= 0 for n in values.values()) or values['used'] > 100:
+            pools[name] = dict(state=state, scan=scan)
+            continue
+        pools[name] = dict(state=state, scan=scan, io=item['io'], **values)
+    load = float(raw['load'])
+    if not math.isfinite(load) or load < 0:
+        return {}
+    return dict(time=raw['time'], pools=pools, load=load,
+                apps={k: stable(v) for k, v in raw['apps'].items() if k in ('gitlab', 'gitlab-runner')})
+
+
+def metrics(now, previous, hosts, versions):
+    linux = [h for h in HOSTS if h != 'merlin']
+    samples = {h: attempt(h, lambda: sample(h, now), {}) for h in linux}
+    mounts = attempt('mountpoints', lambda: json.loads(digest.fetch_bytes(PDB + 'facts/mountpoints', timeout=8)), [])
+    pools = []
+    for host, record in samples.items():
+        mounted = next((r['value'] for r in mounts if r['certname'] == host), {})
+        names = {m['device'].split('/')[0] for m in mounted.values() if m.get('filesystem') == 'zfs'}
+        names.update(p['name'] for p in previous.get('pools', []) if p['host'] == host and p['name'] != '—')
+        current = record.get('pools', {})
+        for name in (names | current.keys()) or {'—'}:
+            pools.append(dict(host=host, name=name, time=record.get('time'), **current.get(name, {})))
+        hosts[host].update(load=record.get('load'), sampled=record.get('time'))
+
+    def installed(host, app):
+        return samples[host].get('apps', {}).get(app)
+
+    versions['GitLab · Hawk'] = dict(versions['GitLab'], current=installed('hawk', 'gitlab'), sampled=samples['hawk'].get('time'))
+    runners = set(installed(h, 'gitlab-runner') for h in RUNNERS)
+    def runner_latest():
+        tags = json.loads(digest.fetch_bytes('https://gitlab.com/api/v4/projects/250833/repository/tags?order_by=version&sort=desc&per_page=30'))
+        return latest((t['name'] for t in tags), r'v\d+\.\d+\.\d+')
+    seen = sorted(runners - {None}, key=digest.version_key)
+    runner = check('GitLab Runner', seen[0] if seen else None, runner_latest, previous.get('versions', {}), now)
+    runner.update(mixed=len(seen) > 1, partial=None in runners, sampled=min(samples[h].get('time', 0) for h in RUNNERS))
+    versions['GitLab Runner'] = runner
+    history = [p for p in previous.get('linuxHistory', []) if 0 < now - p[0] < 7200]
+    loads = [r['load'] for r in samples.values() if r]
+    history.append([now, round(sum(loads) / len(loads), 1) if len(loads) == len(linux) else None])
+    return pools, history
+
+
 def snapshot(previous):
     now = int(time.time())
     objects = {m['namespace'] + '/' + m['name']: obj for obj in kube('deploy,sts,ds', '-A')['items'] for m in [obj['metadata']]}
@@ -213,11 +276,8 @@ def snapshot(previous):
     with ThreadPoolExecutor(6) as pool:
         hosts = fleet(now, pool)
         versions = releases(objects, pg, previous.get('versions', {}), now, pool)
-    history = [point for point in previous.get('history', []) if 0 < now - point[0] < 86400]
-    if not history or now - history[-1][0] >= 600:
-        loads = [h['load'] for h in hosts.values() if h['load'] is not None and 0 <= now - (h['sampled'] or 0) < 28800]
-        history.append([now, round(sum(loads) / len(loads), 1) if len(loads) == len(hosts) else None])
-    return dict(time=now, apps=apps, versions=versions, hosts=hosts, history=history)
+    pools, history = metrics(now, previous, hosts, versions)
+    return dict(time=now, apps=apps, versions=versions, hosts=hosts, linuxHistory=history, pools=pools)
 
 
 if __name__ == '__main__':
