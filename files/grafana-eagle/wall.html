@@ -3,6 +3,12 @@
 <meta charset="utf-8">
 <title>Nest Overview</title>
 <style>
+body.browser{cursor:auto;overflow:auto}
+.browser main{zoom:clamp(.625, var(--fit), 1.25);margin:0 auto}
+nav{display:flex;gap:6px;background:#111e2e;border-radius:16px;padding:6px}
+nav button{border:0;border-radius:12px;font:600 28px system-ui;background:transparent;color:#c5d3e4;padding:12px 22px;cursor:pointer}
+nav button[aria-pressed=true]{background:var(--accent);color:#080f19}
+nav button:hover,nav button:focus-visible{outline:3px solid var(--accent)}
 *{box-sizing:border-box}
 body{margin:0;overflow:hidden;background:#080f19;color:#f4f7ff;font:26px system-ui,sans-serif;font-variant-numeric:tabular-nums;cursor:none}
 main{width:1920px;height:1080px;padding:0 36px 32px;transform-origin:top left;--accent:#68deff}
@@ -36,7 +42,16 @@ svg{width:100%;height:112px;display:block}.nest svg{height:134px}.lower .legend:
 <script>
 'use strict';
 const $ = s => document.querySelector(s), main = $('main');
-function size(){main.style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`;}
+const browser=location.hostname==='dash.eyrie';
+let selected=0;
+if(browser){
+ document.body.classList.add('browser');
+ $('h1').outerHTML='<nav aria-label="Dashboard"><button>Eyrie</button><button>Nest</button></nav>';
+ document.querySelectorAll('nav button').forEach((button,i)=>button.onclick=()=>{selected=i;render();});
+}
+function size(){
+ if(browser)return main.style.setProperty('--fit',document.documentElement.clientWidth/1920);
+ main.style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`;}
 size(); addEventListener('resize',size);
 const start=performance.now(), now=()=>Date.now()/1000;
 const clock=t=>new Date(t*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true});
@@ -145,14 +160,17 @@ function nest(stale){
  return `<aside><section class="fleet">${title('Active fleet','5 min load per CPU · Merlin at fact collection')}${head('Host','Node','Puppet','Age','Kernel','Load')}${rows}</section><div class="lower"><section class="tools">${title('Host apps','Installed vs. stable')}${head('Software','Installed','Available','Status')}${tools.html}</section>${graph('Fleet load · Linux',trend,7200)}</div></aside>${storage(stale)}`;
 }
 function render(){
- const second=Math.floor((performance.now()-start)/30000)%2,stale=!recent(data.time,420)||!recent(received,90);
- main.className=second?'nest':'';$('h1').textContent=second?'Nest':'Eyrie';
+ const second=browser?selected:Math.floor((performance.now()-start)/30000)%2,stale=!recent(data.time,420)||!recent(received,90);
+ main.className=second?'nest':'';
+ if(browser)document.querySelectorAll('nav button').forEach((button,i)=>button.setAttribute('aria-pressed',i===selected));
+ else $('h1').textContent=second?'Nest':'Eyrie';
  $('time').textContent=clock(now());$('#stamp').textContent=(stale?'Stale · ':'Sampled · ')+(data.time?clock(data.time):'Connecting');
  $('#stamp').className=stale?'warn':'';$('#pages').innerHTML=second?nest(stale):eyrie(stale);
 }
 async function refresh(){
  try{
   const response=await fetch('/wall.json',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  if(browser && response.status===401)return location.replace('/');
   if(response.ok){data=await response.json();received=now();render();}
  }catch{}finally{setTimeout(refresh,20000);}
 }
