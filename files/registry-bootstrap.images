@@ -5,6 +5,6 @@ registry.eyrie/nest/stage1/server:latest amd64 arm/v6 arm/v7 arm64 riscv64
 registry.eyrie/nest/stage1/server@sha256:7b2313387f960d0639783ba76a70c582688ee876f2f6abdf23002f889ac312e6 amd64
 registry.eyrie/nest/config/main:latest amd64 arm64 riscv64
 registry.eyrie/nest/config/main@sha256:0f015e0bf07523c1a2cbab60f25e5c5569bd4721b7871115e534603e1f62c8d1 amd64 arm64 riscv64
-registry.eyrie/nest/forks/gitlab-workhorse:v19.6.3 amd64 arm64
-registry.eyrie/nest/forks/gitlab:19.6.3-ce.0 amd64 arm64
+registry.eyrie/nest/forks/gitlab-workhorse:v19.7.0 amd64 arm64
+registry.eyrie/nest/forks/gitlab:19.7.0-ce.0 amd64 arm64
 registry.eyrie/nest/forks/honcho@sha256:2379d325a4064202a892f17343cb77b7240dc5b2a1e04e6c0b35a097b698dc2a amd64
