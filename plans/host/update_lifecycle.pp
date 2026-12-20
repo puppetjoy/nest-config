@@ -10,17 +10,11 @@ plan nest::host::update_lifecycle (
 ) {
   $nodes = get_targets($targets)
   $names = $nodes.map |$node| { $node.name }
+  if $maintenance != undef or $names.any |$name| { $name =~ Pattern[/(?i)\A(?:kestrel|control-plane\.eyrie|172\.22\.4\.3|control[123]|storage[1-4])(?:\.|\z)/] } {
+    fail_plan('Standalone control and retired nodes cannot use automated host updates', 'nest/maintenance-scope')
+  }
   $context = { 'policy' => $policy, 'targets' => $names, 'inputs' => $observations, 'output_dir' => $output_dir }
   $bound = run_task('nest::update_lifecycle', 'localhost', $context + { 'action' => 'inputs' }).first.value
-  $controllers = $names.filter |$name| { $name in ['control1', 'control2', 'control3'] }
-  if $names.any |$name| { $name =~ Pattern[/\Acontrol[123]\./] } or
-    (!$controllers.empty and ($maintenance == undef or $maintenance.keys.sort != $controllers.sort)) or
-    ($controllers.empty and $maintenance != undef) {
-    fail_plan('Lifecycle requires canonical controller names and exact maintenance scope', 'nest/maintenance-scope')
-  }
-  if $bound['waves'].any |$wave| { $wave.any |$name| { $name in $controllers } and $wave.length != 1 } {
-    fail_plan('Controller outages must be isolated from every other host', 'nest/maintenance-wave')
-  }
   if $execute {
     # The task observes the actual supervisor hostname, including when Bolt is
     # containerized. It must be the reviewed controller, outside the target set.
@@ -68,9 +62,6 @@ plan nest::host::update_lifecycle (
           fail_plan('Reboot initiation is ambiguous; inspect native status, never resubmit', 'nest/update-lifecycle-ambiguous')
         }
         run_task('nest::update_lifecycle', 'localhost', $host_context + { 'action' => 'admit' })
-        if $name in $controllers {
-          run_plan('nest::kubernetes::check_control_plane_maintenance', $maintenance[$name] + { 'target' => $name })
-        }
         $bound['backup_requirements'][$name].each |$check| {
           run_plan('nest::host::check_update_backup', {
             'check' => $check,

@@ -20,13 +20,16 @@ the dependency from `multi-user.target`. Do not enable the individual
 services. On an ordinary restart use the existing database, not a new
 snapshot restore.
 
-## API endpoint transition
+## API endpoint recovery
 
-Keep `control-plane.eyrie:6443` as the bootstrap and kubelet endpoint. The proposed address is Kestrel's wired `172.22.4.3`, not a new BGP advertisement. Treat changing the `control-plane.eyrie` host record in `data/common.yaml` as a separate cutover. Preserve the earlier `kestrel.nest` record for reverse DNS. Do not alter MetalLB peering to move the API.
+Keep `control-plane.eyrie:6443` on Kestrel's wired `172.22.4.3`. Preserve the
+`kestrel.nest` PTR and independent MetalLB service routes. This is not a
+kubeadm control node. Never initialize a replacement cluster or reset workers
+as part of recovery.
 
-1. Before the window, check literal `172.21.255.255` consumers, external kubeconfigs, cached resolutions and client egress policies. DNS TTL alone does not move existing connections. Verify host and Pod reachability, including source NAT, without exposing the API on external interfaces. Do not publish the new answer while the old control plane can still write.
+1. Before maintenance, verify offline access by IP, external kubeconfigs and client egress policy. Check host and Pod reachability, including source NAT, without exposing the API on external interfaces. Keep the previous writer fenced.
 2. After fencing and restore, verify the wired address directly using the cluster CA and `control-plane.eyrie` TLS name. Confirm the original `default/kubernetes` Service still has `10.96.0.1:443`. Inspect both Endpoints and **all** matching EndpointSlices: require only `172.22.4.3:6443`, Ready, with no departing backends. Repeat after a reconciliation interval. Do not infer this from `/readyz` or hand-edit the controller's records.
-3. Publish through managed DNS. Verify the answer from both LAN resolvers and the PTR for Kestrel. Check kubelet lease renewal, kube-proxy updates and authenticated Service access from each worker before relying on Calico or cluster DNS. Confirm fresh Pod networking, admission and aggregation. If clients retain stale state, diagnose their actual route and connection before restarting anything. Keep the old writers fenced. Retire the VIP and obsolete peers only after checking client migration and unaffected MetalLB routes.
+3. Verify managed DNS from both LAN resolvers and the PTR for Kestrel. Check kubelet lease renewal, kube-proxy updates and authenticated Service access from each worker before relying on Calico or cluster DNS. Confirm fresh Pod networking, admission and aggregation. If clients retain stale state, diagnose their actual route and connection before restarting anything.
 
 ## Credential layout
 

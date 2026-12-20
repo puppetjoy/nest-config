@@ -1,37 +1,18 @@
-# Upgrade Kubernetes and kubelet
-#
-# @param targets Nodes to upgrade
-# @param maintenance Exact per-controller survivor, client, physical and storage admission inputs
+# Upgrade kubeadm workers only. Verify the entire selection before sync.
 plan nest::kubernetes::upgrade_node (
-  TargetSpec     $targets,
-  Array[String]  $etcd_servers     = [],
-  Boolean        $sync             = true,
-  Boolean        $upgrade_kubelet  = true,
-  Optional[Hash] $maintenance      = undef,
+  TargetSpec $targets,
+  Boolean    $sync            = true,
+  Boolean    $upgrade_kubelet = true,
 ) {
   $nodes = get_targets($targets)
-  $control_plane_nodes = $nodes.filter |$target| {
-    run_command('if test -f /etc/kubernetes/manifests/kube-apiserver.yaml; then printf true; else printf false; fi', $target, 'Classify Kubernetes node role before mutation', {
+  $probe = 'test -s /etc/kubernetes/kubelet.conf && test ! -e /etc/kubernetes/manifests/kube-apiserver.yaml && test ! -e /etc/systemd/system/eyrie-control.target && printf worker'
+  $nodes.each |$target| {
+    $role = run_command($probe, $target, 'Verify Kubernetes worker before mutation', {
       _run_as => 'root',
-    }).first.value['stdout'].chomp == 'true'
-  }
-  if !$control_plane_nodes.empty and $etcd_servers.empty {
-    $control_plane_names = $control_plane_nodes.map |$target| { $target.name }
-    fail("Control-plane upgrade for ${control_plane_names.join(', ')} requires explicit final etcd_servers for strict reconciliation")
-  }
-  $controllers = $control_plane_nodes.map |$target| { $target.name }
-  if !$controllers.empty {
-    if $maintenance == undef or $maintenance.keys.sort != $controllers.sort or
-      !$maintenance.values.all |$entry| {
-        $entry =~ Hash and $entry.keys.sort == ['advertisers', 'ceph_fsid', 'client', 'physical_domains', 'survivor']
-      } {
-      fail_plan('Controller upgrades require exact per-controller maintenance inputs before synchronization or installation', 'nest/maintenance-scope')
+    }).first.value['stdout'].chomp
+    if $role != 'worker' {
+      fail_plan('Only verified workers can use kubeadm upgrades', 'nest/worker-required')
     }
-    $controllers.each |$name| {
-      run_plan('nest::kubernetes::check_control_plane_maintenance', $maintenance[$name] + { 'target' => $name })
-    }
-  } elsif $maintenance != undef {
-    fail_plan('Maintenance inputs require a classified controller', 'nest/maintenance-scope')
   }
 
   if $sync {
@@ -44,21 +25,9 @@ plan nest::kubernetes::upgrade_node (
     run_command('emerge --oneshot --verbose kubeadm', $target, {
       _run_as => 'root',
     })
-    if !($target in $control_plane_nodes) {
-      run_command('kubeadm upgrade node --ignore-preflight-errors=SystemVerification --patches=/etc/kubernetes/patches', $target, {
-        _run_as => 'root',
-      })
-    } else {
-      run_plan('nest::kubernetes::reconcile_control_plane', {
-        targets            => $target,
-        etcd_servers       => $etcd_servers,
-        upgrade_components => true,
-        maintenance        => $maintenance[$target.name],
-      })
-      run_command('kubeadm upgrade node --ignore-preflight-errors=SystemVerification --patches=/etc/kubernetes/patches --skip-phases=control-plane', $target, {
-        _run_as => 'root',
-      })
-    }
+    run_command('kubeadm upgrade node --ignore-preflight-errors=SystemVerification --patches=/etc/kubernetes/patches', $target, {
+      _run_as => 'root',
+    })
     if $upgrade_kubelet {
       run_command('emerge --oneshot --verbose kubelet', $target, {
         _run_as => 'root',
