@@ -104,6 +104,31 @@ class nest::base::zfs {
       }
     }
 
+    if $facts['rpool'] and !$facts['is_container'] and !$facts['build'] {
+      file { '/usr/local/sbin/eagle-sample':
+        mode   => '0644',
+        owner  => 'root',
+        group  => 'root',
+        source => 'puppet:///modules/nest/grafana-eagle/sample.py',
+        tag    => 'eagle_sample',
+      }
+
+      systemd::timer_wrapper { 'eagle-sample':
+        ensure            => present,
+        command           => "/usr/bin/python3 -IB /usr/local/sbin/eagle-sample ${nest::user} --publish",
+        on_active_sec     => '5s',
+        on_calendar       => '*-*-* *:0/2:00',
+        timer_overrides   => { 'AccuracySec' => '5s' },
+        service_overrides => {
+          'UMask'           => '0077',
+          'TimeoutStartSec' => '90s',
+          'NoNewPrivileges' => true,
+        },
+        require           => File['/usr/local/sbin/eagle-sample'],
+        tag               => 'eagle_sample',
+      }
+    }
+
     # On systems without ZFS root, the zfs module doesn't get loaded by dracut
     file { '/etc/modules-load.d/zfs.conf':
       mode    => '0644',
