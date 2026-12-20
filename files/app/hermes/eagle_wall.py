@@ -80,9 +80,9 @@ def endpoint(host):
 def fleet(now, pool):
     def records(path):
         return {r['certname']: r for r in json.loads(digest.fetch_bytes(PDB + path, timeout=8))}
-    nodes, builds, memory, uptime, loads, cpus = pool.map(
+    nodes, builds, memory, uptime, loads, cpus, systems = pool.map(
         lambda p: attempt(p, lambda: records(p), {}),
-        ['nodes', 'facts/kernelrelease', 'facts/memory', 'facts/system_uptime', 'facts/load_averages', 'facts/processorcount'])
+        ['nodes', 'facts/kernelrelease', 'facts/memory', 'facts/system_uptime', 'facts/load_averages', 'facts/processorcount', 'facts/os'])
     result = {}
     for host, state in zip(HOSTS, pool.map(endpoint, HOSTS)):
         node = nodes.get(host, {})
@@ -91,6 +91,7 @@ def fleet(now, pool):
         result[host] = dict(state='Planned' if PLANNED_UNTIL.get(host, 0) > now else state,
                             report=node.get('latest_report_status'), noop=node.get('latest_report_noop'),
                             reported=stamp('report_timestamp'), sampled=stamp('facts_timestamp'),
+                            os=(systems.get(host, {}).get('value') or {}).get('name'),
                             kernel=builds.get(host, {}).get('value'))
         if -30 <= now - (stamp('facts_timestamp') or 0) < 86400:
             result[host].update(cpu=cpus.get(host, {}).get('value'),
@@ -294,7 +295,7 @@ def sample(host, now):
     if raw.get('system') in ('running', 'degraded', 'starting', 'initializing', 'maintenance', 'stopping'):
         extra['system'] = raw['system']
     return dict(**extra, time=raw['time'], pools=pools, load=load,
-                apps={k: stable(v) for k, v in raw['apps'].items() if k in ('gitlab', 'gitlab-runner')})
+                apps={k: stable(v) for k, v in raw['apps'].items() if k == 'gitlab-runner'})
 
 
 def metrics(now, previous, hosts, versions):
@@ -314,7 +315,6 @@ def metrics(now, previous, hosts, versions):
     def installed(host, app):
         return samples[host].get('apps', {}).get(app)
 
-    versions['GitLab · Hawk'] = dict(versions['GitLab'], current=installed('hawk', 'gitlab'), sampled=samples['hawk'].get('time'))
     runners = set(installed(h, 'gitlab-runner') for h in RUNNERS)
     def runner_latest():
         tags = json.loads(digest.fetch_bytes('https://gitlab.com/api/v4/projects/250833/repository/tags?order_by=version&sort=desc&per_page=30'))
@@ -482,21 +482,41 @@ def roster(previous, now):
         return dict(state=state, runs=runs if alive and online else None,
                     model=model if re.fullmatch(r'[\w.:-]{1,48}', model) else None,
                     samples=samples + [[now, *totals]])
-    return dict(rows={name: attempt(name, lambda: agent(name), {}) for name in ('beryl', 'quill', 'star', 'talon')})
+    rows = {name: attempt(name, lambda: agent(name), {}) for name in ('beryl', 'quill', 'star', 'talon')}
+    pairs = [((row or {}).get('samples') or [])[-2:] for row in rows.values()]
+    rates = None
+    if all(len(pair) == 2 and 0 < now - pair[0][0] <= 180 for pair in pairs):
+        rates = [sum((b[i] - a[i]) * 60 / (now - a[0]) for a, b in pairs) for i in (1, 2)]
+    return dict(rows=rows, trend=history(previous.get('agents', {}), 'trend', now, rates))
 
 
 def limits():
-    # One shared login, one read-only query. Never serialize the snapshot or its identity.
+    # Only export numeric usage fields. GET the official credit list only for a positive balance.
     program = """
-import json
-from agent.account_usage import fetch_account_usage
-s = fetch_account_usage('openai-codex', read_only=True)
-print(json.dumps([[w.label, w.used_percent, w.reset_at.timestamp() if w.reset_at else None]
-                  for w in s.windows if w.scope == 'account' and w.used_percent is not None]))
+import json, time
+from datetime import datetime
+import agent.account_usage as usage
+s = usage.fetch_account_usage('openai-codex', read_only=True)
+count = ((s.raw or {}).get('rate_limit_reset_credits') or {}).get('available_count')
+if type(count) is not int or count < 0:
+    count = None
+expiry = None
+if count:
+    try:
+        token, base, account = usage._resolve_codex_usage_credentials(None, None)
+        details = usage._get_json(usage._codex_backend_urls(base)[1], usage._codex_headers(token, account), timeout=4)
+        dates = [datetime.fromisoformat(c['expires_at']).timestamp() for c in details['credits']
+                 if c['status'].lower() == 'available' and c.get('expires_at')]
+        if details['available_count'] == count:
+            expiry = min((d for d in dates if d > time.time()), default=None)
+    except Exception:
+        pass  # An unavailable list must not hide the independent usage summary.
+print(json.dumps(dict(banked=count, expiry=expiry, windows=[
+    [w.label, w.used_percent, w.reset_at.timestamp() if w.reset_at else None]
+    for w in s.windows if w.scope == 'account' and w.used_percent is not None])))
 """
-    windows = json.loads(subprocess.check_output(['/opt/hermes-agent/venv/bin/python', '-B', '-c', program],
-                         env=dict(os.environ, HERMES_HOME=str(PROFILE)), stderr=subprocess.DEVNULL, timeout=15))
-    return dict(windows=windows) if windows else None
+    return json.loads(subprocess.check_output(['/opt/hermes-agent/venv/bin/python', '-B', '-c', program],
+                      env=dict(os.environ, HERMES_HOME=str(PROFILE)), stderr=subprocess.DEVNULL, timeout=21))
 
 
 def inference(previous, now):
@@ -510,7 +530,13 @@ def inference(previous, now):
         deltas = [a - b for a, b in zip(totals, old['totals'])]
         if min(deltas) >= 0:
             activity = [now - old['time'], *deltas]
-    return dict(model=model, totals=totals, activity=activity, busy=values['requests_processing'], queued=values['requests_deferred'],
+    seconds = [values['prompt_seconds_total'], values['tokens_predicted_seconds_total']]
+    speeds = None
+    if activity and activity[0] <= 180 and old.get('seconds'):
+        speeds = [n / (a - b) if a > b and n > 0 else None
+                  for n, a, b in zip(activity[1:], seconds, old['seconds'])]
+    trend = history(old if old.get('model') == model else {}, 'trend', now, speeds)
+    return dict(model=model, totals=totals, activity=activity, seconds=seconds, trend=trend, busy=values['requests_processing'], queued=values['requests_deferred'],
                 prompt=values['prompt_tokens_seconds'], generation=values['predicted_tokens_seconds'])
 
 
@@ -532,33 +558,52 @@ def git(*args):
 
 
 def pipelines(project):
+    fields = """fragment jobFields on CiJob {id name stage{name} runner{id} startedAt finishedAt createdAt status pipeline{... on Pipeline{source}}}"""
     query = """query($path: ID!, $branch: String!) {
       project(fullPath:$path) {
-        visibility
+        name visibility
         main:pipelines(ref:$branch,first:1){nodes{status updatedAt}}
         mr:pipelines(source:"merge_request_event",first:1){nodes{status updatedAt}}
         failures:pipelines(status:FAILED,first:1){nodes{updatedAt}}
         jobs(statuses:[RUNNING,PENDING,WAITING_FOR_RESOURCE,PREPARING],first:20){
           pageInfo{hasNextPage}
-          nodes{name stage{name} runner{id} startedAt createdAt status pipeline{... on Pipeline{source}}}
+          nodes{...jobFields}
         }
       }
-    }"""
+    }""" + fields
+    # GitLab permits only one Project.jobs selection per operation. Keep the active page independent.
+    recent = """query($path: ID!) { project(fullPath:$path) { visibility
+        recent:jobs(statuses:[SUCCESS,FAILED,CANCELED],first:12){
+          nodes{...jobFields}
+        }
+      }
+    }""" + fields
     path = project['path_with_namespace']
     obj = git('graphql', '-f', 'query=' + query, '-f', 'path=' + path, '-f', 'branch=' + project['default_branch'])['data']['project']
     if obj['visibility'] != 'public':
         return None
     def stamp(value):
         return int(datetime.fromisoformat(value).timestamp())
-    result = dict(name=path[5:], jobs=[], more=obj['jobs']['pageInfo']['hasNextPage'])
+    result = dict(name=obj['name'].strip(), jobs=[], more=obj['jobs']['pageInfo']['hasNextPage'])
     for key in ('main', 'mr', 'failures'):
         for item in obj[key]['nodes']:
             result[key] = [item.get('status'), stamp(item['updatedAt'])]
-    for job in obj['jobs']['nodes']:
+    done = attempt('recent', lambda: git('graphql', '-f', 'query=' + recent, '-f', 'path=' + path)['data']['project'])
+    if done and done['visibility'] != 'public':
+        return None
+    result['historyPartial'] = not done
+    seen = set()
+    for job in obj['jobs']['nodes'] + (done['recent']['nodes'] if done else []):
+        if job['id'] in seen:
+            continue
+        seen.add(job['id'])
+        if job['finishedAt'] and time.time() - stamp(job['finishedAt']) > 86400:
+            continue
         runner = job['runner']
         result['jobs'].append(dict(name=job['name'][:64], stage=job['stage']['name'][:32], status=job['status'],
                                    mr=job['pipeline'].get('source') == 'merge_request_event',
                                    runner=runner['id'].split('/')[-1] if runner else None,
+                                   finished=stamp(job['finishedAt']) if job['finishedAt'] else None,
                                    since=stamp(job['startedAt'] or job['createdAt'])))
     return result
 
@@ -568,13 +613,21 @@ def builds():
     public = [p for p in projects if p.get('public_jobs') and p.get('builds_access_level') == 'enabled' and p['visibility'] == 'public' and p['path_with_namespace'].startswith('nest/') and p.get('default_branch')]
     with ThreadPoolExecutor(4) as pool:
         rows = list(pool.map(lambda p: attempt('pipeline', lambda: pipelines(p)), public))
-    return dict(rows=list(filter(None, rows)), partial=None in rows or len(projects) == 100)
+    for project, row in zip(public, rows):
+        if row and sum(p['name'].strip().casefold() == row['name'].casefold() for p in public) > 1:
+            row['name'] += ' · ' + project['namespace']['name']
+    return dict(rows=list(filter(None, rows)), partial=not public or None in rows or len(projects) == 100)
 
 
 def runners():
     def runner(r):
-        version = attempt('runner', lambda: stable(git('runners/' + str(r['id']))['version']))
-        return dict(id=r['id'], host=r['description'] if r['description'] in RUNNERS else 'Runner', version=version,
+        detail = attempt('runner', lambda: git('runners/' + str(r['id'])), {})
+        tags = detail.get('tag_list', [])
+        role = next((label for tag, label in [('r10k', 'R10k'), ('builder', 'Build'), ('owl', 'CI'),
+                                             ('runner', 'CI'), ('amd64', 'CI')] if tag in tags), None)
+        version = attempt('version', lambda: stable(detail.get('version')))
+        return dict(id=r['id'], arch=detail.get('architecture'), role=role,
+                    host=r['description'] if r['description'] in RUNNERS else 'Runner', version=version,
                     state='Paused' if r['paused'] else 'Offline' if r['status'] != 'online' else
                     {'active': 'Busy', 'idle': 'Online'}.get(r.get('job_execution_status'), 'Unknown'))
     with ThreadPoolExecutor(3) as pool:
