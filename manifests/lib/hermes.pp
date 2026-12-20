@@ -290,6 +290,7 @@ define nest::lib::hermes (
       owner   => $user,
       group   => $user,
       source  => 'puppet:///modules/nest/app/hermes/release_digest.py',
+      tag     => 'release_digest',
       require => File["${profile_dir}/scripts"],
     }
   }

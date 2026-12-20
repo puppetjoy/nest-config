@@ -14,8 +14,6 @@
     "metallb-system/frr-k8s-webhook-service": "10.101.111.157",
     "metallb-system/metallb-webhook-service": "10.99.89.178",
     "monitoring/kube-prometheus-stack-operator": "10.106.30.219",
-    "rook-ceph/ceph-monitoring-operator": "10.102.212.82",
-    "test/ceph-monitoring-test-operator": "10.106.178.105",
     "test/cert-manager-test-webhook": "10.103.134.106",
     "test/kube-prometheus-stack-test-operator": "10.99.177.43"
   }
