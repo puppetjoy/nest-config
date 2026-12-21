@@ -1,0 +1,21 @@
+[Unit]
+Description=Quiet idle roost disks with periodic read-only access
+After=zfs-import.target
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /usr/local/sbin/roost-quiet
+DynamicUser=yes
+SupplementaryGroups=disk
+DevicePolicy=closed
+DeviceAllow=/dev/disk/by-id/wwn-0x5000c500e5d90038 r
+DeviceAllow=/dev/disk/by-id/wwn-0x5000c500e5d74fc2 r
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=60s
+
+[Install]
+WantedBy=multi-user.target
