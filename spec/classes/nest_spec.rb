@@ -177,6 +177,16 @@ describe 'nest' do
           end
         end
 
+        context 'with a required wired uplink' do
+          let(:facts) { facts.merge(profile: { variant: 'server' }, is_container: false) }
+          let(:params) { { wired_uplinks: ['br0'], wifi: false } }
+
+          it 'renders an executable wait command rather than a Puppet placeholder' do
+            path = '/etc/systemd/system/systemd-networkd-wait-online.service.d/20-wired-online.conf'
+            is_expected.to contain_file(path).with_content(%r{^ExecStart=/bin/sh -ec '/usr/lib/systemd/systemd-networkd-wait-online --interface=br0:routable --ipv4 --timeout=600 && exec })
+          end
+        end
+
         context 'with networkd-managed host links' do
           let(:facts) { facts.merge(profile: { variant: 'server' }) }
 
