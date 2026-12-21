@@ -43,6 +43,30 @@ shared blobs or run bucket-wide cleanup. Repeat the sequence with
 reads before releasing writers. During a live repair do not restart GitLab
 or activate the parked GitLab mirror to change an S3 policy.
 
+## TEST metadata recovery without waking the mirror
+
+Keep `test/gitlab-cnpg` hibernated and its ScheduledBackup suspended outside
+an on-demand window. Check the `cnpg.io/hibernation` condition and actual
+pod count, not the cached primary name. The ObjectStore's `7d` recovery
+window is a retention policy, not proof of continuous WAL or fresh backups
+while parked. Never prune the last usable base or its WAL by hand.
+
+Fetch a complete base and contiguous archived WAL from the TEST Roost
+binding with its pinned CA. Replay a disposable copy on the same PostgreSQL
+major version with no network, archiving, application credentials or live
+volumes. Check the system identifier and pause beyond the base end LSN.
+Read both GitLab and registry databases, validate schema and relationships,
+and parse full logical dumps. Match registry references against the TEST
+bucket before enabling writes. A storage-driver round trip under a unique
+prefix does not qualify GitLab authentication or the metadata database.
+
+For a retention-only change, render `nest::eyrie::gitlab::deploy` with
+`namespace=test resources=true gitlab=false render_to=<private-path>`.
+Compare all documents privately with the installed `gitlab-resources`
+manifest. Only `ObjectStore/gitlab-cnpg-backups.spec.retentionPolicy`
+should differ. Apply the same plan without `render_to` and verify policy,
+hibernation and schedule suspension. Do not start the application chart.
+
 ## Standalone TEST publication window
 
 Coordinate one window owner. Verify both installed deployments are parked,
