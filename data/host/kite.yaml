@@ -1,4 +1,6 @@
 ---
+nest::wired_uplinks: "%{alias('nest::external_interfaces')}"
+
 nest::classes:
   - 'nest::service::eyrie_egress'
   - 'nest::service::kubernetes'
