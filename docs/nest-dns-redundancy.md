@@ -12,7 +12,23 @@ resolved private scope sends nest, eyrie, home and joyfullee.me only to Kestrel.
 More-specific suffix routes win over the public catch-all even after resolved
 selects UniFi. Kestrel itself already uses UniFi upstream; adding its own LAN
 address as its upstream would create a resolver loop and is intentionally
-avoided. Unrelated uplinks, containers, mobile networks and VPNs are unchanged.
+avoided. The existing joyfullee.me route already includes gitlab.joyfullee.me.
+
+Runner1, Builder1–3, Eagle and Kite use the same public catch-all on their
+wired DHCP uplinks. `15-nest.network` takes precedence over generic Ethernet.
+Keep DHCP DNS but disable DHCP domain import: an equal `nest` match would
+also send queries to the public scope. The `split_dns` class puts search
+suffix `nest`, `~eyrie` and `~gitlab.joyfullee.me` on Kestrel alone. Other
+joyfullee.me names retain normal DNS. Load networkd files without reconfiguring
+links and set the live resolver routes separately. Do not renew leases.
+
+On Osprey only the active NetworkManager `Nest` connection gets the public
+pair and catch-all. The dispatcher installs the private scope under `/run`
+while connected and removes it on departure. No saved connection is edited.
+Home and VPN links retain their existing policy. GitLab Runner managers and
+Docker executor containers use Kestrel explicitly: verify both from inside
+their network namespaces rather than inferring the peer from host results.
+Never add a shared gateway override for GitLab: UniFi must answer publicly.
 
 This is public DNS redundancy, not private-zone high availability. UniFi's
 Home Cloud Network configuration owns two persistent DNS policies of type

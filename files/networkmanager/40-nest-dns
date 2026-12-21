@@ -1,0 +1,22 @@
+#!/bin/sh
+# The active connection owns the override; never persist it on other SSIDs.
+set -eu
+case ${2:-} in
+    up|down|dhcp4-change|reconcile) ;;
+    *) exit 0 ;;
+esac
+
+conf=/run/systemd/resolved.conf.d/60-nest-private.conf
+active=$(nmcli -t -f NAME,DEVICE connection show --active)
+dev=$(printf '%s\n' "$active" | awk -F: '$1 == "Nest" {print $2; exit}')
+if [ -n "$dev" ]; then
+    mkdir -p /run/systemd/resolved.conf.d
+    ln -sfn /etc/systemd/nest-dhcp.conf "$conf"
+    systemctl reload systemd-resolved
+    # Suppress the DHCP search domain on the public scope, not on the host.
+    nmcli device modify "$dev" ipv4.ignore-auto-dns yes \
+        ipv4.dns '172.22.4.3,172.22.4.1' ipv4.dns-search '~.'
+elif [ -L "$conf" ]; then
+    rm "$conf"
+    systemctl reload systemd-resolved
+fi
