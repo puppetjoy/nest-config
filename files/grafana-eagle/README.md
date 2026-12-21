@@ -30,6 +30,15 @@ leaving gaps on incomplete coverage. Uptime, failed unit count, system manager
 state and normalized load come from the same sample. Darwin shows only fresh
 facts for dynamic values; dashes mean no current reading, not zero.
 
+Hermes reports the contiguous interval nearest 15 minutes. Local LLM
+shows the latest valid sample pair (normally two minutes). Both label the
+measured duration. A separate `tokens.json` key in the same ConfigMap
+persists only consecutive deltas up to 180 seconds apart. The wall serves
+only aggregates, not that ledger. Each delta expires 24 hours after its
+end timestamp. Partial means less than a day of observed intervals, including
+startup, resets, gaps or a Local LLM model change. A dash means no reading;
+zero means measured inactivity. Hermes counters span models per profile.
+
 The publisher joins production controller UIDs through ReplicaSets to running
 pods. It sums each pod/container once, rejecting incomplete group readings.
 Metrics API CPU is recent cores over the reported window (at most 90 seconds);
