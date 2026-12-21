@@ -27,6 +27,14 @@ class nest::base::systemd {
     target => '/usr/share/zoneinfo/America/New_York',
   }
 
+  # GDM supplies dynamic greeter accounts through systemd userdb. pam_unix
+  # needs their shadow records when systemd starts the user manager.
+  $greeter_shadow = if $facts['profile'] and $facts['profile']['variant'] == 'mobile' {
+    ['set database[. = "shadow"]/service[2] systemd']
+  } else {
+    []
+  }
+
   $nsswitch_changes = [
     'rm database[. = "hosts"]/*',
     'set database[. = "hosts"]/service[1] files',
@@ -53,7 +61,8 @@ class nest::base::systemd {
 
   augeas { 'nsswitch':
     context => '/files/etc/nsswitch.conf',
-    changes => $nsswitch_changes,
+    changes => $nsswitch_changes + $greeter_shadow,
+    tag     => 'nest_nsswitch',
   }
 
   unless $facts['is_container'] {
