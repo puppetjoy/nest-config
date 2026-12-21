@@ -1,0 +1,1 @@
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2486", ATTR{idProduct}=="3f16", GROUP="airgoo", MODE="0660", SYMLINK+="airgoo", TAG+="systemd", ENV{SYSTEMD_WANTS}+="openrgb-airgoo.service"
