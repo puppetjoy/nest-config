@@ -7,6 +7,7 @@ class nest::host::kestrel {
   contain nest::host::kestrel::tailscale
   contain nest::host::kestrel::voice_speech
   contain nest::host::kestrel::openrgb
+  contain nest::host::kestrel::roost_quiet
 
   $cloudns_dynamic_url = Sensitive(lookup('nest::host::kestrel::cloudns_dynamic_url', String[1]))
   # Host images
