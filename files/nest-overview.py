@@ -53,7 +53,9 @@ problems = 'stale|missing|blocked|repeated_failure|suspended|missing_schedule|ob
 # success is still fresh is a warning, not a change to paging policy.
 warning = f"""{failures} == 1 or {metric('retention_overdue')} == 1
     or {metric('scheduled_interval_seconds')} != {metric('cadence_seconds')}
-    or {metric('deadline_seconds')} != {metric('runtime_budget_seconds')}"""
+    or {metric('deadline_seconds')[:-1]},producer!="default/gitlab-backup"}} != {metric('runtime_budget_seconds')}
+    or {metric('deadline_seconds')[:-1]},producer="default/gitlab-backup"}} != 21600
+    or {metric('active_seconds')[:-1]},producer="default/gitlab-backup"}} > {metric('runtime_budget_seconds')}"""
 healthy = f"""nest_backup:status{{reason="healthy"}} == 1 and on(producer,reason) {state} == 1
     and on(producer) ({success} > 0 and {success} <= time() and time() - {success} <= {limit})
     and on(producer) ({published} > 0 and {published} <= time() and time() - {published} <= {limit})
