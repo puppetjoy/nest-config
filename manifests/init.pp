@@ -70,6 +70,7 @@ class nest (
   Boolean                           $usbnet_stable_mac   = false,
   Array[String]                     $use                 = [],
   Enum['tcp', 'udp']                $vpn_transport       = udp,
+  Array[Pattern[/\A[\w-]{1,15}\z/]] $wired_uplinks       = [],
   Boolean                           $wifi                = false,
   Boolean                           $wifi_power_save     = true,
   Optional[Sensitive[Hash]]         $wlans               = undef,

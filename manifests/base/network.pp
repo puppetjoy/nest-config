@@ -91,37 +91,68 @@ class nest::base::network {
       }
     }
 
-    if $nest::wifi {
-      $wait_for_any_online = @(WAIT)
+    $wait_dir = '/etc/systemd/system/systemd-networkd-wait-online.service.d'
+    $wired = (!$facts['is_container'] and !empty($nest::wired_uplinks))
+    $any_ensure = ($nest::wifi and !$wired) ? {
+      true    => file,
+      default => absent,
+    }
+
+    if $wired {
+      $wired_ensure = file
+      $binary = $nest::wifi ? {
+        true    => '/lib/systemd/systemd-networkd-wait-online',
+        default => '/usr/lib/systemd/systemd-networkd-wait-online',
+      }
+      $links = $nest::wired_uplinks.map |$link| { "--interface=${link}:routable" }.join(' ')
+      # Explicit interfaces exclude other links. Retain the distro's all-links
+      # check under the same oneshot deadline unless replacing Wi-Fi --any.
+      $probe = "${binary} ${links} --ipv4 --timeout=600"
+      $command = $nest::wifi ? {
+        true    => $probe,
+        default => "/bin/sh -ec '${probe} && exec ${binary} --timeout=600'",
+      }
+      $wired_content = @(WAIT)
         [Service]
+        TimeoutStartSec=600
         ExecStart=
-        ExecStart=/lib/systemd/systemd-networkd-wait-online --any
+        ExecStart=${command}
         | WAIT
-
-      file {
-        default:
-          mode  => '0644',
-          owner => 'root',
-          group => 'root',
-        ;
-
-        '/etc/systemd/system/systemd-networkd-wait-online.service.d':
-          ensure => directory,
-        ;
-
-        '/etc/systemd/system/systemd-networkd-wait-online.service.d/10-wait-for-any.conf':
-          content => $wait_for_any_online,
-        ;
-      }
-      ~>
-      nest::lib::systemd_reload { 'network': }
     } else {
-      file { '/etc/systemd/system/systemd-networkd-wait-online.service.d':
-        ensure => absent,
-        force  => true,
-      }
-      ~>
-      nest::lib::systemd_reload { 'network': }
+      $wired_ensure = absent
+      $wired_content = undef
+    }
+
+    $any_content = @(WAIT)
+      [Service]
+      ExecStart=
+      ExecStart=/lib/systemd/systemd-networkd-wait-online --any
+      | WAIT
+
+    file {
+      default:
+        tag   => 'wired_online',
+        owner => 'root',
+        group => 'root',
+      ;
+      $wait_dir:
+        ensure => directory,
+        mode   => '0755',
+      ;
+      "${wait_dir}/10-wait-for-any.conf":
+        ensure  => $any_ensure,
+        mode    => '0644',
+        content => $any_content,
+      ;
+      "${wait_dir}/20-wired-online.conf":
+        ensure  => $wired_ensure,
+        mode    => '0644',
+        content => $wired_content,
+      ;
+    }
+    ~>
+    nest::lib::systemd_reload { 'network':
+      tag => 'wired_online',
     }
   }
 }
