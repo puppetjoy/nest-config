@@ -1,4 +1,12 @@
 class nest::base::network {
+  # Fixed Nest DHCP clients only. Do not change the generic Ethernet policy
+  # shared with Home, VPN and gateway hosts.
+  if !$facts['is_container'] and !$facts['build'] and $facts['networking']['hostname'] in [
+    'runner1', 'builder1', 'builder2', 'builder3', 'eagle', 'kite', 'osprey',
+  ] {
+    include nest::base::split_dns
+  }
+
   if $facts['profile']['variant'] == 'mobile' {
     file { '/etc/NetworkManager/dispatcher.d':
       ensure => directory,
