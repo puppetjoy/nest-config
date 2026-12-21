@@ -461,6 +461,43 @@ def cached(previous, key, now, fn):
     return dict(last if now - last.get('time', 0) < 1800 else {}, stale=True)
 
 
+AGENTS = ('beryl', 'quill', 'star', 'talon')
+DAY = 86400
+
+
+def daily(history, now, activity):
+    # Attribute each indivisible counter increment to its observation time.
+    # Never prorate the interval straddling the cutoff or bridge a lost tick.
+    cutoff = now - DAY
+    points = [p for p in history if cutoff < p[0] <= now]
+    if activity and 0 < activity[0] <= 180 and (not points or points[-1][0] <= now - activity[0]):
+        points.append([now, *activity])
+    points = points[-1500:]  # Bound the ConfigMap even under repeated manual runs.
+    if not points:
+        return points, None
+    coverage = sum(min(end - cutoff, duration) for end, duration, _, _ in points)
+    return points, [coverage, sum(p[2] for p in points), sum(p[3] for p in points)]
+
+
+def account(snapshot, ledger):
+    now = snapshot['time']
+    agents = snapshot['agents']
+    rows = agents.get('rows', {})
+    local = snapshot['inference']
+    updated = {}
+    for name in (*AGENTS, 'local'):
+        panel = local if name == 'local' else agents
+        row = local if name == 'local' else rows.get(name, {})
+        activity = None
+        if panel.get('time') == now and not panel.get('stale'):
+            if name == 'local':
+                activity = local.get('activity')
+            elif len(samples := row.get('samples', [])) >= 2:
+                activity = [a - b for a, b in zip(samples[-1], samples[-2])]
+        updated[name], row['day'] = daily(ledger.get(name, []), now, activity)
+    return updated
+
+
 def token_samples(samples, now, totals):
     # The facade subtracts the first observation from the last. Keep the
     # boundary nearest 15 minutes (two-minute cadence), never interpolate.
@@ -488,16 +525,17 @@ def roster(previous, now):
         with closing(sqlite3.connect(f'file:{home}/state.db?mode=ro', uri=True, timeout=1)) as db:
             runs = db.execute("SELECT count(*) FROM session_admissions WHERE status='started' "
                               "AND owner_epoch=(SELECT epoch FROM runtime_epoch)").fetchone()[0]
-            totals = list(db.execute('SELECT sum(input_tokens), sum(output_tokens) FROM session_model_usage').fetchone())
+            totals = list(db.execute('SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0) FROM session_model_usage').fetchone())
         model = yaml.safe_load((home / 'config.yaml').read_text())['model']['default']
         online = name in gateway['served_profiles'] and name not in gateway['parked_profiles']
         state = 'Unknown' if not alive else 'Offline' if not online else 'Active' if runs else 'Idle'
         # Difference cumulative provider accounting, not whole sessions touched in the window.
-        samples = previous.get('agents', {}).get('rows', {}).get(name, {}).get('samples', [])
+        prior = previous.get('agents', {})
+        samples = [] if prior.get('stale') else prior.get('rows', {}).get(name, {}).get('samples', [])
         return dict(state=state, runs=runs if alive and online else None,
                     model=model if re.fullmatch(r'[\w.:-]{1,48}', model) else None,
                     samples=token_samples(samples, now, totals))
-    rows = {name: attempt(name, lambda: agent(name), {}) for name in ('beryl', 'quill', 'star', 'talon')}
+    rows = {name: attempt(name, lambda: agent(name), {}) for name in AGENTS}
     pairs = [((row or {}).get('samples') or [])[-2:] for row in rows.values()]
     rates = None
     if all(len(pair) == 2 and 0 < now - pair[0][0] <= 180 for pair in pairs):
@@ -541,13 +579,15 @@ def inference(previous, now):
     totals = [values['prompt_tokens_total'], values['tokens_predicted_total']]
     old = previous.get('inference', {})
     activity = None
-    if old.get('model') == model and old.get('totals') and 0 < now - old['time'] < 420:
+    seconds = [values['prompt_seconds_total'], values['tokens_predicted_seconds_total']]
+    if (old.get('model') == model and old.get('totals') and not old.get('stale')
+            and 0 < now - old['time'] < 420 and old.get('seconds')
+            and all(a >= b for a, b in zip(seconds, old['seconds']))):
         deltas = [a - b for a, b in zip(totals, old['totals'])]
         if min(deltas) >= 0:
             activity = [now - old['time'], *deltas]
-    seconds = [values['prompt_seconds_total'], values['tokens_predicted_seconds_total']]
     speeds = None
-    if activity and activity[0] <= 180 and old.get('seconds'):
+    if activity and activity[0] <= 180:
         speeds = [n / (a - b) if a > b and n > 0 else None
                   for n, a, b in zip(activity[1:], seconds, old['seconds'])]
     trend = history(old if old.get('model') == model else {}, 'trend', now, speeds)
@@ -684,10 +724,13 @@ if __name__ == '__main__':
     parser.add_argument('--publish', action='store_true')
     args = parser.parse_args()
     raw = command('kubectl', '-n', 'monitoring', 'get', 'configmap', 'eagle-wall', '--ignore-not-found', '-o', 'json')
-    old = json.loads(json.loads(raw)['data']['wall.json']) if raw else {}
-    data = json.dumps(snapshot(old), separators=(',', ':'))
+    files = json.loads(raw)['data'] if raw else {}
+    current = snapshot(json.loads(files.get('wall.json', '{}')))
+    ledger = account(current, json.loads(files.get('tokens.json', '{}')))
+    data = json.dumps(current, separators=(',', ':'))
     if args.publish:
-        resource = dict(apiVersion='v1', kind='ConfigMap', metadata=dict(name='eagle-wall', namespace='monitoring'), data={'wall.json': data})
+        resource = dict(apiVersion='v1', kind='ConfigMap', metadata=dict(name='eagle-wall', namespace='monitoring'),
+                        data={'wall.json': data, 'tokens.json': json.dumps(ledger, separators=(',', ':'))})
         subprocess.run(['kubectl', 'apply', '--server-side', '--field-manager=eagle-wall', '-f', '-'], input=json.dumps(resource), text=True, check=True, timeout=30)
     else:
         print(data)

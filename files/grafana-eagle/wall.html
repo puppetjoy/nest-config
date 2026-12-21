@@ -57,19 +57,25 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 #story{display:flex;gap:10px;position:absolute;top:10px;left:50%;transform:translateX(-50%);width:400px;opacity:.55}
 #story i{flex:1;background:#27394d;border-radius:4px;overflow:hidden}
 #story b{display:block;height:3px;background:var(--accent);transform-origin:left}
-.agents #pages{grid-template-columns:1060px 764px}
+.agents #pages{grid-template-columns:1120px 704px}
 .agents aside{grid-template-rows:1fr auto;gap:24px}
 .agents section{padding-bottom:20px}
 .agents .row{grid-template-columns:52% 48%}
-.agents .roster>.row{grid-template-columns:13% 16% 29% 20% 22%;height:62px}
+.agents .roster>.row{grid-template-columns:10% 13% 21% repeat(4,14%);height:54px}
 .roster .row>*:nth-child(n+4){text-align:right}
 .roster .row>*{overflow:hidden;text-overflow:ellipsis}
-.roster h2 small:first-of-type{margin-right:auto;color:#b5c5da}
+.agents .roster>.legend{height:38px;font-size:17px}
+.local .trends small{flex-direction:column;gap:3px}
+.roster .periods span{text-transform:none;font-size:20px;grid-column:span 2;text-align:center;color:#d3dfed}
+.roster .periods span:first-child{grid-column:4/6}
+.roster .row>:nth-child(6),.roster .periods span{border-left:1px solid #43546b}
+.roster .row>:nth-child(n+6){color:#8beac7}
+.agents .local .row{grid-template-columns:43% 57%}
 .agents h2,.builds h2{height:60px}.agents h2 small,.builds h2 small{color:var(--accent);font-size:20px}
 .agents .row{height:46px;font-size:23px}.agents .legend{font-size:19px}
 .agents .codex .row{height:44px;grid-template-columns:48% 52%}
 .agents .honcho .row{height:58px}
-.agents .local .row{height:54px}
+.agents .local .row{height:46px}
 .agents .roster,.agents .local{display:flex;flex-direction:column}
 .agents .trends{flex:1;min-height:100px}
 .agents .trends div{display:flex;flex-direction:column}
@@ -338,6 +344,8 @@ function weeklyLimit(left,seconds){
   <p><b>Weekly limit</b><small>· Resets in ${countdown}</small><span>${number(left)}% left</span></p>
   <div aria-hidden="true"><div style="width:${left}%"></div></div></div>`;
 }
+const tokens=x=>Number.isFinite(x)&&x>=1e6?x.toLocaleString('en-US',{notation:'compact',maximumSignificantDigits:4}):number(x);
+const interval=s=>`${Math.floor(s/60)}m${s%60?' '+s%60+'s':''}`;
 function agents(stale){
  const {agents:a={},limits:l={},memory:m={},inference:f={}}=data;
  const roster=Object.entries(a.rows||{}).sort(([x],[y])=>alphabet(x,y));
@@ -346,16 +354,20 @@ function agents(stale){
  // or reset rather than comparing them with the common measured period.
  const seconds=Math.max(0,...roster.map(([,r])=>r.usage?.[0]||0));
  const partial=roster.some(([,r])=>r.usage?.[0]!==seconds);
- const period=expired?'Tokens unavailable':!seconds?'Tokens collecting':
-  `Tokens · ${Math.floor(seconds/60)}m ${seconds%60}s${seconds<810?' · warming up':partial?' · partial':''}`;
+ const period=expired?'Unavailable':!seconds?'Collecting':
+  `${interval(seconds)}${seconds<810?' · warming':partial?' · partial':''}`;
+ const incomplete=roster.some(([,r])=>r.day?.[0]!==86400);
  const rows=roster.map(([name,r])=>{
   const state=expired?'Unknown':r.state||'Unknown';
   const count=state==='Active'&&Number.isInteger(r.runs)&&r.runs>1?` ×${r.runs}`:'';
   const [,input,output]=!expired&&seconds&&r.usage?.[0]===seconds?r.usage:[];
+  const [,dayIn,dayOut]=expired?[]:r.day||[];
   return row([bold(name[0].toUpperCase()+name.slice(1)),`<span class="${color(state)}">${esc(state)}${count}</span>`,cell(modelName(r.model)),
-   cell(number(input)),cell(number(output))]);
+   cell(tokens(input)),cell(tokens(output)),cell(tokens(dayIn)),cell(tokens(dayOut))]);
  }).join('');
- const [duration,prefill,generated]=f.activity||[];
+ const localExpired=stale||f.stale||!recent(f.time,420);
+ const [duration,prefill,generated]=localExpired?[]:f.activity||[];
+ const [coverage,dayIn,dayOut]=localExpired?[]:f.day||[];
  const pair=(k,v)=>row([bold(k),cell(v)]);
  const limitsStale=stale||l.stale||!recent(l.time,420);
  const windows=(l.windows||[]).filter(Array.isArray).map(([label,used,t])=>{
@@ -370,14 +382,16 @@ function agents(stale){
   return pair(label+` · ${used}% used · ${number(100-used)}% left`,'Reset '+reset);
  }).join('');
  const expiry=l.expiry?new Date(l.expiry*1000).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' '+clock(l.expiry):'unknown';
- return `<aside><section class="roster">${title(`Hermes<small>${period}</small>`,`${version('Hermes',stale)} · ${source(a)}`)}
- ${head('Agent','Status','Model','Input tokens','Output tokens')}${rows}
+ return `<aside><section class="roster">${title('Hermes · Tokens',`${version('Hermes',stale)} · ${source(a)}`)}
+ <div class="row legend periods"><span>${period}</span><span>24 h${expired?' · stale':incomplete?' · partial':''}</span></div>
+ ${head('Agent','Status','Model','Input','Output','Input','Output')}${rows}
  ${trends(a,['Input','Output'],'tokens/min')}</section>
  <section class="codex">${title('Codex',source(l))}${windows||pair('Quota unavailable','—')}
  ${pair('Banked resets',limitsStale||l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}</section></aside>
  <aside><section class="local">${title('Local LLM',source(f))}${pair(modelName(f.model)||'Model unavailable',`${f.busy??'—'} busy · ${f.queued??'—'} queued`)}
  ${pair('Prompt prefill',number(f.prompt)+' tokens/s')}${pair('Generation',number(f.generation)+' tokens/s')}
- ${pair(duration?'Tokens · '+number(duration/60)+' min':'Tokens · collecting',number(prefill)+' in · '+number(generated)+' out')}
+ ${pair('Tokens · '+(localExpired?'stale':duration?interval(duration):'collecting'),tokens(prefill)+' in · '+tokens(generated)+' out')}
+ ${pair('24 h'+(localExpired?' · stale':coverage===86400?'':' · partial'),tokens(dayIn)+' in · '+tokens(dayOut)+' out')}
  ${trends(f,['Prefill','Generation'],'tokens/s')}</section>
  <section class="honcho">${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
  ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section></aside>`;
