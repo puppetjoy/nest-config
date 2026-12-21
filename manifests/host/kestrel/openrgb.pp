@@ -67,6 +67,28 @@ class nest::host::kestrel::openrgb {
     content => "[Service]\nLogFilterPatterns=~^Airgoo: sent 7 x 1024 bytes$\n",
   }
 
+  file { '/var/lib/plumage':
+    ensure => directory,
+    owner  => $nest::user,
+    mode   => '0755',
+  }
+
+  file { '/usr/local/lib/plumage':
+    ensure  => directory,
+    owner   => 'root',
+    group   => 'root',
+    mode    => '0755',
+    recurse => true,
+    purge   => true,
+    source  => 'puppet:///modules/nest/host/kestrel/openrgb/plumage',
+  }
+
+  file { '/usr/local/bin/plumage':
+    ensure  => link,
+    target  => '/usr/local/lib/plumage/plumage.py',
+    require => File['/usr/local/lib/plumage'],
+  }
+
   file { '/usr/local/bin/frozen-core':
     ensure => file,
     mode   => '0755',
@@ -75,7 +97,7 @@ class nest::host::kestrel::openrgb {
 
   systemd::manage_unit { 'frozen-core.service':
     unit_entry    => {
-      'Description' => 'Frozen Core lighting for Kestrel',
+      'Description' => 'Plumage lighting for Kestrel',
       'After'       => 'openrgb-airgoo.service',
       'PartOf'      => 'openrgb-airgoo.service',
     },
@@ -102,6 +124,8 @@ class nest::host::kestrel::openrgb {
       Systemd::Manage_unit['frozen-core.service'],
       File['/usr/local/bin/airgoo'],
       File['/usr/local/bin/frozen-core'],
+      File['/usr/local/lib/plumage'],
+      File['/var/lib/plumage'],
     ],
   }
 }
