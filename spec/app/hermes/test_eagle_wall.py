@@ -35,7 +35,31 @@ class Tokens(unittest.TestCase):
         self.assertEqual(len(wall.token_samples(row['samples'], 1320, [1, 1])), 1)
         self.assertEqual(len(wall.token_samples(row['samples'], 1440, [1500, 1])), 1)
         agents['stale'] = True
-        self.assertEqual(wall.account(dict(time=1320, agents=agents, inference={}), ledger), ledger)
+        updated = wall.account(dict(time=1320, agents=agents, inference={}), ledger)
+        self.assertEqual(updated['star'][:-1], ledger['star'])
+        self.assertTrue(row['dayGap'])
+        self.assertIsNone(row['day'])
+
+    def test_jitter_upgrade_and_gap_expiry(self):
+        samples = [[n, n, 0] for n in range(0, 961, 120)]
+        self.assertEqual(wall.token_samples(samples, 1079, [980, 3]), [[960, 960, 0], [1079, 980, 3]])
+        ledger = {}
+        local = {}
+
+        def tick(now, activity):
+            local.update(time=now, activity=activity)
+            ledger.update(wall.account(dict(time=now, agents={}, inference=local), ledger))
+
+        tick(121, [121, 2, 3])
+        self.assertEqual(local['day'], [121, 2, 3])
+        self.assertFalse(local['dayGap'])
+        tick(361, None)
+        for n in range(1, 721):
+            tick(361 + n * 120, [120, 1, 2])
+            self.assertEqual(local['dayGap'], n < 720)
+            if n < 720:
+                self.assertIsNone(local['day'])
+        self.assertEqual(local['day'], [86400, 720, 1440])
 
     @patch.object(wall.digest, 'fetch_bytes')
     def test_local_continuity(self, fetch):
@@ -49,6 +73,7 @@ class Tokens(unittest.TestCase):
             return wall.inference({'inference': dict(old, **changes)}, 120)['activity']
 
         self.assertEqual(activity(), [120, 5, 3])
+        self.assertIsNone(activity(time=-120))
         self.assertIsNone(activity(model='B'))
         self.assertIsNone(activity(seconds=[11, 2]))
         self.assertIsNone(activity(totals=[5, 20]))
