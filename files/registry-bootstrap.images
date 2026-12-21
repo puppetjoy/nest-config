@@ -4,6 +4,7 @@ docker.io/cesanta/docker_auth@sha256:98e0307e0d2dcbafe10098814a97d248143b78ca478
 registry.eyrie/nest/stage1/server:latest amd64 arm/v6 arm/v7 arm64 riscv64
 registry.eyrie/nest/stage1/server@sha256:7b2313387f960d0639783ba76a70c582688ee876f2f6abdf23002f889ac312e6 amd64
 registry.eyrie/nest/config/main:latest amd64 arm64 riscv64
+registry.eyrie/nest/config/main@sha256:ee61a39d70ae566d7b61c805c1e4291d1426e8a7c4e46d572a66e459200ddc4e amd64 arm64 riscv64
 registry.eyrie/nest/config/main@sha256:0f015e0bf07523c1a2cbab60f25e5c5569bd4721b7871115e534603e1f62c8d1 amd64 arm64 riscv64
 registry.eyrie/nest/forks/gitlab-workhorse:v19.7.0 amd64 arm64
 registry.eyrie/nest/forks/gitlab:19.7.0-ce.0 amd64 arm64
