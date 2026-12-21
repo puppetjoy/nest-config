@@ -1,0 +1,64 @@
+# Only the Airgoo USB interface is available to the lighting service.
+class nest::host::kestrel::openrgb {
+  nest::lib::package { 'app-misc/openrgb-airgoo': }
+
+  group { 'airgoo':
+    ensure => present,
+    system => true,
+  }
+
+  file { '/etc/udev/rules.d/60-openrgb.rules':
+    ensure  => file,
+    mode    => '0644',
+    source  => 'puppet:///modules/nest/host/kestrel/openrgb/60-openrgb.rules',
+    require => Group['airgoo'],
+    notify  => Exec['reload-airgoo-rule'],
+  }
+
+  exec { 'reload-airgoo-rule':
+    command     => '/usr/sbin/udevadm control --reload-rules',
+    refreshonly => true,
+    notify      => Exec['trigger-airgoo-rule'],
+  }
+
+  exec { 'trigger-airgoo-rule':
+    command     => '/usr/sbin/udevadm trigger --action=change --subsystem-match=usb --attr-match=idVendor=2486 --attr-match=idProduct=3f16 --settle',
+    refreshonly => true,
+  }
+
+  file { '/usr/local/bin/airgoo':
+    ensure => file,
+    mode   => '0755',
+    source => 'puppet:///modules/nest/host/kestrel/openrgb/airgoo.py',
+  }
+
+  systemd::manage_unit { 'openrgb-airgoo.service':
+    unit_entry    => {
+      'Description' => 'Airgoo lighting via local OpenRGB SDK',
+      'After'       => 'dev-airgoo.device',
+      'BindsTo'     => 'dev-airgoo.device',
+    },
+    service_entry => {
+      'DynamicUser'         => true,
+      'SupplementaryGroups' => 'airgoo',
+      'RuntimeDirectory'    => 'openrgb-airgoo',
+      'Environment'         => 'HOME=/run/openrgb-airgoo',
+      'ExecStart'           => '/usr/bin/openrgb --config /run/openrgb-airgoo --noautoconnect --server --server-host 127.0.0.1 --server-port 6742',
+      'DevicePolicy'        => 'closed',
+      'DeviceAllow'         => '/dev/airgoo rw',
+      'NoNewPrivileges'     => true,
+      'ProtectSystem'       => 'strict',
+      'ProtectHome'         => true,
+      'PrivateTmp'          => true,
+      'Restart'             => 'on-failure',
+      'RestartSec'          => '5s',
+    },
+    require       => [Nest::Lib::Package['app-misc/openrgb-airgoo'], Exec['trigger-airgoo-rule']],
+  }
+
+  # Udev also requests this service when the device appears at boot.
+  service { 'openrgb-airgoo.service':
+    ensure    => running,
+    subscribe => Systemd::Manage_unit['openrgb-airgoo.service'],
+  }
+}
