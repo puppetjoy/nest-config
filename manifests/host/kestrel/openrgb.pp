@@ -44,7 +44,6 @@ class nest::host::kestrel::openrgb {
       'RuntimeDirectory'    => 'openrgb-airgoo',
       'Environment'         => 'HOME=/run/openrgb-airgoo',
       'ExecStart'           => '/usr/bin/openrgb --config /run/openrgb-airgoo --noautoconnect --server --server-host 127.0.0.1 --server-port 6742',
-      'LogFilterPatterns'   => '~^Airgoo: sent 7 x 1024 bytes$',
       'DevicePolicy'        => 'closed',
       'DeviceAllow'         => '/dev/airgoo rw',
       'NoNewPrivileges'     => true,
@@ -61,6 +60,11 @@ class nest::host::kestrel::openrgb {
   service { 'openrgb-airgoo.service':
     ensure    => running,
     subscribe => Systemd::Manage_unit['openrgb-airgoo.service'],
+  }
+
+  systemd::dropin_file { 'airgoo-frame-log.conf':
+    unit    => 'openrgb-airgoo.service',
+    content => "[Service]\nLogFilterPatterns=~^Airgoo: sent 7 x 1024 bytes$\n",
   }
 
   file { '/usr/local/bin/frozen-core':
