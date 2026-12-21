@@ -152,8 +152,8 @@ no response bodies. NetworkPolicy admits it only to the public listener, never
 ops or trusted TEST port 8002. This does not test paid membership, mail, a real
 browser, external TLS, tile coverage, worker throughput or upstream WMATA health.
 
-`PrometheusRule test/joyride-test`, selected by existing kube-prometheus-stack
-instances, warns when monitor success is absent/stale or backup has no success
+`PrometheusRule monitoring/joyride-test`, evaluated by the production
+Prometheus even when TEST monitoring is paused, warns when monitor success is absent/stale or backup has no success
 within four hours. A Job is successful only after every probe/publication check
 passes. Verify the rules are loaded/evaluated in live Prometheus, not merely
 that Kubernetes accepted them. Existing Alertmanager routing owns notification

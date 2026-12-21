@@ -176,31 +176,3 @@ resources:
                     memory: 32Mi
                   limits:
                     memory: 64Mi
-  alert_rules:
-    apiVersion: monitoring.coreos.com/v1
-    kind: PrometheusRule
-    metadata:
-      name: joyride-test
-      namespace: test
-      labels:
-        release: kube-prometheus-stack
-    spec:
-      groups:
-      - name: joyride-test
-        rules:
-        - alert: JoyrideTestApplicationProbeStale
-          expr: time() - kube_cronjob_status_last_successful_time{namespace="test",cronjob="joyride-test-monitor"} > 360 or absent(kube_cronjob_status_last_successful_time{namespace="test",cronjob="joyride-test-monitor"})
-          for: 2m
-          labels:
-            severity: warning
-          annotations:
-            summary: Joyride TEST application probes have no recent success
-            description: Check the private TEST monitor Job. Readiness, session, basemap and homepage must all pass; never print member data or credentials.
-        - alert: JoyrideTestBackupStale
-          expr: time() - kube_cronjob_status_last_successful_time{namespace="test",cronjob="joyride-test-backup"} > 14400 or absent(kube_cronjob_status_last_successful_time{namespace="test",cronjob="joyride-test-backup"})
-          for: 15m
-          labels:
-            severity: warning
-          annotations:
-            summary: Joyride TEST has no verified recent backup generation
-            description: Inspect the backup Job and completion receipt before attempting a restore. Never use an archive without matching completion metadata.

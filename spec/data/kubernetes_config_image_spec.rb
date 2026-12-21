@@ -6,7 +6,7 @@ RSpec.describe 'Kubernetes config image references' do
   let(:test_yaml) { File.read(File.join(repo_root, 'data/kubernetes/test.yaml')) }
   let(:hermes_webapp_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/hermes-webapp.yaml')) }
   let(:honcho_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/honcho.yaml')) }
-  let(:monitoring_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/kube-prometheus-stack.yaml')) }
+  let(:monitoring_yaml) { File.read(File.join(repo_root, 'data/kubernetes/service/kube-prometheus-stack/monitoring.yaml')) }
   let(:monitoring_values) { YAML.safe_load(monitoring_yaml, aliases: true).fetch('values').fetch('kube-state-metrics') }
   let(:registry_yaml) { File.read(File.join(repo_root, 'data/kubernetes/app/registry.yaml')) }
   let(:ci_yaml) { File.read(File.join(repo_root, '.gitlab-ci.yml')) }
