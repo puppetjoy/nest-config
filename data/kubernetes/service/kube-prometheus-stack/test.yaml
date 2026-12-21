@@ -1,14 +1,85 @@
-values:
-  # Let test instance manage CRD upgrades
-  crds:
-    upgradeJob:
-      enabled: true
-      forceConflicts: true
+resources:
+  discovery_role:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-prometheus-stack-test-prometheus, namespace: test}
+    rules:
+    - apiGroups: ['']
+      resources: [services, endpoints, pods]
+      verbs: [get, list, watch]
+    - apiGroups: [discovery.k8s.io]
+      resources: [endpointslices]
+      verbs: [get, list, watch]
+    - apiGroups: [networking.k8s.io]
+      resources: [ingresses]
+      verbs: [get, list, watch]
+  discovery_binding:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-prometheus-stack-test-prometheus, namespace: test}
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kube-prometheus-stack-test-prometheus}
+    subjects:
+    - {kind: ServiceAccount, name: kube-prometheus-stack-test-prometheus, namespace: test}
 
-  # Production owns the cluster-wide scrape definitions and rules. Both
-  # Prometheus instances discover ServiceMonitors and PrometheusRules across
-  # namespaces, so rendering a second set here duplicates every cluster target
-  # and alert series.
+values:
+  global:
+    rbac:
+      create: false
+  # Monitoring owns operator, admission, CRDs and cluster-wide discovery.
+  prometheusOperator:
+    enabled: false
+    admissionWebhooks:
+      enabled: false
+  crds:
+    enabled: false
+  grafana:
+    rbac:
+      namespaced: true
+    sidecar:
+      dashboards:
+        searchNamespace: test
+      datasources:
+        searchNamespace: test
+    replicas: 0
+  kube-state-metrics:
+    replicas: 0
+    namespaces: [test]
+    rbac:
+      useClusterRole: false
+    collectors:
+      - configmaps
+      - cronjobs
+      - daemonsets
+      - deployments
+      - endpoints
+      - horizontalpodautoscalers
+      - ingresses
+      - jobs
+      - leases
+      - limitranges
+      - networkpolicies
+      - persistentvolumeclaims
+      - pods
+      - poddisruptionbudgets
+      - replicasets
+      - replicationcontrollers
+      - resourcequotas
+      - services
+      - statefulsets
+  prometheus:
+    prometheusSpec:
+      paused: true
+      ignoreNamespaceSelectors: true
+      ruleNamespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: test}
+      serviceMonitorNamespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: test}
+      podMonitorNamespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: test}
+      probeNamespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: test}
+      scrapeConfigNamespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: test}
   defaultRules:
     create: false
   coreDns:

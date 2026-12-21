@@ -41,8 +41,32 @@ must enforce this at publication, not through a shared directory sweeper.
 `nest::kubernetes::deploy_monitoring` installs the Falcon reader, PodMonitor,
 PrometheusRule and standalone backup-only Alertmanager. Bump the versioned
 route ConfigMap name and its Pod reference together when changing routing.
-The replica uses ephemeral deduplication state, so a replacement can repeat
-an open notification. Allocation runs independently, hourly after each walk.
+Keep one `backup-notifier` replica with `Recreate` and clustering disabled.
+`monitoring/backup-notifier-state` holds its notification log and silences on
+Falcon (`data-crypt`, RWO, mounted at `/state`). Helm keeps this claim on
+removal; deleting the PVC can destroy the underlying data. A fresh or stale
+log can repeat notifications. Allocation runs independently, hourly after each walk.
+
+The `monitoring` release owns the shared Operator and admission webhooks.
+Only matching Prometheus instances in `monitoring` and `test` are in scope;
+Alertmanager and Thanos Ruler instances are confined to `monitoring`.
+Maintain CRDs from the monitoring chart before version upgrades, never via
+TEST hooks. TEST stays paused with Grafana and kube-state-metrics at zero.
+Do not start a second operator or sender to recover TEST. Production discovers
+monitor objects in `monitoring` and rules there and in `joyride`. It evaluates
+both Joyride environments using cluster metrics even with TEST parked.
+
+For recovery, check the claim UID, PV, Falcon placement and mount before
+starting the singleton. If restoring state, first stop the sender, preserve
+its existing data and restore the matching `nflog` and `silences` together
+with UID/GID 65534 on that volume. Do not copy a running writer's files.
+Verify `/-/ready`, `/api/v2/silences`, the active alerts, a single ready
+Service endpoint and one discovered Alertmanager in Prometheus. Check the
+last successful configuration reload, delivery counters and the evaluation
+health of `backup-health`, `joyride` and `joyride-test` before and after
+replacement. If the volume is unavailable, inspect firing alerts directly;
+recreating an empty claim loses suppression state and is not a restore.
+
 No other alert family goes
 to the Nest administrator. Check `nest_backup_scan_seconds`, `nest_backup_state`
 and the Alertmanager notification error counter before relying on a green view.
