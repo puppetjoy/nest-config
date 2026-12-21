@@ -112,7 +112,7 @@ class nest::base::network {
         true    => $probe,
         default => "/bin/sh -ec '${probe} && exec ${binary} --timeout=600'",
       }
-      $wired_content = @(WAIT)
+      $wired_content = @("WAIT")
         [Service]
         TimeoutStartSec=600
         ExecStart=
