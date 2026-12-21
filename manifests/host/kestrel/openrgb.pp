@@ -44,6 +44,7 @@ class nest::host::kestrel::openrgb {
       'RuntimeDirectory'    => 'openrgb-airgoo',
       'Environment'         => 'HOME=/run/openrgb-airgoo',
       'ExecStart'           => '/usr/bin/openrgb --config /run/openrgb-airgoo --noautoconnect --server --server-host 127.0.0.1 --server-port 6742',
+      'LogFilterPatterns'   => '~^Airgoo: sent 7 x 1024 bytes$',
       'DevicePolicy'        => 'closed',
       'DeviceAllow'         => '/dev/airgoo rw',
       'NoNewPrivileges'     => true,
@@ -60,5 +61,43 @@ class nest::host::kestrel::openrgb {
   service { 'openrgb-airgoo.service':
     ensure    => running,
     subscribe => Systemd::Manage_unit['openrgb-airgoo.service'],
+  }
+
+  file { '/usr/local/bin/frozen-core':
+    ensure => file,
+    mode   => '0755',
+    source => 'puppet:///modules/nest/host/kestrel/openrgb/frozen-core.py',
+  }
+
+  systemd::manage_unit { 'frozen-core.service':
+    unit_entry    => {
+      'Description' => 'Frozen Core lighting for Kestrel',
+      'After'       => 'openrgb-airgoo.service',
+      'PartOf'      => 'openrgb-airgoo.service',
+    },
+    service_entry => {
+      'DynamicUser'     => true,
+      'ExecStart'       => '/usr/bin/python3 -I -u /usr/local/bin/frozen-core',
+      'PrivateDevices'  => true,
+      'ProtectHome'     => true,
+      'ProtectSystem'   => 'strict',
+      'NoNewPrivileges' => true,
+      'Restart'         => 'on-failure',
+      'RestartSec'      => '5s',
+    },
+    install_entry => {
+      'WantedBy' => 'openrgb-airgoo.service',
+    },
+  }
+
+  service { 'frozen-core.service':
+    ensure    => running,
+    enable    => true,
+    require   => Service['openrgb-airgoo.service'],
+    subscribe => [
+      Systemd::Manage_unit['frozen-core.service'],
+      File['/usr/local/bin/airgoo'],
+      File['/usr/local/bin/frozen-core'],
+    ],
   }
 }
