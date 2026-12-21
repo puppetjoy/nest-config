@@ -68,7 +68,7 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 .local .trends small{flex-direction:column;gap:3px}
 .roster .periods span{text-transform:none;font-size:20px;grid-column:span 2;text-align:center;color:#d3dfed}
 .roster .periods span:first-child{grid-column:4/6}
-.roster .row>:nth-child(6),.roster .periods span{border-left:1px solid #43546b}
+.roster .row:not(.periods)>:nth-child(5){padding-right:18px}
 .roster .row>:nth-child(n+6){color:#8beac7}
 .agents .local .row{grid-template-columns:43% 57%}
 .agents h2,.builds h2{height:60px}.agents h2 small,.builds h2 small{color:var(--accent);font-size:20px}
@@ -345,29 +345,29 @@ function weeklyLimit(left,seconds){
   <div aria-hidden="true"><div style="width:${left}%"></div></div></div>`;
 }
 const tokens=x=>Number.isFinite(x)&&x>=1e6?x.toLocaleString('en-US',{notation:'compact',maximumSignificantDigits:4}):number(x);
-const interval=s=>`${Math.floor(s/60)}m${s%60?' '+s%60+'s':''}`;
+// Allow timer jitter, but never label a short manual tick or a missed cycle as two minutes.
+const recentPair=pair=>pair?.[0]>=90&&pair[0]<=150?pair:[];
+function dayLabel(rows,expired){
+ const status=expired?'stale':rows.some(r=>r.day?.[0]<86400)?'partial':rows.some(r=>r.dayGap)?'gap':
+  !rows.length||rows.some(r=>!r.day)?'collecting':'';
+ return 'Last 24 h'+(status?' · '+status:'');
+}
 function agents(stale){
  const {agents:a={},limits:l={},memory:m={},inference:f={}}=data;
  const roster=Object.entries(a.rows||{}).sort(([x],[y])=>alphabet(x,y));
  const expired=stale||a.stale||!recent(a.time,420);
- // All rows end at a.time. Suppress shorter histories after a missed read
- // or reset rather than comparing them with the common measured period.
- const seconds=Math.max(0,...roster.map(([,r])=>r.usage?.[0]||0));
- const partial=roster.some(([,r])=>r.usage?.[0]!==seconds);
- const period=expired?'Unavailable':!seconds?'Collecting':
-  `${interval(seconds)}${seconds<810?' · warming':partial?' · partial':''}`;
- const incomplete=roster.some(([,r])=>r.day?.[0]!==86400);
+ const period='Last 2 min'+(expired?' · stale':roster.some(([,r])=>!recentPair(r.usage).length)?' · gap':'');
  const rows=roster.map(([name,r])=>{
   const state=expired?'Unknown':r.state||'Unknown';
   const count=state==='Active'&&Number.isInteger(r.runs)&&r.runs>1?` ×${r.runs}`:'';
-  const [,input,output]=!expired&&seconds&&r.usage?.[0]===seconds?r.usage:[];
+  const [,input,output]=expired?[]:recentPair(r.usage);
   const [,dayIn,dayOut]=expired?[]:r.day||[];
   return row([bold(name[0].toUpperCase()+name.slice(1)),`<span class="${color(state)}">${esc(state)}${count}</span>`,cell(modelName(r.model)),
-   cell(tokens(input)),cell(tokens(output)),cell(tokens(dayIn)),cell(tokens(dayOut))]);
+   cell(tokens(input)),cell(tokens(output)),cell(!expired&&r.dayGap?'Gap':tokens(dayIn)),cell(tokens(dayOut))]);
  }).join('');
  const localExpired=stale||f.stale||!recent(f.time,420);
- const [duration,prefill,generated]=localExpired?[]:f.activity||[];
- const [coverage,dayIn,dayOut]=localExpired?[]:f.day||[];
+ const [duration,prefill,generated]=localExpired?[]:recentPair(f.activity);
+ const [,dayIn,dayOut]=localExpired?[]:f.day||[];
  const pair=(k,v)=>row([bold(k),cell(v)]);
  const limitsStale=stale||l.stale||!recent(l.time,420);
  const windows=(l.windows||[]).filter(Array.isArray).map(([label,used,t])=>{
@@ -383,15 +383,15 @@ function agents(stale){
  }).join('');
  const expiry=l.expiry?new Date(l.expiry*1000).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' '+clock(l.expiry):'unknown';
  return `<aside><section class="roster">${title('Hermes · Tokens',`${version('Hermes',stale)} · ${source(a)}`)}
- <div class="row legend periods"><span>${period}</span><span>24 h${expired?' · stale':incomplete?' · partial':''}</span></div>
+ <div class="row legend periods"><span>${period}</span><span>${dayLabel(Object.values(a.rows||{}),expired)}</span></div>
  ${head('Agent','Status','Model','Input','Output','Input','Output')}${rows}
  ${trends(a,['Input','Output'],'tokens/min')}</section>
  <section class="codex">${title('Codex',source(l))}${windows||pair('Quota unavailable','—')}
  ${pair('Banked resets',limitsStale||l.banked==null?'Unknown':l.banked+' available'+(l.banked?' · Next expiry '+expiry:''))}</section></aside>
  <aside><section class="local">${title('Local LLM',source(f))}${pair(modelName(f.model)||'Model unavailable',`${f.busy??'—'} busy · ${f.queued??'—'} queued`)}
  ${pair('Prompt prefill',number(f.prompt)+' tokens/s')}${pair('Generation',number(f.generation)+' tokens/s')}
- ${pair('Tokens · '+(localExpired?'stale':duration?interval(duration):'collecting'),tokens(prefill)+' in · '+tokens(generated)+' out')}
- ${pair('24 h'+(localExpired?' · stale':coverage===86400?'':' · partial'),tokens(dayIn)+' in · '+tokens(dayOut)+' out')}
+ ${pair('Last 2 min'+(localExpired?' · stale':duration?'':' · gap'),tokens(prefill)+' in · '+tokens(generated)+' out')}
+ ${pair(dayLabel([f],localExpired),tokens(dayIn)+' in · '+tokens(dayOut)+' out')}
  ${trends(f,['Prefill','Generation'],'tokens/s')}</section>
  <section class="honcho">${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
  ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section></aside>`;

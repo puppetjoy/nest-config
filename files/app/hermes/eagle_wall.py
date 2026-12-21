@@ -494,24 +494,29 @@ def account(snapshot, ledger):
                 activity = local.get('activity')
             elif len(samples := row.get('samples', [])) >= 2:
                 activity = [a - b for a, b in zip(samples[-1], samples[-2])]
-        updated[name], row['day'] = daily(ledger.get(name, []), now, activity)
+        points, day = daily(ledger.get(name, []), now, activity)
+        # Retain the end of an unobserved interval until it rolls out, even
+        # after the last good point before the break has expired.
+        if points and points[-1][0] < now:
+            points.append([now, 0, 0, 0])
+        gap = any(not point[1] for point in points) or any(
+            prev[0] != curr[0] - curr[1] for prev, curr in zip(points, points[1:]))
+        updated[name] = points
+        row['dayGap'] = gap
+        row['day'] = None if gap else day
     return updated
 
 
 def token_samples(samples, now, totals):
-    # The facade subtracts the first observation from the last. Keep the
-    # boundary nearest 15 minutes (two-minute cadence), never interpolate.
+    # Keep only the last observed pair, including on upgrade from a longer series.
     if None in totals:
         return []
     current = [now, *totals]
-    result = [current]
-    for point in reversed(samples):
-        if not 0 < result[0][0] - point[0] <= 180 or any(a > b for a, b in zip(point[1:], result[0][1:])):
-            break  # Missing tick or counter reset: start a new contiguous window.
-        if abs(now - point[0] - 900) >= abs(now - result[0][0] - 900):
-            break
-        result.insert(0, point)
-    return result
+    if samples:
+        last = samples[-1]
+        if 0 < now - last[0] <= 180 and all(a <= b for a, b in zip(last[1:], totals)):
+            return [last, current]
+    return [current]
 
 
 def roster(previous, now):
@@ -581,13 +586,13 @@ def inference(previous, now):
     activity = None
     seconds = [values['prompt_seconds_total'], values['tokens_predicted_seconds_total']]
     if (old.get('model') == model and old.get('totals') and not old.get('stale')
-            and 0 < now - old['time'] < 420 and old.get('seconds')
+            and 0 < now - old['time'] <= 180 and old.get('seconds')
             and all(a >= b for a, b in zip(seconds, old['seconds']))):
         deltas = [a - b for a, b in zip(totals, old['totals'])]
         if min(deltas) >= 0:
             activity = [now - old['time'], *deltas]
     speeds = None
-    if activity and activity[0] <= 180:
+    if activity:
         speeds = [n / (a - b) if a > b and n > 0 else None
                   for n, a, b in zip(activity[1:], seconds, old['seconds'])]
     trend = history(old if old.get('model') == model else {}, 'trend', now, speeds)
