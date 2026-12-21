@@ -91,8 +91,20 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 .builds .row{height:39px;font-size:20px;padding:0 6px;grid-template-columns:27% 30% 20% 14% 9%}
 .builds .row>*{overflow:hidden;text-overflow:ellipsis;padding-right:4px}
 .runners .row{grid-template-columns:12% 10% 8% 10% 10% 50%}
-.pipelines .row{height:22.8px;font-size:18px;grid-template-columns:48% 18% 18% 16%}
-.builds .legend{font-size:16px;letter-spacing:.4px}.pipelines footer{font-size:17px}
+.builds .legend{font-size:16px;letter-spacing:.4px}
+.pipeline-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.pipeline-line{display:grid;grid-template-columns:minmax(0,1fr) 36px 36px;align-items:center;height:var(--pitch);font-size:min(21px,calc(var(--pitch)*.76));line-height:1.1}
+.pipeline-line+.pipeline-line{border-top:1px solid #243446}
+.pipeline-line.legend{height:32px}.pipeline-line.legend span{text-align:center}
+.pipeline-name{white-space:nowrap;transform-origin:left center;margin-right:6px;font-weight:600}
+.pipeline-line svg{justify-self:center;width:min(24px,calc(var(--pitch)*.86));height:auto;stroke-linecap:round}
+.pipeline-spin{animation:pipeline-turn 1.3s linear infinite}
+@keyframes pipeline-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.pipeline-spin{animation:none}}
+.pipelines h3{margin:10px 0 0;height:36px;border-top:1px solid #415367;color:#c0cfe0;font-size:18px;line-height:36px}
+.pipeline-history{color:#afc1d6;font-size:min(18px,calc(var(--pitch)*.64))}
+.pipeline-history .pipeline-line{grid-template-columns:minmax(0,1fr) auto;height:calc(var(--pitch)*.8);font-size:inherit}
+.pipeline-history .pipeline-name{font-weight:500}
 .empty{color:#b5c5da;text-align:center;margin:45px auto}
 </style>
 <main><div id="story" aria-hidden="true"></div><header><h1></h1><small id="stamp" class="warn" hidden></small><time></time></header><div id="pages"></div></main>
@@ -396,11 +408,40 @@ function agents(stale){
  <section class="honcho">${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
  ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section></aside>`;
 }
+const pipelineMarks={
+ SUCCESS:'<circle cx="12" cy="12" r="5" fill="#58bca9"/>',
+ FAILED:'<path d="M5 5L19 19M19 5L5 19" stroke="#ff788d" stroke-width="4.5"/>',
+ RUNNING:'<path d="M12 4a8 8 0 1 1-8 8" stroke="#68deff" stroke-width="3.5"/>',
+ PENDING:'<circle cx="12" cy="12" r="6" fill="#ffbe55"/>',
+ SKIPPED:'<circle cx="12" cy="12" r="6" stroke="#93a7bd" stroke-width="2"/>',
+ CANCELED:'<path d="M12 5a7 7 0 1 0 .01 0M7 17L17 7" stroke="#aabacf" stroke-width="2"/>',
+ ABSENT:'<circle cx="12" cy="12" r="2.5" fill="#596d83"/>',
+ UNKNOWN:'<path d="M7 8c0-7 11-7 10 0 0 3-5 3-5 6M12 19v.1" stroke="#c5acff" stroke-width="3"/>',
+};
+function pipelineMark(value,scope){
+ const state=value==null?'ABSENT':value[0]||'UNKNOWN';
+ const key=['CREATED','PREPARING','WAITING_FOR_RESOURCE','SCHEDULED'].includes(state)?'PENDING':state;
+ const label=scope+': '+(state==='ABSENT'?'No pipeline':esc(state).replaceAll('"','&quot;').replaceAll('_',' ').toLowerCase());
+ return `<svg viewBox="0 0 24 24" fill="none" role="img" aria-label="${label}" class="${key==='RUNNING'?'pipeline-spin':''}"><title>${label}</title>${Object.hasOwn(pipelineMarks,key)?pipelineMarks[key]:pipelineMarks.UNKNOWN}</svg>`;
+}
+function pipelines(projects,partial,freshness){
+ const history=projects.filter(p=>recent(p.failures?.[1],604800)).sort((a,b)=>b.failures[1]-a.failures[1]);
+ const half=items=>Math.ceil(items.length/2);
+ // Share the space below the headings, reserving five history rows to avoid layout shifts.
+ const pitch=Math.min(35,780/(half(projects)+.8*Math.max(5,half(history))));
+ const columns=(items,header,line)=>[items.slice(0,half(items)),items.slice(half(items))]
+  .map(group=>`<div>${header}${group.map(p=>`<div class="pipeline-line">${line(p)}</div>`).join('')}</div>`).join('');
+ const header='<div class="pipeline-line legend">Project<span aria-label="Default branch">D</span><span aria-label="Latest merge request">MR</span></div>';
+ const roster=columns(projects,header,p=>`<span class="pipeline-name${p.main?.[0]==='FAILED'?' bad':''}">${esc(p.name)}</span>${pipelineMark(p.main,'Default')}${pipelineMark(p.mr,'Latest MR')}`);
+ const failures=columns(history,'',p=>`<span class="pipeline-name">${esc(p.name)}</span><span>${age(p.failures[1])}</span>`);
+ return `<section class="pipelines" style="--pitch:${pitch}px">${title('Pipelines',`${projects.length} projects${partial?' · Partial':''} · ${freshness}`)}
+ <div class="pipeline-grid">${roster}</div><h3>Recent failures · 7d</h3>
+ <div class="pipeline-grid pipeline-history">${history.length?failures:partial?'Coverage incomplete':'None'}</div></section>`;
+}
 function builds(stale){
  const {builds:b={},runners:r={}}=data;
  const runners=[...(r.rows||[])].sort((x,y)=>alphabet(x.host,y.host)||alphabet(x.arch||'',y.arch||'')||alphabet(x.role||'',y.role||''));
- const projects=(b.rows||[]).filter(p=>p.main||p.mr||p.jobs.length).sort((x,y)=>alphabet(x.name,y.name));
- const failed=p=>[p.main,p.mr].some(v=>v?.[0]==='FAILED');
+ const projects=[...(b.rows||[])].sort((x,y)=>alphabet(x.name,y.name));
  const active=j=>['RUNNING','PREPARING','PENDING','WAITING_FOR_RESOURCE'].includes(j.status);
  const rank=j=>j.status==='RUNNING'?0:active(j)?1:2;
  const jobs=projects.flatMap(p=>p.jobs.map(j=>({...j,repo:p.name})))
@@ -416,10 +457,6 @@ function builds(stale){
   return row([bold(j.repo+(j.mr?' · MR':'')),cell(j.name),cell(runner?runner.host+' · '+(runner.role||'—'):'—'),
    word(stuck?'Stuck':label(j.status)),cell(age(j.finished||j.since))],stuck?['Failed']:[label(j.status)]);
  }).join('');
- const status=v=>word(label(v?.[0]));
- const pipelineRows=projects.slice(0,36).map(p=>row([bold(p.name),status(p.main),status(p.mr),
-  cell(recent(p.failures?.[1],604800)?age(p.failures[1]):'—')],failed(p)?['Failed']:[])).join('');
- const overflow=projects.slice(36), alerts=overflow.filter(p=>failed(p)||p.jobs.some(active)||[p.main,p.mr].some(v=>active({status:v?.[0]})));
  const busy=runners.filter(x=>x.state==='Busy').length, online=runners.filter(x=>['Online','Busy'].includes(x.state)).length;
  const runnerRows=runners.slice(0,11).map(x=>{
   const matches=jobs.filter(j=>Number(j.runner)===x.id), j=matches[0];
@@ -431,8 +468,7 @@ function builds(stale){
  ${head('Project','Job','Runner','State','Age')}${jobRows||`<div class="empty">${partial?'Job coverage incomplete':'No active or recent public Nest jobs'}</div>`}</section>
  <section class="runners">${title('Runners',`${version('GitLab Runner',stale)} · ${busy} busy / ${online} online${extra(runners.length,11)} · ${source(r)}`)}
  ${head('Host','Arch','Role','State','Version','Public job · current or last seen')}${runnerRows}</section></aside>
- <section class="pipelines">${title('Pipelines',`${projects.length} projects${partial?' · Partial':''} · ${source(b)}`)}${head('Public Nest project','Default','Latest MR','Fail · 7d')}${pipelineRows}
- ${overflow.length?`<footer class="warn">+${overflow.length} more · ${alerts.length} active or failed: ${esc(alerts.slice(0,2).map(p=>p.name).join(', '))}</footer>`:''}</section>`;
+ ${pipelines(projects,partial,source(b))}`;
 }
 function render(){
  const stale=!recent(data.time,420)||!recent(received,90);
@@ -445,6 +481,10 @@ function render(){
  stamp.textContent=stamp.hidden?'':Number.isFinite(data.time)&&data.time>0&&data.time<=now()+30?
   `Data stale · ${age(data.time)} ago`:'Data unavailable';
  $('#pages').innerHTML=[nest,eyrie,agents,builds][selected](stale);
+ // Measure in unscaled wall coordinates; keep both status tracks fixed for long names.
+ for(const name of document.querySelectorAll('.pipeline-name')){
+  if(name.scrollWidth>name.clientWidth)name.style.transform=`scaleX(${name.clientWidth/name.scrollWidth})`;
+ }
 }
 async function refresh(){
  try{
