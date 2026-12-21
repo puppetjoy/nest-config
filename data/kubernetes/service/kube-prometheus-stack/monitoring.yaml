@@ -399,12 +399,24 @@ resources:
           expr: |
             max(nest_backup_unmanaged_schedules) > 0
               or max by (producer) (nest_backup_scheduled_interval_seconds != nest_backup_cadence_seconds)
-              or max by (producer) (nest_backup_deadline_seconds != nest_backup_runtime_budget_seconds)
+              or max by (producer) (nest_backup_deadline_seconds{producer!="default/gitlab-backup"} != nest_backup_runtime_budget_seconds)
+              or max by (producer) (nest_backup_deadline_seconds{producer="default/gitlab-backup"} != 21600)
           for: 15m
           labels: {severity: warning, route: nest-backup}
           annotations:
             summary: Backup schedules differ from monitored policy
             description: Compare CronJobs and ScheduledBackups with POLICY and read-only mounts.
+            dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
+            runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
+        - alert: NestBackupSlow
+          expr: |
+            max by (producer) (nest_backup_active_seconds{producer="default/gitlab-backup"} > nest_backup_runtime_budget_seconds)
+              and on (producer) (nest_backup:status{reason="healthy"} == 1)
+          for: 1m
+          labels: {severity: warning, route: nest-backup}
+          annotations:
+            summary: GitLab backup has been running for over two hours
+            description: Check upload progress. Kubernetes allows up to six hours for this job.
             dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
             runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupNotifierUnavailable

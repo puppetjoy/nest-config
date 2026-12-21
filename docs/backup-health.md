@@ -63,6 +63,12 @@ Restore drills remain necessary.
 | media/media | 24h | 120m | media config tar.zst |
 | default and test/gitlab-cnpg | 24h | 180m | owned completed Backup plus Barman recovery window |
 
+GitLab's `default/gitlab-backup` has a six-hour Kubernetes deadline to
+allow slow uploads. Its normal runtime budget is still two hours. The
+wall warns when a run exceeds that budget; `NestBackupSlow` fires after
+one minute over budget. The existing blocked check still applies after
+another 15 minutes from the budget boundary.
+
 Allow 15 minutes for scheduling and observation, plus local clock changes.
 Only the deliberately suspended, hibernated TEST GitLab mirror is exempt,
 until the review date in `files/backup-health.py`. Renew only after checking

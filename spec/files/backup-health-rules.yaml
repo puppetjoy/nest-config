@@ -4,6 +4,30 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      - series: 'nest_backup_state{namespace="monitoring",producer="default/gitlab-backup",reason="healthy"}'
+        values: '1x40'
+      - series: 'nest_backup_deadline_seconds{producer="default/gitlab-backup"}'
+        values: '21600x20 7200x19'
+      - series: 'nest_backup_runtime_budget_seconds{producer="default/gitlab-backup"}'
+        values: '7200x40'
+      - series: 'nest_backup_active_seconds{producer="default/gitlab-backup"}'
+        values: '7200x16 7201x3 0x19'
+    promql_expr_test:
+      - expr: ALERTS{producer="default/gitlab-backup",alertname=~"NestBackupInventoryDrift|NestBackupSlow"}
+        eval_time: 16m
+        exp_samples: []
+      - expr: ALERTS{producer="default/gitlab-backup",alertname="NestBackupSlow",alertstate="firing"}
+        eval_time: 19m
+        exp_samples:
+          - labels: 'ALERTS{producer="default/gitlab-backup",alertname="NestBackupSlow",alertstate="firing",severity="warning",route="nest-backup"}'
+            value: 1
+      - expr: ALERTS{producer="default/gitlab-backup",alertname="NestBackupInventoryDrift",alertstate="firing"}
+        eval_time: 38m
+        exp_samples:
+          - labels: 'ALERTS{producer="default/gitlab-backup",alertname="NestBackupInventoryDrift",alertstate="firing",severity="warning",route="nest-backup"}'
+            value: 1
+  - interval: 1m
+    input_series:
       - series: 'nest_backup_state{namespace="monitoring",producer="fixture",reason="healthy"}'
         values: '1x30'
       - series: 'nest_backup_success_seconds{namespace="monitoring",producer="fixture"}'
