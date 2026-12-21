@@ -77,9 +77,6 @@ patches:
         kind: ObjectStore
         name: gitlab-cnpg-backups
       patch:
-        # Retain the recovery chain until replacement backups are proven.
-        - op: remove
-          path: /spec/retentionPolicy
         - op: replace
           path: /spec/configuration/endpointURL
           value: "%{nest::service::gitlab::cnpg_backups_bucket_config.BUCKET_HOST}"
