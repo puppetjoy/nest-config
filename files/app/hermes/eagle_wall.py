@@ -36,7 +36,7 @@ APPS = {
     'Contour': ' '.join(f'projectcontour/ingress{role}-{part}' for role in ('', '-compute', '-workstations') for part in ('contour', 'envoy')),
     'Flight Deck': 'ai/flight-deck',
     'GitLab': 'default/gitlab-webservice-default default/gitlab-gitaly default/gitlab-sidekiq-all-in-1-v2 default/gitlab-gitlab-shell default/gitlab-kas default/gitlab-valkey default/gitlab-registry',
-    'Honcho': 'ai/honcho-api ai/honcho-deriver ai/honcho-embeddings',
+    'Honcho': 'ai/honcho-api ai/honcho-deriver',
     'Joyride': 'joyride/joyride joyride/joyride-worker joyride/joyride-internal-web',
     'MariaDB': 'default/bitwarden-mariadb',
     'MetalLB': 'metallb-system/metallb-controller metallb-system/metallb-speaker',
@@ -702,6 +702,9 @@ def snapshot(previous):
     pg = attempt('CNPG', lambda: kube('cluster.postgresql.cnpg.io', 'honcho-cnpg', '-n', 'ai'), {})
     order = ['Failed', 'Down', 'Degraded', 'Unknown', 'Changing', 'Paused', 'Ready']
     apps = {name: min((health(objects.get(k)) for k in keys.split()), key=order.index) for name, keys in APPS.items()}
+    embeddings = attempt('BGE-M3', lambda: digest.fetch_json('http://172.22.4.3:18083/health', timeout=3), {})
+    if embeddings.get('ready') is not True and apps['Honcho'] == 'Ready':
+        apps['Honcho'] = 'Degraded'
     apps['PostgreSQL'] = next(({'True': 'Ready', 'False': 'Down'}.get(c['status'], 'Unknown')
                                for c in pg.get('status', {}).get('conditions', []) if c['type'] == 'Ready'), 'Unknown')
     api = attempt('API', lambda: stable(json.loads(command('kubectl', 'get', '--raw', '/version'))['gitVersion']))

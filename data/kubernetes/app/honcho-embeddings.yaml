@@ -5,20 +5,9 @@
 # broad multilingual support.  It is intentionally separate from llama-qwen:
 # the chat service currently returns 501 for /v1/embeddings and should not be
 # used for Honcho vectorization.
+# Keep the original model volume for manual rollback only.
 cache_size: 8Gi
 storage_class: owl-crypt
-image: registry.gitlab.joyfullee.me/nest/tools/llama.cpp@sha256:6f23177befcdc12430c2ffec95cf0f3a1a732f8f994a929618b00695b572de7d
-model_repo: ggml-org/bge-m3-Q8_0-GGUF
-model_file: bge-m3-q8_0.gguf
-model_path: /cache/models/bge-m3-q8_0.gguf
-model_url: https://huggingface.co/ggml-org/bge-m3-Q8_0-GGUF/resolve/main/bge-m3-q8_0.gguf
-embedding_dimensions: 1024
-max_input_tokens: 8192
-# Retain the live four-slot, 8192-token-per-slot server contract explicitly.
-ctx_size: 32768
-batch_size: 8192
-physical_batch_size: 8192
-parallel_requests: 4
 
 resources:
   backup: {}
@@ -38,116 +27,6 @@ resources:
         requests:
           storage: "%{lookup('cache_size')}"
       storageClassName: "%{lookup('storage_class')}"
-
-  deployment:
-    apiVersion: apps/v1
-    kind: Deployment
-    metadata:
-      name: "%{nest::kubernetes::service}"
-      namespace: "%{nest::kubernetes::namespace}"
-    spec:
-      replicas: 1
-      strategy:
-        type: Recreate
-      selector:
-        matchLabels:
-          app: "%{nest::kubernetes::service}"
-      template:
-        metadata:
-          labels:
-            app: "%{nest::kubernetes::service}"
-            component: embeddings
-        spec:
-          nodeSelector:
-            kubernetes.io/hostname: owl
-          tolerations:
-            - key: "node-role.kubernetes.io/compute"
-              operator: Exists
-              effect: NoSchedule
-          initContainers:
-            - name: fetch-model
-              image: docker.io/curlimages/curl:8.11.1
-              imagePullPolicy: IfNotPresent
-              securityContext:
-                runAsUser: 0
-                runAsGroup: 0
-              command:
-                - sh
-                - -ceu
-                - |-
-                  mkdir -p "$(dirname "%{lookup('model_path')}")"
-                  if [ ! -s "%{lookup('model_path')}" ]; then
-                    tmp="%{lookup('model_path')}.tmp"
-                    curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 \
-                      -o "$tmp" "%{lookup('model_url')}"
-                    mv "$tmp" "%{lookup('model_path')}"
-                  fi
-                  ls -lh "%{lookup('model_path')}"
-              volumeMounts:
-                - name: cache
-                  mountPath: /cache
-          containers:
-            - name: llama-embedding-server
-              image: "%{lookup('image')}"
-              imagePullPolicy: IfNotPresent
-              command: ['llama-server', '--host', '0.0.0.0', '--port', '8080']
-              args:
-                - --model
-                - "%{lookup('model_path')}"
-                - --embeddings
-                - --pooling
-                - cls
-                - --ctx-size
-                - "%{lookup('ctx_size')}"
-                - --batch-size
-                - "%{lookup('batch_size')}"
-                - --ubatch-size
-                - "%{lookup('physical_batch_size')}"
-                - --parallel
-                - "%{lookup('parallel_requests')}"
-              ports:
-                - name: http
-                  containerPort: 8080
-              resources:
-                requests:
-                  cpu: '2'
-                  memory: 4Gi
-                limits:
-                  cpu: '8'
-                  memory: 12Gi
-              env:
-                - name: HF_HOME
-                  value: /cache/huggingface
-                - name: LLAMA_ARG_MODEL_URL
-                  value: ''
-              volumeMounts:
-                - name: cache
-                  mountPath: /cache
-              startupProbe:
-                httpGet:
-                  path: /health
-                  port: 8080
-                periodSeconds: 10
-                failureThreshold: 180
-                timeoutSeconds: 2
-              readinessProbe:
-                httpGet:
-                  path: /health
-                  port: 8080
-                periodSeconds: 10
-                failureThreshold: 3
-                timeoutSeconds: 2
-              livenessProbe:
-                httpGet:
-                  path: /health
-                  port: 8080
-                periodSeconds: 30
-                failureThreshold: 3
-                timeoutSeconds: 2
-          volumes:
-            - name: cache
-              persistentVolumeClaim:
-                claimName: "%{nest::kubernetes::service}-cache"
 
   service:
     apiVersion: v1
