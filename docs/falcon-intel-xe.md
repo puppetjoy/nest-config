@@ -67,18 +67,16 @@ Keep control independent of Falcon, notify before the reset, quiesce guests,
 CI, backups, applications and storage writers through bounded supported paths,
 and verify successful flushing and completed installation/copy operations.
 
-Check Ceph quorum, PG state, replica/shard placement and `ceph osd ok-to-stop`
-for **all** Falcon OSDs together. A refusal must be understood and resolved in
-the maintenance preparation, not ignored because the host is Node Ready or
-because service interruption was authorized. In particular, a pool that loses
-availability needs all of its consumers quiesced and a proven clean storage
-stop; never lower `min_size`, disable durability or delete storage to pass a
-gate. A hung flush or unknown write state forbids the reset.
+Map Falcon-local OpenEBS volumes and ZFS exports to their consumers, including
+remote backup clients. Verify pool health and a clean storage stop. Node Ready
+alone does not establish that writers have flushed. A hung flush or unknown
+write state forbids the reset. Never weaken durability or delete storage to
+pass a gate.
 
 After return, require a changed boot ID, the selected BE/kernel and actual
 `0000:05:00.0/driver -> i915`, matching DRM render-device identity, firmware
 initialization and real host/browser/Plex accelerated workloads. Check guests,
-Kubernetes volumes, Ceph, GitLab/Runner, media/public Ombi, networking and system
+Kubernetes volumes, ZFS exports, GitLab/Runner, media/public Ombi, networking and system
 and user units. Physical audiovisual quality remains unverified unless someone
 actually observes it. Keep pre-existing warnings separate from new failures.
 

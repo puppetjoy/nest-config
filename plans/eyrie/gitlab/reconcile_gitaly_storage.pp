@@ -185,7 +185,7 @@ plan nest::eyrie::gitlab::reconcile_gitaly_storage (
     ].shellquote, 'localhost', 'Expand the existing Gitaly PVC')
   }
 
-  # Ceph CSI reports FileSystemResizePending while no pod mounts the claim.
+  # A CSI volume can report FileSystemResizePending while no pod mounts the claim.
   # Briefly remount the retained claim through the existing StatefulSet so the
   # node-side filesystem resize can finish, then stop Gitaly again before the
   # orphan-delete/recreate boundary.

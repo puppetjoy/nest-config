@@ -2,10 +2,11 @@
 
 ## Native policy ownership
 
-- Nest owns the existing registry ObjectBucketClaims. Their Rook `bucketLifecycle`
-  rules abort incomplete multipart transfers after fourteen days under
-  `docker/registry/v2/`. They do **not** expire completed objects. RGW's normal
-  garbage-collection grace still applies to physical reclamation.
+- [GitLab Registry](gitlab-registry-recovery.md) expires unfinished uploads
+  after 168 hours. This is not a bucket lifecycle rule. Check unfinished S3
+  multipart transfers separately. Never expire completed blobs by age.
+- [Standalone Distribution](eyrie-registry-recovery.md) has a separate Roost
+  binding and bootstrap dependencies. Keep its collector suspended.
 - GitLab project cleanup settings are declared in
   `data/gitlab-registry-retention.json` and applied through the supported Projects
   API (`PUT /projects/:id`, JSON request body). Read back each project's
@@ -46,7 +47,7 @@ Before enabling or changing cleanup:
    metadata import timestamp looks old.
 
 Treat the policy's tag deletions, manifest eligibility, GitLab online-GC review
-queues, RGW grace and measured physical capacity as separate stages. Shared blob
+queues, backend reclamation and measured physical capacity as separate stages. Shared blob
 sizes must be deduplicated; summing repository sizes double-counts common layers.
 
 ## Distribution garbage collection
@@ -69,9 +70,8 @@ For a maintenance run:
   `--delete-untagged`: digest-pinned and unique rollback manifests can be untagged.
 - Restore the previous serving state on both success and failure; verify actual
   manifest and blob reads and a normal CI publication afterward.
-- Allow RGW's ordinary garbage collection to process expired backend garbage.
-  Never delete raw object prefixes, bypass its grace, or weaken fullness/durability
-  settings to manufacture headroom.
+- Measure free space after backend reclamation settles. Never delete raw object
+  prefixes or weaken durability to manufacture headroom.
 
 The GitLab registry is different: it uses the registry metadata database and
 **online GC**. Never run Distribution's offline collector against that bucket.

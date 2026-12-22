@@ -101,7 +101,7 @@ change the managed installer selection as well so the next rollout agrees.
 Download writeback is bounded to 16 MiB intervals. Full SQLite integrity checks
 use a 1280 MiB read-only mmap budget and 8 MiB SQLite heap cache within this
 serial initializer's 1536 MiB limit. Mapping shares the hash-warmed file cache
-instead of duplicating the graph in heap memory and forcing random CephFS
+instead of duplicating the graph in heap memory and forcing random network filesystem
 rereads; steady-state app budgets are unchanged.
 
 Only the private proxy forwards the five exact `/routing/*` operations to port
@@ -229,7 +229,7 @@ disconnects, node loss and external proxy failures remain outside that guarantee
 Overlap safety was checked against the installed favicon backend, not the older
 bootstrap checkout. PostgreSQL sessions and the same managed Django secret are
 shared; there is no pod-local session affinity requirement. Frontend activation
-uses a shared CephFS publication lock, immutable checksum trees and a transactional
+uses a shared Roost filesystem lock, immutable checksum trees and a transactional
 ActiveRelease pointer. Each reader resolves that pointer and serves verified
 bytes. Curated content has its own shared import lock and installs its immutable
 tree before committing catalog changes. Startup `--initialize-only` retains the

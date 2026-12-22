@@ -52,7 +52,7 @@ steps:
     plan: nest::eyrie::test::infrastructure
     parameters:
       action: guard
-      # The parked GitLab mirror uses Roost. Do not wake Ceph or peer apps.
+      # Keep peer apps parked during a scoped GitLab deployment.
       enabled: $namespace == 'test' and $service != 'gitlab' and ($deploy or $init) and $render_to == ''
 
   - description: 'Deploy resources'
