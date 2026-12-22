@@ -218,23 +218,28 @@ verified media or re-stage separately; don't edit checksums to clear alerts.
   After rollout check actual targets, all panel queries, rendering and alert
   continuity. Roll back the scoped source through the same managed release.
 
-## Pending shared Operator and persistent notifier transition
+## Check shared monitoring after recovery
 
-The active general and Ceph Operators restrict Prometheus instances, not
-Alertmanager ownership. Do not enable the chart Alertmanager under competing
-reconcilers. Leave Ceph retirement to its owner. Also preserve the active
-Joyride TEST rule currently discovered by production until explicitly moved.
-Before any TEST rollout, remove its independent CRD upgrade hook and duplicate
-Operator ownership in source, preserve CRDs and PVCs, and render both releases.
-Use one general Operator watching both namespaces with explicit instance
-selectors. Separate namespace and release selectors for rules, monitors,
-probes and scrape configs; scope dashboard sidecars too. Verify no target or
-rule leakage and keep parked replicas parked. Do not run both senders.
+Keep the chart's optional Alertmanager disabled. The persistent
+`backup-notifier` Deployment is the sender; a missing Alertmanager custom
+resource is expected. Check its single ready EndpointSlice address against
+`data.activeAlertmanagers` from Prometheus `/api/v1/alertmanagers`. Ignore
+rejected discovery candidates in `droppedAlertmanagers` for that count.
 
-After exclusive ownership is proven, stage a single chart-managed replica
-with retained storage, restricted ingress and a silent receiver. Verify PVC
-reuse across replacement, config reload, routing exclusions and recovery in
-isolation. Preserve notification log and silence state and reconcile active
-alerts before switching the single production endpoint. Require proof of
-one sender, deduplication, relay acceptance and resolution before removing
-the workaround. If handover cannot preserve delivery, retain the old endpoint.
+From the notifier, query `http://kube-prometheus-stack-prometheus:9090`
+with `wget -qO-` and the following paths:
+
+* `/api/v1/targets`: check the scrape pool names for unexpected TEST
+  monitors. Cluster metrics can include TEST workloads by design.
+* `/api/v1/rules`: check evaluation health and firing alerts in `nest.backup`,
+  `joyride` and `joyride-test`. Compare firing alerts with the notifier's
+  `/api/v2/alerts` on `http://localhost:9093` after the next evaluation.
+* `/api/v1/alertmanagers`: if the active address is missing or duplicated,
+  check the Service selector and Prometheus alerting endpoints before
+  changing any replicas.
+
+Check the notifier's `/metrics` for a successful reload and changes in
+email attempts and failures. A successful attempt is not inbox confirmation.
+For a sender replacement, preserve the state described above, check relay
+acceptance and resolution, and investigate unexpected repeats before
+retiring the previous recovery copy.
