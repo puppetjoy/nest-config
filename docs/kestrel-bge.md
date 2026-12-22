@@ -33,8 +33,11 @@ no dependency on a registry, Owl or shared storage during service startup.
 
 ## Manual cutover rollback
 
-Before changing routing record `helm -n ai history honcho-embeddings` and the
-last Owl-serving Git revision. Keep the model PVC. If qualification fails,
+The last Owl-serving configuration is `7d08603bcdbbc8ae36f996bc4cb09a40952f4f2b`
+(Helm revision 9). `e09b0637d8fd3072ba15f90519a1ad858f536bda` restores the pod
+without routing to it. Restore only `data/kubernetes/{app,service}/honcho-embeddings.yaml`
+through reviewed changes and `bolt plan run nest::eyrie::ai::deploy_honcho_embeddings`.
+Keep the model PVC. If qualification fails,
 leave the Service unchanged. If a switched path fails, first restore the Owl
 Deployment from that revision through the ordinary KubeCM embedding plan
 with the current routing retained. Verify the Ready pod directly using a
