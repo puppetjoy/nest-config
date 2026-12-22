@@ -1,0 +1,8 @@
+FROM registry.eyrie/nest/stage1/server@sha256:924bfe3f77ea41065e4e585efa540be6f38c35ed50ffc8c743270850cf73ae60
+COPY vk/lib /opt/vk/lib
+COPY vk/radeon.json /opt/vk/radeon.json
+COPY out2/build/bin/llama-server /server
+COPY bge.gguf /model
+ENV LD_LIBRARY_PATH=/opt/vk/lib VK_DRIVER_FILES=/opt/vk/radeon.json RADV_DEBUG=nodma HOME=/cache OMP_NUM_THREADS=4
+ENTRYPOINT ["/server"]
+CMD ["--version"]

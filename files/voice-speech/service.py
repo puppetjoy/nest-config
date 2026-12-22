@@ -1,6 +1,7 @@
 """Private Nest speech API. Only the gateway listens outside container loopback."""
 import array
 import email.policy
+import fcntl
 import http.client
 import io
 import json
@@ -174,6 +175,14 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({}, 404)
 
     def do_POST(self):
+        # Include queued speech. One descriptor per caller; process death drops the signal.
+        if os.environ.get('NEST_SPEECH_GATE'):
+            with open(os.environ['NEST_SPEECH_GATE'], 'rb') as gate:
+                fcntl.flock(gate, fcntl.LOCK_SH)
+                return self.serve_audio()
+        return self.serve_audio()
+
+    def serve_audio(self):
         if not ready.is_set() or not lock.acquire(timeout=25):
             return self.reply({'detail': 'not ready or busy'}, 503)
         try:

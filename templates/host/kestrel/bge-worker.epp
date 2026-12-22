@@ -1,0 +1,28 @@
+<%- | String $lane, Hash $config | -%>
+[Unit]
+Description=Local BGE-M3 <%= $lane %> worker
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Group=bge
+RuntimeDirectory=bge-<%= $lane %>
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/podman run --rm --replace --name=bge-<%= $lane %> --pull=never \
+  --network=none --read-only --read-only-tmpfs=false --tmpfs=/cache:size=192m,nosuid,noexec,nodev \
+  --cap-drop=all --security-opt=no-new-privileges --memory=2g --memory-swap=2g --cpus=4 \
+  --cpuset-cpus=<%= $config['cpus'] %> --cpuset-mems=<%= $config['node'] %> --pids-limit=160 \
+  --ulimit=core=0:0 --log-driver=none --device=/dev/dri/renderD128 --umask=0000 \
+  -v /run/bge-<%= $lane %>:/ipc:rw 1cf64b918711449190f7f6986b01ec8ccf60d8b5fcbb6d6b1e34fdd18d5dfd20 \
+  -m /model --host /ipc/worker.sock --embedding --pooling cls --embd-normalize 2 \
+  -c <%= $config['ctx'] %> -b <%= $config['batch'] %> -ub <%= $config['batch'] %> \
+  -np 4 -t 4 -tb 4 -ngl 99 -fa on --log-disable --no-warmup --threads-http 6 --poll 0 --poll-batch 0
+ExecStop=/usr/bin/podman stop --ignore --time 25 bge-<%= $lane %>
+Restart=always
+RestartSec=5
+TimeoutStopSec=40
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

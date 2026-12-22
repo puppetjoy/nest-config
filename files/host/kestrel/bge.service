@@ -1,0 +1,27 @@
+[Unit]
+Description=Honcho local BGE-M3 scheduler
+After=network-online.target bge-short.service bge-long.service container-voice-speech.service
+Wants=network-online.target bge-short.service bge-long.service
+StartLimitIntervalSec=0
+
+[Service]
+User=bge
+Group=bge
+StateDirectory=bge
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/bge.py
+Restart=always
+RestartSec=3
+LimitCORE=0
+MemoryMax=1G
+TasksMax=96
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

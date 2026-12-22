@@ -6,6 +6,7 @@ class nest::host::kestrel {
   contain nest::host::kestrel::eyrie_cosi_production
   contain nest::host::kestrel::tailscale
   contain nest::host::kestrel::voice_speech
+  contain nest::host::kestrel::bge
   contain nest::host::kestrel::openrgb
   contain nest::host::kestrel::roost_quiet
 
