@@ -47,15 +47,6 @@ patches:
           value: true
 
 values:
-  # Preserve staged registry data during read-only qualification.
-  registry:
-    gc:
-      disabled: true
-    maintenance:
-      readonly:
-        enabled: true
-      uploadpurging:
-        enabled: false
   global:
     certificates:
       customCAs:
