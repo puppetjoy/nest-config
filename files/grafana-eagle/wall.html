@@ -360,7 +360,7 @@ const tokens=x=>Number.isFinite(x)&&x>=1e6?x.toLocaleString('en-US',{notation:'c
 // Allow timer jitter, but never label a short manual tick or a missed cycle as two minutes.
 const recentPair=pair=>pair?.[0]>=90&&pair[0]<=150?pair:[];
 function dayLabel(rows,expired){
- const status=expired?'stale':rows.some(r=>r.day?.[0]<86400)?'partial':rows.some(r=>r.dayGap)?'gap':
+ const status=expired?'stale':rows.some(r=>r.dayGap||r.day?.[0]<86400)?'Partial':
   !rows.length||rows.some(r=>!r.day)?'collecting':'';
  return 'Last 24 h'+(status?' · '+status:'');
 }
@@ -375,7 +375,7 @@ function agents(stale){
   const [,input,output]=expired?[]:recentPair(r.usage);
   const [,dayIn,dayOut]=expired?[]:r.day||[];
   return row([bold(name[0].toUpperCase()+name.slice(1)),`<span class="${color(state)}">${esc(state)}${count}</span>`,cell(modelName(r.model)),
-   cell(tokens(input)),cell(tokens(output)),cell(!expired&&r.dayGap?'Gap':tokens(dayIn)),cell(tokens(dayOut))]);
+   cell(tokens(input)),cell(tokens(output)),cell(tokens(dayIn)),cell(tokens(dayOut))]);
  }).join('');
  const localExpired=stale||f.stale||!recent(f.time,420);
  const [duration,prefill,generated]=localExpired?[]:recentPair(f.activity);

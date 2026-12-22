@@ -34,10 +34,12 @@ Hermes and Local LLM show the latest counter pair under Last 2 min
 (90–150 seconds allowing timer jitter), without scaling. Last 24 h uses
 `tokens.json` in the same ConfigMap, not the graph or recent display.
 Each consecutive delta up to 180 seconds expires 24 hours after its end.
-Partial means continuous history still warming up. A missed read, reset or
-model switch leaves a zero-duration break marker; affected daily totals
-stay unavailable until the break rolls out. A dash means no reading; zero
-means measured inactivity. Hermes counters span models per profile.
+During warm-up or after a missed read, reset or model switch, the affected
+panel shows **Last 24 h · Partial**. Totals include only observed deltas on
+either side of a break. Zero-duration markers preserve breaks in the ledger;
+we never estimate usage across them. A dash means no valid reading; zero
+means measured inactivity. Full coverage restores **Last 24 h**.
+Hermes counters span models per profile.
 
 The publisher joins production controller UIDs through ReplicaSets to running
 pods. It sums each pod/container once, rejecting incomplete group readings.

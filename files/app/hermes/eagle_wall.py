@@ -476,6 +476,8 @@ def daily(history, now, activity):
     if not points:
         return points, None
     coverage = sum(min(end - cutoff, duration) for end, duration, _, _ in points)
+    if not coverage:  # Only break markers remain.
+        return points, None
     return points, [coverage, sum(p[2] for p in points), sum(p[3] for p in points)]
 
 
@@ -503,7 +505,7 @@ def account(snapshot, ledger):
             prev[0] != curr[0] - curr[1] for prev, curr in zip(points, points[1:]))
         updated[name] = points
         row['dayGap'] = gap
-        row['day'] = None if gap else day
+        row['day'] = day
     return updated
 
 
