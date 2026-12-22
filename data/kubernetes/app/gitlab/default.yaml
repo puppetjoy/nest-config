@@ -67,13 +67,6 @@ resources:
       uploads: "%{nest::service::gitlab::uploads_bucket_config.connection}"
 
 values:
-  # Keep GC and upload expiry off until reconciliation is complete.
-  registry:
-    gc:
-      disabled: true
-    maintenance:
-      uploadpurging:
-        enabled: false
   global:
     certificates:
       customCAs:
