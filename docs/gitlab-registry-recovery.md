@@ -67,6 +67,33 @@ manifest. Only `ObjectStore/gitlab-cnpg-backups.spec.retentionPolicy`
 should differ. Apply the same plan without `render_to` and verify policy,
 hibernation and schedule suspension. Do not start the application chart.
 
+## Returning GitLab Registry to normal maintenance
+
+The normal chart enables database-backed online GC and expires unfinished
+uploads after 168 hours. During recovery explicitly disable both in the
+namespace overlay and fence writers before restoring metadata or objects.
+Keep these safeguards until the following checks pass, TEST first:
+
+- Compare live and dormant workload specs, Helm manifests and hooks across
+  retained revisions with repository-scoped tags and digests. Do not use
+  pod status aliases as desired references. Keep `retain-<64 hex digits>`
+  tags on digest pins and exclude them from project cleanup policies.
+- Verify manifest bytes, child references, configuration and layer links,
+  GC tracking rows and S3 blob hashes. Review both GC queues, including
+  tagged entries. A queue entry is a request to check reachability, not
+  proof that an object can be deleted. Preserve independent recovery of
+  unreferenced data and incomplete multipart uploads before expiry.
+- Render the application chart privately with `resources=false gitlab=true
+  hooks=false`. Compare installed intent and live pod templates. A Registry
+  checksum change can also replace the regular Registry migration Job;
+  disabling hooks does not suppress it. In parked TEST require suspended
+  migrations and zero replicas. In production check migration completion,
+  readiness, authenticated reads and collector errors after the rollout.
+
+If verification fails, restore the fences through the same managed chart
+and reconcile from backup. Disabling GC does not restore deleted objects.
+Never use standalone Distribution garbage collection on this bucket.
+
 ## Standalone TEST publication window
 
 Coordinate one window owner. Verify both installed deployments are parked,
