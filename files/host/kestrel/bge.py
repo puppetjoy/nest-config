@@ -60,12 +60,13 @@ def count(text):
 
 
 def embed(lane, text, n):
-    result = call(lane, '/v1/embeddings', dict(input=[text], model='bge-m3', encoding_format='float'))
+    result = call(lane, '/v1/embeddings', dict(input=[text], model='bge-m3', encoding_format='base64'))
     row, = result['data']
-    v = row['embedding']
+    raw = base64.b64decode(row['embedding'], validate=True)
+    v = struct.unpack('<1024f', raw)
     if len(v) != 1024 or not abs(math.hypot(*v) - 1) <= .001 or result['usage']['prompt_tokens'] != n:
         raise Busy
-    return struct.pack('<1024f', *v)
+    return raw
 
 
 def speech_active():
@@ -107,7 +108,9 @@ class Scheduler:
         self.db.executescript('''
             PRAGMA secure_delete=ON;
             PRAGMA synchronous=FULL;
-            PRAGMA journal_mode=DELETE;
+            PRAGMA journal_mode=WAL;
+            PRAGMA wal_autocheckpoint=128;
+            PRAGMA journal_size_limit=0;
             CREATE TABLE IF NOT EXISTS jobs (
                 id BLOB PRIMARY KEY, text TEXT, n INTEGER, arrival REAL, attempts INTEGER DEFAULT 0,
                 result BLOB, expires REAL);
@@ -127,22 +130,26 @@ class Scheduler:
         self.db.execute('DELETE FROM jobs WHERE rowid IN (SELECT rowid FROM jobs WHERE result IS NOT NULL '
                         'ORDER BY expires DESC LIMIT -1 OFFSET 512)')
 
-    def enqueue(self, key, text, n, arrival):
+    def enqueue(self, key, text, n, arrival, reserved=False):
         lane = SHORT if n <= 128 else LONG
-        job = self.pools[lane].submit(self.run, key, lane, text, n, arrival)
+        job = self.pools[lane].submit(self.run, key, lane, text, n, arrival, reserved)
         self.pending[key] = job
         return job
 
-    def run(self, key, lane, text, n, arrival):
+    def run(self, key, lane, text, n, arrival, reserved):
         deadline = arrival + 59
         try:
             while time.time() < deadline:
                 if lane == LONG:
                     admit(arrival, deadline)
-                with self.lock, self.db:
-                    if time.time() >= deadline or not self.db.execute(
-                            'UPDATE jobs SET attempts=attempts+1 WHERE id=? AND attempts<3', (key,)).rowcount:
-                        raise Busy
+                if not reserved:
+                    with self.lock, self.db:
+                        if not self.db.execute(
+                                'UPDATE jobs SET attempts=attempts+1 WHERE id=? AND attempts<3', (key,)).rowcount:
+                            raise Busy
+                reserved = False
+                if time.time() >= deadline:
+                    raise Busy
                 # Recheck after the synchronous ledger commit, immediately before dispatch.
                 if lane == LONG:
                     admit(arrival, deadline)
@@ -180,7 +187,8 @@ class Scheduler:
                 raise Busy
             with self.db:
                 self.prune()
-                self.db.executemany('INSERT OR IGNORE INTO jobs(id,text,n,arrival,expires) VALUES(?,?,?,?,?)',
+                # Reserve the first attempt in the durable admission transaction.
+                self.db.executemany('INSERT OR IGNORE INTO jobs(id,text,n,arrival,expires,attempts) VALUES(?,?,?,?,?,1)',
                                     [(k, s, n, arrival, arrival+59) for k, s, n in rows])
             jobs = []
             for key, text, n in rows:
@@ -188,7 +196,7 @@ class Scheduler:
                 if job is None:
                     cached, = self.db.execute('SELECT result FROM jobs WHERE id=?', (key,)).fetchone()
                     if cached is None:
-                        job = self.enqueue(key, text, n, arrival)
+                        job = self.enqueue(key, text, n, arrival, reserved=True)
                     else:
                         STATS['reconciled'] += 1
                         job = futures.Future()
@@ -296,6 +304,9 @@ def main():
             time.sleep(2)
             with scheduler.lock, scheduler.db:
                 scheduler.prune()
+            with scheduler.lock:
+                if not scheduler.pending:
+                    scheduler.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
             if [(os.stat(path).st_ino, os.stat(path).st_ctime_ns) for path in sockets] != identities:
                 os._exit(1)
             for lane in (SHORT, LONG):
