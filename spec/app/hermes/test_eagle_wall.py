@@ -38,7 +38,17 @@ class Tokens(unittest.TestCase):
         updated = wall.account(dict(time=1320, agents=agents, inference={}), ledger)
         self.assertEqual(updated['star'][:-1], ledger['star'])
         self.assertTrue(row['dayGap'])
-        self.assertIsNone(row['day'])
+        self.assertEqual(row['day'], [1200, 1200, 0])
+
+    def test_break_alone_is_not_measured_inactivity(self):
+        local: dict = {'time': 240}
+        ledger = wall.account(dict(time=240, agents={}, inference=local), {'local': [[120, 0, 0, 0]]})
+        self.assertTrue(local['dayGap'])
+        self.assertIsNone(local['day'])
+        local.update(time=360, activity=[120, 0, 0])
+        wall.account(dict(time=360, agents={}, inference=local), ledger)
+        self.assertTrue(local['dayGap'])
+        self.assertEqual(local['day'], [120, 0, 0])
 
     def test_jitter_upgrade_and_gap_expiry(self):
         samples = [[n, n, 0] for n in range(0, 961, 120)]
@@ -57,8 +67,8 @@ class Tokens(unittest.TestCase):
         for n in range(1, 721):
             tick(361 + n * 120, [120, 1, 2])
             self.assertEqual(local['dayGap'], n < 720)
-            if n < 720:
-                self.assertIsNone(local['day'])
+            before_break = 121 > 361 + n * 120 - wall.DAY
+            self.assertEqual(local['day'][1:], [n + 2, 2 * n + 3] if before_break else [n, 2 * n])
         self.assertEqual(local['day'], [86400, 720, 1440])
 
     @patch.object(wall.digest, 'fetch_bytes')
