@@ -1,0 +1,11 @@
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -512,5 +512,3 @@ void ggml_vec_dot_q8_0_q8_0_generic
+-        int sumi = 0;
+-
+-        for (int j = 0; j < qk; j++) {
+-            sumi += x[ib].qs[j]*y[ib].qs[j];
+-        }
++        _Static_assert(QK8_0 == 32, "unexpected dot width");
++        extern int nest_dot32(const int8_t *, const int8_t *);
++        int sumi = nest_dot32(x[ib].qs, y[ib].qs);
