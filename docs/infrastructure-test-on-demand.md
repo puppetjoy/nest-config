@@ -16,7 +16,7 @@ can start while registry-test.eyrie is offline.
 
 There is no bulk wake, shutdown or storage inspection action. The guard
 rejects aggregate deployments. Use only a service-specific deployment after
-checking Roost claims, scoped bucket credentials, writer isolation and the
+checking Roost and OpenEBS claims, scoped bucket credentials, writer isolation and the
 rendered schedule state. Do not replay the old ledger or enable legacy
-restore jobs. Leave retained Ceph releases, claims and media offline; never
-uninstall them as part of application recovery.
+restore jobs. Use the [GitLab recovery procedure](gitlab-registry-recovery.md)
+for isolated restore checks. Keep retired media offline.
