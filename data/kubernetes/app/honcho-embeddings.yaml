@@ -160,9 +160,26 @@ resources:
         component: embeddings
     spec:
       type: ClusterIP
-      selector:
-        app: "%{nest::kubernetes::service}"
       ports:
-        - name: http
+        - name: kestrel
           port: 80
-          targetPort: 8080
+          targetPort: 18083
+
+  kestrel:
+    apiVersion: discovery.k8s.io/v1
+    kind: EndpointSlice
+    metadata:
+      name: "%{nest::kubernetes::service}-kestrel"
+      namespace: "%{nest::kubernetes::namespace}"
+      labels:
+        kubernetes.io/service-name: "%{nest::kubernetes::service}"
+        endpointslice.kubernetes.io/managed-by: nest.kubecm
+    addressType: IPv4
+    ports:
+      - name: kestrel
+        protocol: TCP
+        port: 18083
+    endpoints:
+      - addresses: ['172.22.4.3']
+        conditions:
+          ready: true
