@@ -1,7 +1,7 @@
 class nest::base::firmware {
   tag 'kernel'
 
-  if $nest::dtb_file {
+  if $nest::manage_boot and $nest::dtb_file {
     $soc_vendor = dirname($nest::dtb_file)
 
     $dtb_root = $facts['profile']['platform'] ? {

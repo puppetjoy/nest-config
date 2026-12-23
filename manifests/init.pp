@@ -259,5 +259,11 @@ class nest (
   # Contain classes and process knockouts from Hiera such that
   # Class['nest'] represents a complete configuration
   $knockouts = $classes.filter |$c| { $c =~ /^--/ }
-  contain $classes.filter |$c| { !($c in $knockouts or "--${c}" in $knockouts) }
+  # A live host also receives stage3 classes through the empty build path.
+  # Only image builds and explicit kernel operations own the next boot.
+  $manage_boot = $facts['build'] in ['stage2', 'stage3', 'kernel'] or $facts['force_kernel_install'] in [1, '1', true]
+  contain $classes.filter |$c| {
+    $boot_class = $c in ['nest::base::bootloader', 'nest::base::kexec'] or $c =~ /^nest::firmware::/
+    !($c in $knockouts or "--${c}" in $knockouts) and ($manage_boot or !$boot_class)
+  }
 }

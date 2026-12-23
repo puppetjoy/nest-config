@@ -8,7 +8,7 @@ describe 'nest::base::firmware' do
     when %r{^gentoo-}
       context 'on Gentoo' do
         let(:facts) do
-          facts
+          facts.merge(build: 'stage2')
         end
 
         it { is_expected.to contain_file('/boot/vendor/board.dtb').that_requires('Class[nest::base::kernel]') }

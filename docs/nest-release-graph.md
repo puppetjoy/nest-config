@@ -45,6 +45,13 @@ maintenance is deferred. A package snapshot is not a kernel security review.
    Verify the running release and live services after authorized boot. Kestrel
    needs separate maintenance authorization; a source pin grants none.
 
+Scheduled Puppet leaves boot selection and kernel build inputs alone, even
+when the running kernel matches the candidate. During a pending reboot or
+rollback, the selected boot entry can differ from both `uname -r` and Hiera.
+Stage 2, Stage 3, `build=kernel` and explicit `force_kernel_install` retain
+boot management. The last option installs an already prepared payload; only
+use it with matching source, image, modules and configuration.
+
 Current admission: explicit candidate graph compilation is supported. Actual
 nonpublishing pipelines 11573 and 11574 rejected the former same-project
 multi-project node edge with `invalid_bridge_trigger`. Lint did not prove
