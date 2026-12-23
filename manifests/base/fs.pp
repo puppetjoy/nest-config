@@ -1,7 +1,7 @@
 class nest::base::fs {
-  $iscsi_client = $nest::kernel_config['CONFIG_ISCSI_TCP'] in ['y', 'Y', 'm']
-  $iscsi_target = $nest::kernel_config['CONFIG_ISCSI_TARGET'] in ['y', 'Y', 'm']
-  $nfs_gss = $nest::kernel_config['CONFIG_RPCSEC_GSS_KRB5_ENCTYPES_AES_SHA2'] in ['y', 'Y']
+  $iscsi_client = $nest::effective_kernel_config['CONFIG_ISCSI_TCP'] in ['y', 'Y', 'm']
+  $iscsi_target = $nest::effective_kernel_config['CONFIG_ISCSI_TARGET'] in ['y', 'Y', 'm']
+  $nfs_gss = $nest::effective_kernel_config['CONFIG_RPCSEC_GSS_KRB5_ENCTYPES_AES_SHA2'] in ['y', 'Y']
   $nfs_use = $nfs_gss ? {
     true    => 'kerberos',
     default => undef,

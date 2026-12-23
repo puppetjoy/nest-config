@@ -13,6 +13,7 @@ import sys
 
 release = runpy.run_path(str(Path(__file__).with_name("nest-release-manifest.py")))
 require = release["require"]
+check_kernels = runpy.run_path(str(Path(__file__).with_name("nest-release-kernels.py")))["check"]
 
 
 def identity(env, checkout):
@@ -92,6 +93,7 @@ def publish(input_path, env, discovery=False, api=None, before_publication=None)
     expected = submitted['expectations'] if discovery else submitted
     release["expectations"](expected)
     require(expected["sources"]["nest/config"] == source, "expectations use another config source")
+    check_kernels(checkout, source, expected["members"])
     trust = identity_trust(expected, checkout, source)
     provenance = None
     if discovery:

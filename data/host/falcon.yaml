@@ -42,15 +42,9 @@ nest::kernel_cmdline:
   - 'intel_idle.max_cstate=2'
   - 'nvidia_drm.modeset=1'
 
+nest::storage_config: "%{alias('storage_initiator')}"
 nest::kernel_config:
-  CONFIG_LOCALVERSION: '-storage1'
-  CONFIG_ISCSI_TCP: m
-  CONFIG_NVME_TCP: m
-  CONFIG_NVME_HOST_AUTH: y
   CONFIG_CRYPTO_CTS: m
-  CONFIG_RPCSEC_GSS_KRB5_ENCTYPES_AES_SHA2: y
-  CONFIG_NVME_TCP_TLS: y
-  CONFIG_WIREGUARD: m
   CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE: y
   CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE: n
   # Keep standard PCIe error reporting for the workstation.

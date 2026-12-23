@@ -50,6 +50,7 @@ class nest (
   Boolean                           $isolate_smt         = false,
   Enum['persistent', 'volatile']    $journal             = persistent,
   Hash[String, Nest::Kconfig]       $kernel_config       = {},
+  Hash[String, Nest::Kconfig]       $storage_config      = {},
   Array[String]                     $kernel_cmdline      = [],
   String                            $kernel_defconfig    = 'defconfig',
   Boolean                           $kernel_llvm         = false,
@@ -112,10 +113,12 @@ class nest (
     fail("Failed to determine kernel version from the tag '${kernel_tag}'")
   }
 
+  $effective_kernel_config = $storage_config + $kernel_config
+
   # Keep boot entries and module lookups aligned with Kbuild on ABI rebuilds.
-  $kernel_suffix = $kernel_config['CONFIG_LOCALVERSION'] ? {
+  $kernel_suffix = $effective_kernel_config['CONFIG_LOCALVERSION'] ? {
     undef   => '',
-    default => $kernel_config['CONFIG_LOCALVERSION'],
+    default => $effective_kernel_config['CONFIG_LOCALVERSION'],
   }
   if $kernel_suffix !~ /\A(-[a-zA-Z0-9][a-zA-Z0-9._-]*)?\z/ {
     fail('CONFIG_LOCALVERSION must be empty or a dash-prefixed release suffix')
