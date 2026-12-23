@@ -15,9 +15,36 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = runpy.run_path(str(ROOT / "scripts/nest-release-manifest.py"))
 INPUTS = runpy.run_path(str(ROOT / "scripts/nest-executor-inputs.py"))
+FAKE_PODMAN = r'''#!/usr/bin/env python3
+import base64, json, os, pathlib, sys
+if sys.argv[1] == 'stop':
+    sys.exit(0)
+auth = pathlib.Path(os.environ['REGISTRY_AUTH_FILE'])
+registry = 'registry.gitlab.joyfullee.me'
+assert sys.argv[1:] == ['login', '--authfile', str(auth), '--username', 'gitlab-ci-token', '--password-stdin', registry]
+assert sys.stdin.buffer.read() == b'fixture-secret\n'
+assert auth.parent.stat().st_mode & 0o777 == 0o700 and auth.stat().st_mode & 0o777 == 0o600
+assert json.loads(auth.read_text()) == {'auths': {}}
+pathlib.Path(os.environ['AUTH_TRACE']).write_text(str(auth))
+print('fixture-secret', file=sys.stderr)
+fault = os.environ.get('LOGIN_FAULT')
+if fault == 'exit':
+    sys.exit(3)
+if fault == 'empty':
+    sys.exit(0)
+encoded = base64.b64encode(b'gitlab-ci-token:fixture-secret').decode()
+auth.write_text(json.dumps({'auths': {registry: {'auth': 'wrong' if fault == 'wrong' else encoded}}}))
+if fault == 'public':
+    auth.chmod(0o644)
+'''
 FAKE_BOLT = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 p = json.load(sys.stdin)
+if 'candidate' in p:
+    auth = pathlib.Path(os.environ['REGISTRY_AUTH_FILE'])
+    assert auth.read_text() and str(auth) == pathlib.Path(os.environ['AUTH_TRACE']).read_text()
+    assert not {'CI_JOB_TOKEN', 'CI_REGISTRY_PASSWORD', 'CI_REPOSITORY_URL'}.intersection(os.environ)
+    assert 'fixture-secret' not in str((sys.argv, p))
 with open(os.environ['CALLS'], 'a') as stream:
     stream.write(json.dumps({'args': sys.argv[1:], 'params': p}) + '\n')
 if sys.argv[3] == 'nest::build::check_stage3_root':
@@ -80,7 +107,9 @@ class CandidateBuildTest(unittest.TestCase):
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         for name in ("CI_HOST_MAKEOPTS", "CI_HOST_EMERGE_DEFAULT_OPTS"):
             self.env.pop(name, None)
-        self.env.update(CI_PIPELINE_ID="901", CI_JOB_ID="902", CI_REGISTRY="registry.example",
+        self.env.update(CI_JOB_TOKEN="fixture-secret", CI_REGISTRY_PASSWORD="fixture-secret",
+                        CI_REGISTRY_USER="gitlab-ci-token", AUTH_TRACE=str(self.root / "auth-trace"),
+                        CI_PIPELINE_ID="901", CI_JOB_ID="902", CI_REGISTRY="registry.gitlab.joyfullee.me",
                         CI_PROJECT_DIR=str(self.root / "producer"), CALLS=str(self.root / "calls"), EXECUTOR=str(self.project))
         for name in ("bin/ci-release-build", "bin/ci-executor-receipt", "bin/bolt-wrapper",
                      "scripts/nest-release-manifest.py", "scripts/nest-executor-inputs.py"):
@@ -98,11 +127,11 @@ class CandidateBuildTest(unittest.TestCase):
         for name in ("stdlib", "private", "reboot", "ruby_task_helper", "kubecm"):
             (modules / name).mkdir()
             (modules / name / "data").write_text("fixture only")
-        base = "registry.example/nest/tools/bolt@sha256:" + "f" * 64
+        base = "registry.gitlab.joyfullee.me/nest/tools/bolt@sha256:" + "f" * 64
         observed = INPUTS["observe"](self.project, self.sha, base)
         (self.project / ".executor-inputs.json").write_bytes(INPUTS["canonical"](observed))
         self.receipt = {"schema": 2, "kind": "nest_config_executor_member", "project": "nest/config", "sha": self.sha,
-                        "pipeline": 801, "job": 802, "cpu": "haswell", "image": "registry.example/nest/config/main@sha256:" + "e" * 64,
+                        "pipeline": 801, "job": 802, "cpu": "haswell", "image": "registry.gitlab.joyfullee.me/nest/config/main@sha256:" + "e" * 64,
                         "source_verification": "git_head_and_oci_revision", "inputs": observed}
         producer = self.root / "producer"
         producer.mkdir()
@@ -116,7 +145,7 @@ class CandidateBuildTest(unittest.TestCase):
                          "consumers": [{"project": p, "decision": "defer", "reason": "Fixture only", "members": []} for p in sorted(tools)]}
         fake = self.root / "fake"
         fake.mkdir()
-        for name, source in (("bolt", FAKE_BOLT), ("podman", "#!/bin/sh\nexit 0\n")):
+        for name, source in (("bolt", FAKE_BOLT), ("podman", FAKE_PODMAN)):
             path = fake / name
             path.write_text(source)
             path.chmod(0o755)
@@ -141,9 +170,9 @@ class CandidateBuildTest(unittest.TestCase):
         member = {"id": "fixture-member", "stage": stage, "project": project, "cpu": "haswell", "variant": "server",
                   "platform": "vanilla" if stage in ("stage2", "stage3") else None,
                   "host": "fixture" if stage == "stage3" else None, "mode": mode,
-                  "bases": {key: "registry.example/nest/base@sha256:" + digit * 64
+                  "bases": {key: "registry.gitlab.joyfullee.me/nest/base@sha256:" + digit * 64
                             for key, digit in (("normal", "1"), ("debug", "2"))} if stage == "stage1"
-                  else {"image": "registry.example/nest/base@sha256:" + "1" * 64},
+                  else {"image": "registry.gitlab.joyfullee.me/nest/base@sha256:" + "1" * 64},
                   "compatibility": {key: "fixture only" for key in ("kernel", "modules_abi", "firmware", "bootloader")}
                   if stage in ("stage2", "stage3") else {}, "identity_root": None}
         if stage == "stage3":
@@ -156,7 +185,7 @@ class CandidateBuildTest(unittest.TestCase):
                                       ("nest/stage0", "nest/stage1", "nest/stage2", "nest/stage3", project)]
         self.expected["consumers"].append({"project": project, "decision": "rebuild", "reason": "Fixture only", "members": [member["id"]]})
         self.env.update(CI_PROJECT_PATH=project, CI_COMMIT_SHA=self.producer_sha,
-                        CI_JOB_IMAGE=self.receipt["image"], CI_REGISTRY_IMAGE="registry.example/" + project)
+                        CI_JOB_IMAGE=self.receipt["image"], CI_REGISTRY_IMAGE="registry.gitlab.joyfullee.me/" + project)
 
     def cli(self, placement=None, **env):
         expected = self.root / "expectations.json"
@@ -201,8 +230,46 @@ class CandidateBuildTest(unittest.TestCase):
             self.assertIsNone(params["registry_username"])
             self.assertNotIn("password", json.dumps(params))
 
+    def test_wrong_registry_or_non_job_credentials_never_login(self):
+        for index, env in enumerate(({"CI_REGISTRY": "other.example", "CI_REGISTRY_IMAGE": "other.example/nest/stage1"},
+                                     {"CI_REGISTRY_USER": "personal"}, {"CI_REGISTRY_PASSWORD": "other"},
+                                     {"CI_JOB_TOKEN": ""}, {"CI_REGISTRY_PASSWORD": "a\nb", "CI_JOB_TOKEN": "a\nb"})):
+            self.output = self.root / str(index)
+            self.output.mkdir()
+            self.assertEqual(self.cli(**env).returncode, 1)
+            self.assertFalse(Path(self.env["AUTH_TRACE"]).exists())
+            self.assertEqual(self.calls(), [])
+
+    def test_private_login_cleanup_and_no_fallback_or_leak(self):
+        shared = self.root / "inherited"
+        shared.write_text("untouched")
+        for fault in ("exit", "empty", "wrong", "public", "build", "success"):
+            self.output = self.root / fault
+            self.output.mkdir()
+            trace = Path(self.env["AUTH_TRACE"])
+            trace.unlink(missing_ok=True)
+            result = self.cli(LOGIN_FAULT=fault, REGISTRY_AUTH_FILE=str(shared), TMPDIR=str(self.output),
+                              FAIL_BUILD="yes" if fault == "build" else "")
+            self.assertEqual(result.returncode, 0 if fault == "success" else 1)
+            auth = Path(trace.read_text())
+            self.assertNotIn(self.output, auth.parents)
+            self.assertFalse(auth.parent.exists())
+            self.assertEqual(shared.read_text(), "untouched")
+            self.assertNotIn("fixture-secret", result.stdout + result.stderr)
+            self.assertEqual((self.output / "fixture-member.json").exists(), fault == "success")
+            for item in self.output.iterdir():
+                self.assertNotIn("fixture-secret", item.read_text())
+            if fault not in ("build", "success"):
+                self.assertEqual(self.calls(), [])
+
+    def test_stage3_does_not_login(self):
+        self.select("stage3")
+        result = self.cli(self.placement(), CI_REGISTRY_PASSWORD="", CI_JOB_TOKEN="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(self.env["AUTH_TRACE"]).exists())
+
     def test_job_or_image_identity_mismatch_stops_before_bolt(self):
-        for env in ({"CI_COMMIT_SHA": "d" * 40}, {"CI_JOB_IMAGE": "registry.example/nest/config:latest"},
+        for env in ({"CI_COMMIT_SHA": "d" * 40}, {"CI_JOB_IMAGE": "registry.gitlab.joyfullee.me/nest/config:latest"},
                     {"CI_PROJECT_PATH": "nest/stage2"}, {"CI_JOB_ID": "0"}, {"CI_PIPELINE_ID": "true"},
                     {"CI_REGISTRY_IMAGE": "other.example/nest/stage1"}):
             self.assertEqual(self.cli(**env).returncode, 1)
@@ -224,7 +291,7 @@ class CandidateBuildTest(unittest.TestCase):
             self.assertEqual(params["from_image"], self.expected["members"][0]["bases"]["image"])
             self.assertNotIn("tag", params)
             row = json.loads((self.output / "fixture-member.json").read_text())
-            self.assertEqual(row["output"]["artifacts"], {"image": "registry.example/nest/tools/llama.cpp@sha256:" + "c" * 64})
+            self.assertEqual(row["output"]["artifacts"], {"image": "registry.gitlab.joyfullee.me/nest/tools/llama.cpp@sha256:" + "c" * 64})
             candidate = {"schema": 1, "kind": "nest_release_candidate", "release": self.expected["release"],
                          "expectations_digest": row["expectations_digest"], "outputs": [row["output"]]}
             MANIFEST["validate"](self.expected, candidate)
@@ -250,7 +317,7 @@ class CandidateBuildTest(unittest.TestCase):
                 for key in ("tag", "tool", "base_variant", "registry_password"):
                     self.assertNotIn(key, params)
                 row = json.loads((self.output / "fixture-member.json").read_text())
-                self.assertEqual(row["output"]["artifacts"], {"image": "registry.example/nest/tools/bolt@sha256:" + "c" * 64})
+                self.assertEqual(row["output"]["artifacts"], {"image": "registry.gitlab.joyfullee.me/nest/tools/bolt@sha256:" + "c" * 64})
                 MANIFEST["validate"](self.expected, {"schema": 1, "kind": "nest_release_candidate",
                                                   "release": self.expected["release"],
                                                   "expectations_digest": row["expectations_digest"], "outputs": [row["output"]]})
@@ -281,7 +348,7 @@ class CandidateBuildTest(unittest.TestCase):
                 for key in ("tag", "tool", "base_variant", "registry_password"):
                     self.assertNotIn(key, params)
                 row = json.loads((self.output / "fixture-member.json").read_text())
-                self.assertEqual(row["output"]["artifacts"], {"image": "registry.example/nest/tools/pdk@sha256:" + "c" * 64})
+                self.assertEqual(row["output"]["artifacts"], {"image": "registry.gitlab.joyfullee.me/nest/tools/pdk@sha256:" + "c" * 64})
                 MANIFEST["validate"](self.expected, {"schema": 1, "kind": "nest_release_candidate",
                                                   "release": self.expected["release"],
                                                   "expectations_digest": row["expectations_digest"], "outputs": [row["output"]]})
@@ -316,7 +383,7 @@ class CandidateBuildTest(unittest.TestCase):
             for key in ("tag", "tool", "base_variant", "registry_password"):
                 self.assertNotIn(key, params)
             row = json.loads((self.output / "fixture-member.json").read_text())
-            self.assertEqual(row["output"]["artifacts"], {"image": "registry.example/nest/tools/agent@sha256:" + "c" * 64})
+            self.assertEqual(row["output"]["artifacts"], {"image": "registry.gitlab.joyfullee.me/nest/tools/agent@sha256:" + "c" * 64})
             MANIFEST["validate"](self.expected, {"schema": 1, "kind": "nest_release_candidate",
                                               "release": self.expected["release"],
                                               "expectations_digest": row["expectations_digest"], "outputs": [row["output"]]})
@@ -339,7 +406,7 @@ class CandidateBuildTest(unittest.TestCase):
                 for key in ("tag", "tool", "base_variant", "registry_password"):
                     self.assertNotIn(key, call["params"])
                 row = json.loads((self.output / "fixture-member.json").read_text())
-                self.assertEqual(row["output"]["artifacts"], {"image": "registry.example/nest/tools/" + tool + "@sha256:" + "c" * 64})
+                self.assertEqual(row["output"]["artifacts"], {"image": "registry.gitlab.joyfullee.me/nest/tools/" + tool + "@sha256:" + "c" * 64})
                 MANIFEST["validate"](self.expected, {"schema": 1, "kind": "nest_release_candidate",
                                                   "release": self.expected["release"],
                                                   "expectations_digest": row["expectations_digest"], "outputs": [row["output"]]})
@@ -415,7 +482,7 @@ class CandidateBuildTest(unittest.TestCase):
             self.expected["consumers"] = [{"project": p, "decision": "rebuild" if p == project else "defer",
                                            "reason": "Fixture only", "members": [member["id"]] if p == project else []}
                                           for p in sorted(MANIFEST["TOOL_CONSUMERS"])]
-            self.env.update(CI_PROJECT_PATH=project, CI_REGISTRY_IMAGE="registry.example/" + project)
+            self.env.update(CI_PROJECT_PATH=project, CI_REGISTRY_IMAGE="registry.gitlab.joyfullee.me/" + project)
             self.assertEqual(self.cli().returncode, 1, tool)
         self.assertEqual(self.calls(), [])
 
@@ -446,7 +513,7 @@ class CandidateBuildTest(unittest.TestCase):
     def test_old_or_malformed_executor_receipt_stops_before_bolt(self):
         original = copy.deepcopy(self.receipt)
         for key, value in (("schema", 1), ("pipeline", True), ("sha", "d" * 40), ("image", 123),
-                           ("image", "registry.example/nest/config:latest")):
+                           ("image", "registry.gitlab.joyfullee.me/nest/config:latest")):
             self.receipt = copy.deepcopy(original)
             self.receipt[key] = value
             self.assertEqual(self.cli().returncode, 1)
