@@ -42,7 +42,7 @@ nest::kernel_cmdline:
   - 'intel_idle.max_cstate=2'
   - 'nvidia_drm.modeset=1'
 
-nest::storage_config: "%{alias('storage_initiator')}"
+nest::storage_config: "%{alias('nest::storage_initiator')}"
 nest::kernel_config:
   CONFIG_CRYPTO_CTS: m
   CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE: y

@@ -9,7 +9,7 @@ nest::journal: volatile
 nest::text_scaling_factor: 1.1
 nest::wifi: false
 
-nest::storage_config: "%{alias('storage_initiator')}"
+nest::storage_config: "%{alias('nest::storage_initiator')}"
 
 # This host's staged identity uses the new CA; legacy hosts keep their default.
 puppet::agent_server_hostname: 'puppet.eyrie'
