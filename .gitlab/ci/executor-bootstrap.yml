@@ -3,7 +3,7 @@
 'Compile executor bootstrap':
   stage: 'Build'
   image: 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
-  tags: ['owl']
+  tags: ['builder', 'zen5']
   variables:
     CPU: '$BUILD'
   script:

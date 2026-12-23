@@ -432,7 +432,7 @@ stages:
 
 'Build haswell':
   extends: .template
-  tags: ['amd64']
+  tags: ['builder', 'zen5']
   variables:
     CPU: 'haswell'
 
@@ -515,7 +515,7 @@ stages:
 'Check executor bootstrap selection':
   stage: 'Test'
   image: 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
-  tags: ['owl']
+  tags: ['builder', 'zen5']
   script:
     - 'python3 scripts/nest-executor-bootstrap.py --check-selection'
   rules:
@@ -526,7 +526,7 @@ stages:
 'Check release route selection':
   stage: 'Test'
   image: 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
-  tags: ['owl']
+  tags: ['builder', 'zen5']
   script:
     - 'python3 scripts/nest-release-route.py --check-selection'
   rules:
@@ -537,7 +537,7 @@ stages:
 'Freeze release inputs':
   image: 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
   stage: 'Build'
-  tags: ['owl']
+  tags: ['builder', 'zen5']
   variables:
     PYTHONDONTWRITEBYTECODE: '1'
   script:

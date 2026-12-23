@@ -143,7 +143,7 @@ def compile_graph(request: Any, env):
         graph[freezer] = {
             'stage': 'Candidates', 'needs': ['Release node ' + p for p in sorted(dependencies[name])],
             'allow_failure': False, 'inherit': {'variables': False},
-            'image': image, 'tags': ['owl'],
+            'image': image, 'tags': ['builder', 'zen5'],
             'script': ['python3 scripts/nest-release-graph.py --freeze-node'],
             'variables': {'RELEASE_INPUTS': 'true', 'RELEASE_GRAPH_NODE': 'verify-inputs' if verifying else 'true', 'RELEASE_GRAPH_MEMBER': name,
                           'RELEASE_GRAPH_INPUT_PIPELINE': env['CI_PIPELINE_ID'],
@@ -160,7 +160,7 @@ def compile_graph(request: Any, env):
         'stage': 'Candidates', 'needs': ['Release node ' + name for name in order],
         'allow_failure': False, 'inherit': {'variables': False},
         'image': 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34',
-        'tags': ['owl'], 'script': ['python3 scripts/nest-release-graph.py --accept'],
+        'tags': ['builder', 'zen5'], 'script': ['python3 scripts/nest-release-graph.py --accept'],
         'variables': {'RELEASE_INPUTS': 'true', 'RELEASE_GRAPH_INPUT_PIPELINE': env['CI_PIPELINE_ID'],
                       'RELEASE_GRAPH_INPUT_JOB': env['CI_JOB_ID'],
                       'RELEASE_GRAPH_INPUT_SHA256': hashlib.sha256(raw).hexdigest(),
