@@ -42,7 +42,7 @@ class nest::base::bootloader::uroot {
     }
   }
 
-  $nest::kernel_config.each |$setting, $value| {
+  $nest::effective_kernel_config.each |$setting, $value| {
     if $value and $value =~ /^Y$/ { # == is case insensitive
       nest::lib::kconfig { "u-root-${setting}":
         config  => '/usr/src/u-root-linux/.config',

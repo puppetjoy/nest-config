@@ -281,6 +281,15 @@ nest::uroot_tag: 'u-root/v0.15.0'
 nest::kernel_tag: 'stable/v6.18.56'
 nest::kernel_revision: 'a90c2d8f15fbb50a748b288d27f6509f43fc9730'
 
+# Opt in by role; do not provision iSCSI tools on unrelated hosts.
+storage_initiator:
+  CONFIG_ISCSI_TCP: m
+  CONFIG_NVME_TCP: m
+  CONFIG_NVME_HOST_AUTH: y
+  CONFIG_NVME_TCP_TLS: y
+  CONFIG_RPCSEC_GSS_KRB5_ENCTYPES_AES_SHA2: y
+  CONFIG_WIREGUARD: m
+
 nest::kernel_config:
   # Preferences
   CONFIG_LOCALVERSION: ''

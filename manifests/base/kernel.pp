@@ -10,7 +10,7 @@ class nest::base::kernel {
     default => $facts['profile']['architecture'],
   }
 
-  $nest::kernel_config.each |$config, $value| {
+  $nest::effective_kernel_config.each |$config, $value| {
     nest::lib::kconfig { $config:
       value => $value,
     }
@@ -28,7 +28,7 @@ class nest::base::kernel {
   }
 
   # Retain legacy modules for vendor rollback; use native DCO on newer kernels
-  $module_rebuild_exclude = $nest::kernel_config['CONFIG_OVPN'] in ['y', 'Y', 'm'] ? {
+  $module_rebuild_exclude = $nest::effective_kernel_config['CONFIG_OVPN'] in ['y', 'Y', 'm'] ? {
     true    => ' --exclude net-vpn/ovpn-dco',
     default => '',
   }
