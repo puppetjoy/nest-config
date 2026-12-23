@@ -37,8 +37,6 @@ describe 'Hermes broker runtime deployment boundary' do
       backend.on_kanban_task_blocked = lambda *a, **k: None
       terminal = types.ModuleType('agent_request_broker.native_terminal_notification')
       terminal.on_completed = lambda *a, **k: None
-      junior = types.ModuleType('agent_request_broker.junior_owner_command')
-      junior.authorize_command = lambda *a, **k: None
       defect = types.ModuleType('agent_request_broker.owner_defect_command')
       defect.request_command = lambda *a, **k: None
       package = types.ModuleType('agent_request_broker')
@@ -48,11 +46,10 @@ describe 'Hermes broker runtime deployment boundary' do
       # This unit models the delegated broker API, not its implementation.
       def register_writer(context):
           context.register_command('independent-defect', defect.request_command)
-          context.register_command('junior-authorize', junior.authorize_command)
           context.register_hook('kanban_task_blocked', backend.on_kanban_task_blocked)
           context.register_hook('kanban_task_completed', terminal.on_completed)
       writer.register = register_writer
-      for module in (backend, terminal, junior, defect, writer): sys.modules[module.__name__] = module
+      for module in (backend, terminal, defect, writer): sys.modules[module.__name__] = module
       class Context:
           def register_hook(self, name, callback): calls.append(('hook', name, callback))
           def register_command(self, name, callback, **kwargs): calls.append(('command', name, callback))
@@ -61,7 +58,7 @@ describe 'Hermes broker runtime deployment boundary' do
       namespace['register'](Context())
       assert {(kind, name) for kind, name, _ in calls} == {
           ('hook', 'kanban_task_blocked'), ('hook', 'kanban_task_completed'),
-          ('command', 'independent-defect'), ('command', 'junior-authorize')}
+          ('command', 'independent-defect')}
       assert next(callback for kind, name, callback in calls if (kind, name) == ('hook', 'kanban_task_blocked')) is backend.on_kanban_task_blocked
       assert next(callback for kind, name, callback in calls if (kind, name) == ('hook', 'kanban_task_completed')) is terminal.on_completed
     PYTHON
