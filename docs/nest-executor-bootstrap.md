@@ -193,8 +193,9 @@ Acquisition independently checks:
 3. The original result's input digest, member, source, artifacts and embedded
    schema-2 old-executor receipt. The old executor's actual successful job and
    independently read receipt must match; no future successor receipt is needed.
-4. The output must be an immutable architecture OpenBolt image under
-   `registry.gitlab.joyfullee.me/nest/tools/bolt/`. Jobs, original artifact bytes,
+4. Acquisition and successor acceptance require the exact OpenBolt repository
+   `registry.gitlab.joyfullee.me/nest/tools/bolt@sha256:` followed by 64 lowercase
+   hexadecimal digits. Tags and subpaths are not accepted. Jobs, original artifact bytes,
    executor receipt and native pipeline inventories are reacquired before use.
 
 Only fixed allowlisted GitLab GETs are used through existing `glab` authentication.

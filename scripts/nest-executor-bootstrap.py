@@ -169,7 +169,7 @@ def acquire(request, source, cpu, api) -> dict[str, Any]:
     result = B['decode'](raw_result)
     output = B['check_result'](expected, result, selector)
     image = output['artifacts']['image']
-    require(re.fullmatch(r'registry[.]gitlab[.]joyfullee[.]me/nest/tools/bolt/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}',
+    require(re.fullmatch(r'registry[.]gitlab[.]joyfullee[.]me/nest/tools/bolt@sha256:[0-9a-f]{64}',
                          image) is not None, 'unsupported OpenBolt publication')
     # Independently read the OLD executor job and actual receipt, not merely the
     # embedded declaration. No successor executor is a prerequisite for itself.
