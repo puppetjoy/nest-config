@@ -56,7 +56,7 @@ nest::app::hermes::gitlab_mr_note_poller_profile: 'talon'
 # Host browser tooling is Firefox-only; no downloaded Chrome rollback bundle.
 nest::app::hermes::browser_camofox_url: 'https://camofox.eyrie'
 
-nest::storage_config: "%{alias('storage_initiator')}"
+nest::storage_config: "%{alias('nest::storage_initiator')}"
 nest::kernel_config:
   CONFIG_CRYPTO_CTS: m
 
