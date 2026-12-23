@@ -2,6 +2,7 @@
 """Exercise real input publication and Git identity with local disposable fixtures."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -33,6 +34,17 @@ class ReleaseInputsTest(unittest.TestCase):
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                         PYTHONDONTWRITEBYTECODE='1')
         (self.checkout / 'tracked').write_text('Fixture only\n')
+        data = self.checkout / 'data'
+        (data / 'release').mkdir(parents=True)
+        (data / 'platform').mkdir()
+        self.review: dict = dict(reviewed=datetime.now(timezone.utc).date().isoformat(), security='fixture', configs='fixture')
+        for track, path in [('stable', 'common'), ('raspberrypi', 'platform/raspberrypi5')]:
+            self.review[track] = dict(version='6.18.1', revision='c' * 40)
+            suffix = "  CONFIG_LOCALVERSION: ''\n  CONFIG_LOCALVERSION_AUTO: n\n" if track == 'stable' else ''
+            (data / (path + '.yaml')).write_text(f"nest::kernel_tag: '{track}/v6.18.1'\n"
+                                                f"nest::kernel_revision: '{'c' * 40}'\n" + suffix)
+        self.kernel_policy = data / 'release/kernels.json'
+        self.kernel_policy.write_text(json.dumps(self.review))
         self.git('init', '-b', 'main')
         self.git('config', 'user.email', 'fixture@example.invalid')
         self.git('config', 'user.name', 'Fixture')
@@ -88,6 +100,9 @@ class ReleaseInputsTest(unittest.TestCase):
 
     def stage3(self, raw=None):
         self.expected = runpy.run_path(str(ROOT / 'spec/files/nest_release_manifest_test.py'))['fixture']()[0]
+        for member in self.expected['members']:
+            if member['compatibility']:
+                member['compatibility']['kernel'] = '6.18.1'
         self.policy = {'schema': 1, 'kind': 'nest_release_identity_trust', 'hosts': {'fixture-host': 'a' * 64}}
         policy = self.checkout / 'data/release/trust.json'
         policy.parent.mkdir(parents=True, exist_ok=True)
@@ -100,6 +115,29 @@ class ReleaseInputsTest(unittest.TestCase):
         self.expected['executor']['source'] = self.sha
         self.input.write_text(json.dumps(self.expected))
         return policy
+
+    def test_kernel_review_precedes_even_stage_zero_and_checks_host_overrides(self):
+        for days in (-1, 7):
+            reviewed = datetime.now(timezone.utc).date() - timedelta(days=days)
+            self.kernel_policy.write_text(json.dumps(dict(self.review, reviewed=reviewed.isoformat())))
+            self.git('commit', '-am', 'Invalid review date')
+            with self.assertRaisesRegex(ValueError, 'refresh'):
+                MODULE['check_kernels'](self.checkout, self.git('rev-parse', 'HEAD'), [self.member])
+        self.kernel_policy.write_text(json.dumps(self.review))
+        host = self.checkout / 'data/host/kestrel.yaml'
+        host.parent.mkdir()
+        host.write_text("nest::kernel_revision: 'stable/v6.18.1'\n")
+        self.git('add', 'data')
+        self.git('commit', '-m', 'Unreviewed override')
+        with self.assertRaisesRegex(ValueError, 'inventory'):
+            MODULE['check_kernels'](self.checkout, self.git('rev-parse', 'HEAD'), [])
+
+    def test_wrong_kernel_refuses_publication(self):
+        self.stage3()
+        self.expected['members'][2]['compatibility']['kernel'] = '6.18.1-temporary'
+        self.input.write_text(json.dumps(self.expected))
+        self.assertNotEqual(self.cli().returncode, 0)
+        self.assertFalse((self.checkout / 'release-inputs').exists())
 
     def test_stage3_uses_source_bound_public_policy_and_retains_exact_readback(self):
         policy = self.stage3()

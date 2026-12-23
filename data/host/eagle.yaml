@@ -9,14 +9,7 @@ nest::journal: volatile
 nest::text_scaling_factor: 1.1
 nest::wifi: false
 
-nest::kernel_config:
-  CONFIG_LOCALVERSION: '-storage1'
-  CONFIG_ISCSI_TCP: m
-  CONFIG_NVME_TCP: m
-  CONFIG_NVME_HOST_AUTH: y
-  CONFIG_RPCSEC_GSS_KRB5_ENCTYPES_AES_SHA2: y
-  CONFIG_NVME_TCP_TLS: y
-  CONFIG_WIREGUARD: m
+nest::storage_config: "%{alias('nest::storage_initiator')}"
 
 # This host's staged identity uses the new CA; legacy hosts keep their default.
 puppet::agent_server_hostname: 'puppet.eyrie'

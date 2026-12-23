@@ -171,6 +171,7 @@ def compile_graph(request: Any, env):
         # production assembler or emit a misleading graph acceptance receipt.
         del graph['Accept release graph']
     # Public source policy is checked before any graph can schedule Stage 3.
+    I['check_kernels'](Path(env['CI_PROJECT_DIR']), source, request['expectations']['members'])
     I['identity_trust'](request['expectations'], Path(env['CI_PROJECT_DIR']), source)
     receipt = dict(schema=1, kind='nest_release_graph_publication', source=source,
                    pipeline=int(env['CI_PIPELINE_ID']), job=int(env['CI_JOB_ID']), nodes=len(nodes),

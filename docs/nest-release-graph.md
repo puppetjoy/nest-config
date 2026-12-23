@@ -1,5 +1,50 @@
 # Native same-source release graph
 
+## Required Linux refresh before freezing inputs
+
+Review Linux separately from Portage for **every** release, including partial
+builds. Keep all active platforms in scope, including Kestrel even when its
+maintenance is deferred. A package snapshot is not a kernel security review.
+
+1. Check [kernel.org longterm releases](https://www.kernel.org/releases.json),
+   [stable changelogs](https://cdn.kernel.org/pub/linux/kernel/v6.x/) since the
+   last pins, Linux CVE announcements and the Raspberry Pi downstream branch.
+   Take suitable supported patch releases promptly. Assess downstream lag
+   against enabled features, especially storage integrity; resolve material
+   gaps before admitting affected consumers. Plan a supported series change
+   before EOL, not an automatic jump to a new major kernel.
+2. Run the Linux fork's normal pinned stable and Raspberry Pi syncs. Inspect
+   each upstream-to-stack log and compare carried changes against the previous
+   stack (including Pioneer PCI/DMA, Hawk vmwgfx and external module exports).
+   Check Makefile versions, tags and commits. Pin the full stack SHAs in common
+   and Raspberry Pi 5 Hiera. Do not add a host pin for an inherited fix.
+3. Capture running `/proc/config.gz` via inventory-backed Bolt, verify against
+   installed `.config`, and compare both upgrade and clean defconfig paths on
+   the pinned trees. Use the target ARCH and compiler, `make listnewconfig`,
+   apply merged role/platform/host settings, then `make LOCALVERSION= olddefconfig`
+   and `scripts/diffconfig`. Run `make LOCALVERSION= syncconfig` before a
+   separate `make -s LOCALVERSION= kernelrelease` check: `olddefconfig` alone
+   can leave the previous suffix in `include/config/auto.conf`.
+   Review additions and removals, not just requested
+   lines. Keep initiator and target roles separate. Check TLS/auth, WireGuard,
+   NFS/Kerberos and boot drivers. Fold temporary variants into standard settings.
+4. Update `data/release/kernels.json` with the review date, security disposition,
+   config evidence and exact pins. From the committed checkout run
+   `python3 scripts/nest-release-kernels.py` with upstream HTTPS and ordinary
+   GitLab Git access. Repeat immediately before freeze. A changed upstream or
+   tag requires renewed review. Record the result with release evidence.
+   The offline graph compiler and input publisher independently require a
+   committed review less than seven UTC dates old, matching canonical Hiera
+   declarations, no extra suffix/pin overrides and matching Stage 2/3
+   `compatibility.kernel` (plain release string). The freshness limit bounds
+   reuse, not the frequency of checking upstream. Long-running graphs must
+   allow for each node's freeze. Never refresh just the date to pass admission.
+5. Before promotion separately qualify each exact image, modules ABI, ZFS and
+   other external module rebuilds, firmware, DTBs, initramfs and boot entries.
+   Retain the previous generation, matching modules, initramfs and boot path.
+   Verify the running release and live services after authorized boot. Kestrel
+   needs separate maintenance authorization; a source pin grants none.
+
 Current admission: explicit candidate graph compilation is supported. Actual
 nonpublishing pipelines 11573 and 11574 rejected the former same-project
 multi-project node edge with `invalid_bridge_trigger`. Lint did not prove

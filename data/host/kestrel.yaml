@@ -16,8 +16,7 @@ nest::public_ssh: true
 nest::router: true
 
 nest::kernel_config:
-  CONFIG_LOCALVERSION: '-storage1'
-  # Compare LIO and nvmet over the same protected transport.
+  # Serve LIO and nvmet over protected transports.
   CONFIG_NVME_TARGET: m
   CONFIG_NVME_TARGET_TCP: m
   CONFIG_NVME_TARGET_AUTH: y
