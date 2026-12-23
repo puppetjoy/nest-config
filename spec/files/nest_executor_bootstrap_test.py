@@ -50,7 +50,9 @@ class ExecutorBootstrapTest(unittest.TestCase):
         self.api.expected = expected
         self.api.executor = T['receipt'](expected)
         output = candidate['outputs'][-1]
-        output['artifacts']['image'] = 'registry.gitlab.joyfullee.me/nest/tools/bolt/main@sha256:' + 'b' * 64
+        # Root publication format from the haswell executor receipt in Config job 69160.
+        output['artifacts']['image'] = ('registry.gitlab.joyfullee.me/nest/tools/bolt@sha256:'
+                                        '72f50798bd6d669720374c04de6d94896888ae890eb01adc5b1265cef8880d8e')
         self.api.result = dict(schema=1, kind='nest_release_member_result', release=expected['release'],
                                expectations_digest=R['digest'](expected),
                                executor_receipt=self.api.executor, output=output)
@@ -182,8 +184,11 @@ class ExecutorBootstrapTest(unittest.TestCase):
 
     def test_mutable_wrong_registry_or_wrong_executor_receipt_refuses(self):
         image = self.api.result['output']['artifacts']['image']
-        for value in ('nest/tools/bolt:latest', 'registry.example/nest/tools/bolt/main@sha256:' + 'b' * 64,
-                      'registry.gitlab.joyfullee.me/nest/tools/pdk/main@sha256:' + 'b' * 64):
+        repo, digest = image.split('@')
+        for value in (repo + '/main@' + digest, repo + '/haswell/server@' + digest,
+                      image.replace('/bolt@', '/pdk@'), image.replace('registry.gitlab.joyfullee.me', 'registry.example'),
+                      repo + ':latest', repo + ':latest@' + digest, image.replace('sha256:', 'sha512:'),
+                      image[:-1], image + '0', image[:-1] + 'A', image[:-1] + 'g', image + '\n'):
             self.api.result['output']['artifacts']['image'] = value
             self.reseal()
             with self.subTest(image=value), self.assertRaises(ValueError): self.acquire()
