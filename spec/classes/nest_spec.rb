@@ -129,9 +129,50 @@ describe 'nest' do
           facts
         end
 
-        it_should_and_should_not_contain_classes(stage1 + stage2 + stage3, workstation + mobile)
+        it_should_and_should_not_contain_classes(stage1 + stage2, workstation + mobile + stage3)
 
-        context 'with firmware required before mounting the real root' do
+        # A pending reboot or rollback can select a release other than uname -r.
+        [
+          ['amd64', 'generic', '6.18.57'],
+          ['amd64', 'generic', '6.18.56-storage1'],
+          ['arm64', 'raspberrypi5', '6.18.56-storage1'],
+          ['riscv', 'milkv-pioneer', '6.18.57-storage1'],
+          ['amd64', 'generic', '6.18.71'],
+        ].each do |arch, platform, running|
+          context "when converging #{platform} on #{running}" do
+            let(:facts) do
+              facts.merge(kernelrelease: running, machine_id: 'test', profile: { architecture: arch, platform: platform, variant: 'server' })
+            end
+            let(:params) { { kexec: true } }
+
+            it 'leaves the selected boot and rollback payloads untouched', :aggregate_failures do
+              is_expected.to compile.with_all_deps
+              is_expected.not_to contain_exec('kernel-install')
+              is_expected.not_to contain_nest__lib__build('kernel')
+              is_expected.not_to contain_file('/boot/loader/loader.conf')
+              is_expected.not_to contain_file('/etc/default/kexec-load')
+              is_expected.not_to contain_service('kexec-load')
+              is_expected.not_to contain_file('/boot/overlays')
+              is_expected.not_to contain_file('/boot/config.txt')
+              is_expected.not_to contain_file('/boot/riscv64/test-bundle.conf')
+              is_expected.not_to contain_file('/boot/riscv64/boot-bundle.conf')
+            end
+
+            context 'when building the next generation' do
+              let(:facts) { super().merge(build: 'stage3') }
+
+              it 'selects the unsuffixed build rather than the running ABI', :aggregate_failures do
+                is_expected.to compile.with_all_deps
+                is_expected.to contain_exec('kernel-install').with_command(%r{kernel-install add [0-9.]+ /})
+                is_expected.to contain_file('/boot/loader/loader.conf').with_content(%r{^default test-[0-9.]+\.conf$})
+                is_expected.to contain_file('/etc/default/kexec-load').with_content(%r{^IMAGE=/boot/test/[0-9.]+/linux$})
+              end
+            end
+          end
+        end
+
+        context 'when explicitly installing a prepared kernel with early firmware' do
+          let(:facts) { facts.merge(force_kernel_install: '1') }
           let(:params) { { initramfs_firmware: ['/lib/firmware/i915/dg2_huc_gsc.bin'] } }
 
           it { is_expected.to compile.with_all_deps }
