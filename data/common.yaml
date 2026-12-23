@@ -278,8 +278,8 @@ nest::arm_firmware_tag: 'arm/v2.12.0'
 nest::opensbi_tag: 'riscv-software-src/v1.7'
 nest::uboot_tag: 'u-boot/v2025.10'
 nest::uroot_tag: 'u-root/v0.15.0'
-nest::kernel_tag: 'stable/v6.18.56'
-nest::kernel_revision: 'a90c2d8f15fbb50a748b288d27f6509f43fc9730'
+nest::kernel_tag: 'stable/v6.18.71'
+nest::kernel_revision: '2b74b0535efd420cde2f2517fdbcec3771625652'
 
 # Opt in by role; do not provision iSCSI tools on unrelated hosts.
 nest::storage_initiator:

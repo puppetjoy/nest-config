@@ -22,7 +22,10 @@ maintenance is deferred. A package snapshot is not a kernel security review.
    installed `.config`, and compare both upgrade and clean defconfig paths on
    the pinned trees. Use the target ARCH and compiler, `make listnewconfig`,
    apply merged role/platform/host settings, then `make LOCALVERSION= olddefconfig`
-   and `scripts/diffconfig`. Review additions and removals, not just requested
+   and `scripts/diffconfig`. Run `make LOCALVERSION= syncconfig` before a
+   separate `make -s LOCALVERSION= kernelrelease` check: `olddefconfig` alone
+   can leave the previous suffix in `include/config/auto.conf`.
+   Review additions and removals, not just requested
    lines. Keep initiator and target roles separate. Check TLS/auth, WireGuard,
    NFS/Kerberos and boot drivers. Fold temporary variants into standard settings.
 4. Update `data/release/kernels.json` with the review date, security disposition,
