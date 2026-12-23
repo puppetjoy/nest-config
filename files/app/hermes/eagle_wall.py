@@ -619,14 +619,138 @@ def git(*args):
                       env=dict(os.environ, GLAB_CONFIG_DIR=str(PROFILE / 'glab')), timeout=7, stderr=subprocess.DEVNULL))
 
 
+# Sync mirrors have no validation job on an intentionally skipped push. Hermes
+# validates a supplied SHA, not the branch on which the controller happens to run.
+SYNC_ONLY = {'nest/forks/' + name for name in ('u-root', 'zsbl', 'opensbi', 'fip', 'rkbin', 'u-boot',
+                                               'arm-trusted-firmware')} | {'nest/gentoo/haskell', 'nest/gentoo/portage',
+                                                                          'nest/gentoo/stage3'}
+NO_PUSH = {'nest/tap', 'nest/forks/hermes-agent'}
+ACTIVE = {'CREATED', 'WAITING_FOR_RESOURCE', 'PREPARING', 'PENDING', 'RUNNING', 'SCHEDULED'}
+HEALTH_QUERY = """query($path: ID!, $branch: String!) {
+  project(fullPath:$path) {
+    visibility repository {commit(ref:$branch){sha}}
+    push:pipelines(ref:$branch,source:"push",first:2){nodes{...run}}
+    runs:pipelines(ref:$branch,first:6){nodes{...run}}
+    pipelineSchedules(first:20){pageInfo{hasNextPage} nodes{active ref cron nextRunAt lastPipeline{id}}}
+  }
+}
+fragment run on Pipeline {
+  id sha source status createdAt
+  jobs(first:60){pageInfo{hasNextPage} nodes{name status retried allowFailure finishedAt}}
+}"""
+
+
+def stamp(value):
+    return int(datetime.fromisoformat(value).timestamp())
+
+
+def classify(path, branch, obj, previous, now):
+    head = obj['repository']['commit']['sha']
+    schedules = obj['pipelineSchedules']
+    if not head or schedules['pageInfo']['hasNextPage']:
+        raise ValueError('Incomplete CI policy')
+    runs = {r['id']: r for key in ('push', 'runs') for r in obj[key]['nodes']
+            if r['source'] in ('push', 'web', 'api', 'trigger', 'pipeline', 'schedule')}
+    ordered = sorted(runs.values(), key=lambda r: int(r['id'].split('/')[-1]), reverse=True)
+    current = [r for r in ordered if r['sha'] == head]
+    if path in NO_PUSH:
+        current = [r for r in current if r['source'] == 'schedule']
+    push = next((r for r in current if r['source'] == 'push'), None)
+    gap = gap_since = None
+    if not push and path not in SYNC_ONLY | NO_PUSH:
+        gap = 'Missing branch checks'
+    active = [s for s in schedules['nodes'] if s['active'] and s['ref'] == branch]
+    if path == 'nest/overlay' and not active:
+        gap = 'Daily check missing'
+    for schedule in active:
+        # Nest currently has daily schedules only. Fail closed on a new cadence.
+        latest = runs.get((schedule['lastPipeline'] or {}).get('id'))
+        if not re.fullmatch(r'\d+ \d+ \* \* \*', schedule['cron']):
+            gap = 'Unknown check cadence'
+        elif not latest or latest['sha'] != head:
+            gap = 'Scheduled checks missing'
+        elif now - stamp(latest['createdAt']) > DAY + 3600 or stamp(schedule['nextRunAt']) < now - 3600:
+            gap = 'Daily check overdue'
+            gap_since = min(stamp(latest['createdAt']) + DAY, stamp(schedule['nextRunAt']))
+
+    # Replay attempts oldest first. A different job (e.g. another release
+    # target) cannot resolve a failure. Retried attempts supply onset only.
+    failed = dict(previous.get('blockers', {}))
+    building = passed = False
+    latest_runs = {}
+    for run in current:
+        names = tuple(sorted(j['name'] for j in run['jobs']['nodes'] if not j['allowFailure'] and not j['retried']))
+        key = (run['source'], names if run['source'] not in ('push', 'schedule') else ())
+        latest_runs.setdefault(key, run['id'])
+    # On a new head, carry the last broken branch through a rebuild or
+    # cancellation, not arbitrary historical failures before a green push.
+    prior = []
+    if path not in NO_PUSH | SYNC_ONLY and (not push or push['status'] != 'SUCCESS'):
+        for run in ordered:
+            if run in current:
+                continue
+            if run['status'] == 'SUCCESS' and run['source'] == 'push':
+                break
+            if run['status'] == 'FAILED':
+                prior.append(run)
+    for run in reversed(current + prior):
+        jobs = run['jobs']
+        incomplete = jobs['pageInfo']['hasNextPage'] or any(j['allowFailure'] is None or j['retried'] is None for j in jobs['nodes'])
+        if incomplete:
+            gap = 'Incomplete job list'
+        required = [j for j in jobs['nodes'] if j['allowFailure'] is False]
+        live = [j for j in required if j['retried'] is False]
+        for job in sorted(required, key=lambda j: not j['retried']):
+            name = job['name']
+            if job['status'] == 'FAILED':
+                since = stamp(job['finishedAt']) if job['finishedAt'] else None
+                if name not in failed or since and (not failed[name] or since < failed[name]):
+                    failed[name] = since
+            elif (job['status'] == 'SUCCESS' and not job['retried'] and run in current
+                  and not incomplete and job['finishedAt']
+                  and stamp(job['finishedAt']) >= (failed.get(name) or 0)):
+                failed.pop(name, None)
+        if run not in current:
+            continue
+        # Only the latest attempt of an equivalent set of checks determines
+        # progress and gaps; retain failures while a retry is in flight.
+        if run['id'] not in latest_runs.values():
+            continue
+        state = run['status']
+        if state in ACTIVE:
+            building = True
+        elif state == 'SKIPPED' and path in SYNC_ONLY and not live:
+            continue
+        elif state == 'SUCCESS' and live and all(j['status'] == 'SUCCESS' and j['finishedAt'] for j in live):
+            passed = True
+        elif state == 'FAILED' and not any(j['status'] == 'FAILED' for j in live):
+            gap = 'Blocking job unavailable'
+        elif state != 'FAILED':
+            missing = next((j for j in live if j['status'] != 'SUCCESS'), None)
+            gap_since = stamp(missing['finishedAt']) if missing and missing['finishedAt'] else None
+            gap = (missing['name'] if missing else 'Branch checks') + ' · ' + (state.lower() if state != 'SUCCESS' else 'incomplete')
+    if failed:
+        name = min(failed, key=lambda k: failed[k] or now)
+        return dict(health='Failing', reason=name, since=failed[name], blockers=failed, retry=building)
+    if gap:
+        return dict(health='Degraded', reason=gap, since=gap_since)
+    return dict(health='Building' if building else 'Healthy' if passed else 'Unmonitored')
+
+
+def project_health(project, previous):
+    path, branch = project['path_with_namespace'], project['default_branch']
+    response = git('graphql', '-f', 'query=' + HEALTH_QUERY, '-f', 'path=' + path, '-f', 'branch=' + branch)
+    obj = response['data']['project']
+    if response.get('errors') or obj['visibility'] != 'public':
+        raise ValueError('CI unavailable')
+    return classify(path, branch, obj, previous, time.time())
+
+
 def pipelines(project):
     fields = """fragment jobFields on CiJob {id name stage{name} runner{id} startedAt finishedAt createdAt status pipeline{... on Pipeline{source}}}"""
-    query = """query($path: ID!, $branch: String!) {
+    query = """query($path: ID!) {
       project(fullPath:$path) {
         name visibility
-        main:pipelines(ref:$branch,first:1){nodes{status updatedAt}}
-        mr:pipelines(source:"merge_request_event",first:1){nodes{status updatedAt}}
-        failures:pipelines(status:FAILED,first:1){nodes{updatedAt}}
         jobs(statuses:[RUNNING,PENDING,WAITING_FOR_RESOURCE,PREPARING],first:20){
           pageInfo{hasNextPage}
           nodes{...jobFields}
@@ -641,15 +765,10 @@ def pipelines(project):
       }
     }""" + fields
     path = project['path_with_namespace']
-    obj = git('graphql', '-f', 'query=' + query, '-f', 'path=' + path, '-f', 'branch=' + project['default_branch'])['data']['project']
+    obj = git('graphql', '-f', 'query=' + query, '-f', 'path=' + path)['data']['project']
     if obj['visibility'] != 'public':
         return None
-    def stamp(value):
-        return int(datetime.fromisoformat(value).timestamp())
     result = dict(name=obj['name'].strip(), jobs=[], more=obj['jobs']['pageInfo']['hasNextPage'])
-    for key in ('main', 'mr', 'failures'):
-        for item in obj[key]['nodes']:
-            result[key] = [item.get('status'), stamp(item['updatedAt'])]
     done = attempt('recent', lambda: git('graphql', '-f', 'query=' + recent, '-f', 'path=' + path)['data']['project'])
     if done and done['visibility'] != 'public':
         return None
@@ -670,15 +789,34 @@ def pipelines(project):
     return result
 
 
-def builds():
-    projects = git('groups/nest/projects?include_subgroups=true&with_shared=false&archived=false&visibility=public&per_page=100')
-    public = [p for p in projects if p.get('public_jobs') and p.get('builds_access_level') == 'enabled' and p['visibility'] == 'public' and p['path_with_namespace'].startswith('nest/') and p.get('default_branch')]
+def builds(previous=None):
+    prior = {row.get('project'): row for row in (previous or {}).get('rows', [])}
+    projects = []
+    while True:
+        page = git('groups/nest/projects?include_subgroups=true&with_shared=false&archived=false&visibility=public'
+                   f'&per_page=100&page={len(projects) // 100 + 1}')
+        projects.extend(page)
+        if len(page) < 100:
+            break
+    public = [p for p in projects if p.get('public_jobs') and p.get('builds_access_level') == 'enabled'
+              and p['visibility'] == 'public' and p['path_with_namespace'].startswith('nest/') and p.get('default_branch')]
+
+    def collect(project):
+        old = prior.get(project['id'], {})
+        row = attempt('jobs', lambda: pipelines(project)) or dict(name=project['name'].strip(), jobs=[], historyPartial=True)
+        result = attempt('health', lambda: project_health(project, old))
+        if not result:
+            result = dict(health='Degraded', reason='Checks unavailable', incomplete=True)
+            if old.get('blockers'):
+                result.update(health='Failing', reason=old['reason'], since=old.get('since'), blockers=old['blockers'])
+        return dict(row, project=project['id'], **result)
+
     with ThreadPoolExecutor(4) as pool:
-        rows = list(pool.map(lambda p: attempt('pipeline', lambda: pipelines(p)), public))
+        rows = list(pool.map(collect, public))
     for project, row in zip(public, rows):
-        if row and sum(p['name'].strip().casefold() == row['name'].casefold() for p in public) > 1:
+        if sum(p['name'].strip().casefold() == row['name'].casefold() for p in public) > 1:
             row['name'] += ' · ' + project['namespace']['name']
-    return dict(rows=list(filter(None, rows)), partial=not public or None in rows or len(projects) == 100)
+    return dict(rows=rows, partial=not public or any(row.get('incomplete') for row in rows))
 
 
 def runners():
@@ -720,7 +858,7 @@ def snapshot(previous):
     trends = {key: history(previous, key, now, sum(n['used'][i] for n in nodes.values()) if complete else None)
               for i, key in enumerate(('cores', 'workingSet'))}
     sources = dict(agents=lambda: roster(previous, now), inference=lambda: inference(previous, now), memory=memory, limits=limits,
-                   builds=builds, runners=runners)
+                   builds=lambda: builds(previous.get('builds')), runners=runners)
     with ThreadPoolExecutor(6) as pool:
         panels = dict(zip(sources, pool.map(lambda k: cached(previous, k, now, sources[k]), sources)))
     return dict(**panels, fleetCPU=history(previous, 'fleetCPU', now, cpu[0] if cpu else None), cpu=cpu,

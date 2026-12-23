@@ -92,19 +92,18 @@ main.agents{--accent:#65e6b1}main.builds{--accent:#ffbd83}
 .builds .row>*{overflow:hidden;text-overflow:ellipsis;padding-right:4px}
 .runners .row{grid-template-columns:12% 10% 8% 10% 10% 50%}
 .builds .legend{font-size:16px;letter-spacing:.4px}
-.pipeline-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
-.pipeline-line{display:grid;grid-template-columns:minmax(0,1fr) 36px 36px;align-items:center;height:var(--pitch);font-size:min(21px,calc(var(--pitch)*.76));line-height:1.1}
-.pipeline-line+.pipeline-line{border-top:1px solid #243446}
-.pipeline-line.legend{height:32px}.pipeline-line.legend span{text-align:center}
-.pipeline-name{white-space:nowrap;transform-origin:left center;margin-right:6px;font-weight:600}
-.pipeline-line svg{justify-self:center;width:min(24px,calc(var(--pitch)*.86));height:auto;stroke-linecap:round}
-.pipeline-spin{animation:pipeline-turn 1.3s linear infinite}
-@keyframes pipeline-turn{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.pipeline-spin{animation:none}}
-.pipelines h3{margin:10px 0 0;height:36px;border-top:1px solid #415367;color:#c0cfe0;font-size:18px;line-height:36px}
-.pipeline-history{color:#afc1d6;font-size:min(18px,calc(var(--pitch)*.64))}
-.pipeline-history .pipeline-line{grid-template-columns:minmax(0,1fr) auto;height:calc(var(--pitch)*.8);font-size:inherit}
-.pipeline-history .pipeline-name{font-weight:500}
+.health-grid,.attention{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:26px}
+.health-line,.issue{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:center;height:var(--pitch);font-size:min(22px,calc(var(--pitch)*.73));font-weight:600;line-height:1.1;border-bottom:1px solid #28394a}
+.health-name{white-space:nowrap;transform-origin:left center}
+.health svg{width:22px;height:22px;flex:none;stroke-linecap:round;stroke-linejoin:round}
+.health-counts,.health-counts span{display:flex;align-items:center;gap:5px}
+.health-counts{justify-content:space-between;height:40px;font-size:18px;color:#dce6f5;margin-bottom:6px}
+.health h3{margin:10px 0 0;height:42px;line-height:42px;font-size:23px;color:var(--accent)}
+.attention{grid-template-columns:1fr;font-size:20px;color:#c0cfe0}
+.issue{grid-template-columns:minmax(0,1fr) auto;gap:10px;height:var(--issue);font-size:min(20px,calc(var(--issue)*.72));font-weight:450}
+.issue b{color:#f4f7ff}
+.attention.dense{grid-template-columns:repeat(2,minmax(0,1fr))}
+
 .empty{color:#b5c5da;text-align:center;margin:45px auto}
 </style>
 <main><div id="story" aria-hidden="true"></div><header><h1></h1><small id="stamp" class="warn" hidden></small><time></time></header><div id="pages"></div></main>
@@ -408,35 +407,30 @@ function agents(stale){
  <section class="honcho">${title('Honcho',`SDK ${version('Honcho SDK',stale)} · ${source(m)}`)}${pair('Messages',number(m.messages))}${pair('Documents',number(m.documents))}
  ${pair('Added in 24 hours',number(m.growth))}${pair('Awaiting processing',number(m.queued))}</section></aside>`;
 }
-const pipelineMarks={
- SUCCESS:'<circle cx="12" cy="12" r="5" fill="#58bca9"/>',
- FAILED:'<path d="M5 5L19 19M19 5L5 19" stroke="#ff788d" stroke-width="4.5"/>',
- RUNNING:'<path d="M12 4a8 8 0 1 1-8 8" stroke="#68deff" stroke-width="3.5"/>',
- PENDING:'<circle cx="12" cy="12" r="6" fill="#ffbe55"/>',
- SKIPPED:'<circle cx="12" cy="12" r="6" stroke="#93a7bd" stroke-width="2"/>',
- CANCELED:'<path d="M12 5a7 7 0 1 0 .01 0M7 17L17 7" stroke="#aabacf" stroke-width="2"/>',
- ABSENT:'<circle cx="12" cy="12" r="2.5" fill="#596d83"/>',
- UNKNOWN:'<path d="M7 8c0-7 11-7 10 0 0 3-5 3-5 6M12 19v.1" stroke="#c5acff" stroke-width="3"/>',
+const healthMarks={
+ Healthy:'<path stroke="#63e6ac" stroke-width="4" d="M4 12l5 5L20 6"/>',
+ Failing:'<path stroke="#ff8396" stroke-width="4" d="M5 5l14 14M5 19L19 5"/>',
+ Degraded:'<path fill="#ffd269" d="M12 1L24 22H0Z"/><path stroke="#111e2e" stroke-width="2.8" d="M12 9v5m0 4v.1"/>',
+ Building:'<path stroke="#68deff" stroke-width="4" d="M12 3a9 9 0 1 1-9 9"/>',
+ Unmonitored:'<path stroke="#a1b0c5" stroke-width="3" d="M5 12h14"/>'
 };
-function pipelineMark(value,scope){
- const state=value==null?'ABSENT':value[0]||'UNKNOWN';
- const key=['CREATED','PREPARING','WAITING_FOR_RESOURCE','SCHEDULED'].includes(state)?'PENDING':state;
- const label=scope+': '+(state==='ABSENT'?'No pipeline':esc(state).replaceAll('"','&quot;').replaceAll('_',' ').toLowerCase());
- return `<svg viewBox="0 0 24 24" fill="none" role="img" aria-label="${label}" class="${key==='RUNNING'?'pipeline-spin':''}"><title>${label}</title>${Object.hasOwn(pipelineMarks,key)?pipelineMarks[key]:pipelineMarks.UNKNOWN}</svg>`;
-}
-function pipelines(projects,partial,freshness){
- const history=projects.filter(p=>recent(p.failures?.[1],604800)).sort((a,b)=>b.failures[1]-a.failures[1]);
- const half=items=>Math.ceil(items.length/2);
- // Share the space below the headings, reserving five history rows to avoid layout shifts.
- const pitch=Math.min(35,780/(half(projects)+.8*Math.max(5,half(history))));
- const columns=(items,header,line)=>[items.slice(0,half(items)),items.slice(half(items))]
-  .map(group=>`<div>${header}${group.map(p=>`<div class="pipeline-line">${line(p)}</div>`).join('')}</div>`).join('');
- const header='<div class="pipeline-line legend">Project<span aria-label="Default branch">D</span><span aria-label="Latest merge request">MR</span></div>';
- const roster=columns(projects,header,p=>`<span class="pipeline-name${p.main?.[0]==='FAILED'?' bad':''}">${esc(p.name)}</span>${pipelineMark(p.main,'Default')}${pipelineMark(p.mr,'Latest MR')}`);
- const failures=columns(history,'',p=>`<span class="pipeline-name">${esc(p.name)}</span><span>${age(p.failures[1])}</span>`);
- return `<section class="pipelines" style="--pitch:${pitch}px">${title('Pipelines',`${projects.length} projects${partial?' · Partial':''} · ${freshness}`)}
- <div class="pipeline-grid">${roster}</div><h3>Recent failures · 7d</h3>
- <div class="pipeline-grid pipeline-history">${history.length?failures:partial?'Coverage incomplete':'None'}</div></section>`;
+function projectHealth(projects,b,stale){
+ const expired=stale||b.stale||!recent(b.time,420);
+ const rows=projects.map(p=>p.health==='Failing'||(!expired&&Object.hasOwn(healthMarks,p.health))?p:
+  {...p,health:'Degraded',reason:expired?'Stale checks':'Checks unavailable',since:null});
+ const issues=rows.filter(p=>['Failing','Degraded'].includes(p.health)).sort((x,y)=>Number(y.health==='Failing')-Number(x.health==='Failing'));
+ const mark=s=>`<svg viewBox="0 0 24 24" fill="none" role="img" aria-label="${s}">${healthMarks[s]}</svg>`;
+ const counts=Object.keys(healthMarks).map(s=>`<span>${mark(s)}${rows.filter(p=>p.health===s).length} ${s}</span>`).join('');
+ const split=Math.ceil(rows.length/2), dense=issues.length>7;
+ const lines=Math.ceil(issues.length/(dense?2:1));
+ const pitch=Math.min(35,Math.floor(760/(split+Math.max(4,lines)*.9)));
+ const height=Math.min(36,Math.floor((760-pitch*split)/Math.max(1,lines)));
+ const roster=[rows.slice(0,split),rows.slice(split)].map(group=>`<div>${group.map(p=>
+  `<div class="health-line">${mark(p.health)}<span class="health-name">${esc(p.name)}</span></div>`).join('')}</div>`).join('');
+ const attention=issues.map(p=>`<div class="issue"><span class="health-name"><b>${esc(p.name)}</b> · ${esc(p.reason||'Checks unavailable')}${p.retry?' · building':''}</span><span>${p.since?age(p.since):''}</span></div>`).join('');
+ return `<section class="health" style="--pitch:${pitch}px;--issue:${height}px">${title('Project Health',`${rows.length} projects${b.partial?' · Partial':''} · ${source(b)}`)}
+ <div class="health-counts">${counts}</div><div class="health-grid">${roster}</div><h3>Needs attention</h3>
+ <div class="attention${dense?' dense':''}">${attention||(expired||b.partial||!rows.length?'Coverage incomplete':'No outstanding checks')}</div></section>`;
 }
 function builds(stale){
  const {builds:b={},runners:r={}}=data;
@@ -468,7 +462,7 @@ function builds(stale){
  ${head('Project','Job','Runner','State','Age')}${jobRows||`<div class="empty">${partial?'Job coverage incomplete':'No active or recent public Nest jobs'}</div>`}</section>
  <section class="runners">${title('Runners',`${version('GitLab Runner',stale)} · ${busy} busy / ${online} online${extra(runners.length,11)} · ${source(r)}`)}
  ${head('Host','Arch','Role','State','Version','Public job · current or last seen')}${runnerRows}</section></aside>
- ${pipelines(projects,partial,source(b))}`;
+ ${projectHealth(projects,b,stale)}`;
 }
 function render(){
  const stale=!recent(data.time,420)||!recent(received,90);
@@ -481,8 +475,8 @@ function render(){
  stamp.textContent=stamp.hidden?'':Number.isFinite(data.time)&&data.time>0&&data.time<=now()+30?
   `Data stale · ${age(data.time)} ago`:'Data unavailable';
  $('#pages').innerHTML=[nest,eyrie,agents,builds][selected](stale);
- // Measure in unscaled wall coordinates; keep both status tracks fixed for long names.
- for(const name of document.querySelectorAll('.pipeline-name')){
+ // Measure in unscaled wall coordinates; keep the health indicators fixed for long names.
+ for(const name of document.querySelectorAll('.health-name')){
   if(name.scrollWidth>name.clientWidth)name.style.transform=`scaleX(${name.clientWidth/name.scrollWidth})`;
  }
 }
