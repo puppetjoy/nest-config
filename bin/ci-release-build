@@ -2,6 +2,8 @@
 """Run one frozen Stage or supported tool candidate using existing Bolt."""
 
 import argparse
+import base64
+from contextlib import contextmanager, nullcontext
 import importlib.util
 import json
 import os
@@ -135,6 +137,37 @@ def prepare(expected, member_id, receipt, placement=None):
     return member, params, {"project": member["project"], "sha": os.environ["CI_COMMIT_SHA"], "pipeline": pipeline, "job": job}
 
 
+@contextmanager
+def image_environment(member, output):
+    # prepare already binds CI_PROJECT_PATH and CI_REGISTRY_IMAGE to the
+    # frozen member. Never send credentials to a job-selected registry.
+    registry = "registry.gitlab.joyfullee.me"
+    env = os.environ.copy()
+    require(env.get("CI_REGISTRY") == registry)
+    require(env.get("CI_REGISTRY_IMAGE") == registry + "/" + member["project"])
+    require(env.get("CI_REGISTRY_USER") == "gitlab-ci-token")
+    token = env.pop("CI_JOB_TOKEN", "")
+    require(token and token == env.pop("CI_REGISTRY_PASSWORD", None) and not re.search(r"\s", token))
+    env.pop("CI_REPOSITORY_URL", None)  # also embeds the job token
+    # Ignore job TMPDIR and any bootstrap login. Bolt's localhost scripts
+    # inherit REGISTRY_AUTH_FILE; even remote Podman reads it client-side.
+    with tempfile.TemporaryDirectory(dir="/tmp") as private:
+        auth = Path(private) / "auth.json"
+        require(output not in auth.resolve().parents and Path(env["CI_PROJECT_DIR"]).resolve() not in auth.resolve().parents)
+        with auth.open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(b'{"auths":{}}')
+        env["REGISTRY_AUTH_FILE"] = str(auth)
+        login = subprocess.run(["podman", "login", "--authfile", str(auth), "--username", "gitlab-ci-token",
+                                "--password-stdin", registry], input=token.encode() + b"\n", env=env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        require(login.returncode == 0)
+        require(not auth.is_symlink() and auth.is_file() and not auth.stat().st_mode & 0o077)
+        encoded = base64.b64encode(("gitlab-ci-token:" + token).encode()).decode()
+        require(release.load(auth)["auths"] == {registry: {"auth": encoded}})
+        yield env
+
+
 def execute(expected, member_id, receipt, directory, placement=None):
     member, params, producer = prepare(expected, member_id, receipt, placement)
     directory = Path(directory)
@@ -151,8 +184,9 @@ def execute(expected, member_id, receipt, directory, placement=None):
         os.fsync(stream.fileno())
     # Bolt prints the plan's returned object in JSON mode (no streaming). Raw
     # apply reports/errors stay in private local temporary files, never artifacts.
-    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
-        env = dict(os.environ, BOLT_CLEANUP_CMD="podman stop " + params["container"] + " >&/dev/null")
+    environment = nullcontext(os.environ.copy()) if member["stage"] == "stage3" else image_environment(member, directory)
+    with environment as env, tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
+        env["BOLT_CLEANUP_CMD"] = "podman stop " + params["container"] + " >&/dev/null"
         plan = member["project"].rsplit("/", 1)[1] if member["stage"] == "tool" and member["project"] != "nest/tools/llama.cpp" else member["stage"]
         result = subprocess.run([str(PROJECT / "bin" / "bolt-wrapper"), "plan", "run", "nest::build::" + plan,
                                  "--project", str(PROJECT), "--params", "-", "--format", "json"],
