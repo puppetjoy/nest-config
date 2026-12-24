@@ -89,7 +89,7 @@ def admit(hip):
     return available, busy
 
 
-def compute(backend, pairs, delay, expected):
+def compute(backend, inputs, delay, expected):
     hip = backend == 'hip'
     if socket.gethostname().split('.')[0] != ('owl' if hip else 'falcon'):
         raise SystemExit('wrong host')
@@ -101,6 +101,7 @@ def compute(backend, pairs, delay, expected):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise SystemExit('GPU job already active')
+    _, pairs = inputs()
     time.sleep(delay)
     admit(hip)
     name = c.create_string_buffer(256)

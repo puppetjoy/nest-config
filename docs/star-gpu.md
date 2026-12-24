@@ -30,8 +30,8 @@ Check the exact `star-lab-ID.service` on its host before assuming cancellation.
 ## Verification and limits
 
 From a writable worker directory on Owl, replay both independently. Each uses
-a disposable HOME under the current directory, real hardware, and the normal
-SSH account and known hosts. Repeat later if admission refuses a busy device.
+a disposable HOME under the current directory, real hardware, and the dedicated
+CUDA transport for Falcon (no profile SSH configuration or agent). Repeat later if admission refuses a busy device.
 
 ```sh
 /usr/bin/python3 -I /usr/local/share/star-gpu/replay.py /usr/local/bin/star-gpu hip
@@ -44,8 +44,8 @@ checks unit exit and exercises modes, selective expiry and removal. Also check
 `stat -c '%U %a' ~/.local/share/star-pattern-lab` after Puppet convergence.
 
 * Default HIP uses Owl's HIPRTC and Radeon 8060S gfx1151. Explicit CUDA sends
-  fixed source and numeric data over batch SSH to `joy@falcon.nest` for the
-  NVIDIA driver to JIT PTX on the RTX 4060 sm_89. No persistent Falcon install,
+  only validated numeric JSON over batch SSH to `joy@falcon.nest`. The fixed
+  program on Falcon uses the NVIDIA driver to JIT PTX on the RTX 4060 sm_89. No
   automatic retry on another device, agent forwarding or host-key enrollment.
 * 1–65,536 pairs, JSON up to 1 MiB, finite coordinates within ±1e12. Two
   device buffers total at most 1 MiB. Driver context and JIT overhead are
@@ -63,7 +63,23 @@ checks unit exit and exercises modes, selective expiry and removal. Also check
   records are capped at 64; `star-gpu prune` and each submission remove only
   matching regular job records older than seven days. No timer while idle.
 
-Integrate `nest::star_lab::gpu` on Owl only. To retire it, let jobs finish or
-cancel by ID. Use Puppet to ensure the launcher link and three installed files
-under `/usr/local/share/star-gpu` are absent before dropping inclusion. Preserve
-private data. There is no persistent worker service or driver change to undo.
+## Transport and rollback
+
+`nest::star_lab::gpu` manages the program on both hosts. Owl uses a dedicated
+0400 key from encrypted Hiera, no profile or agent identities, and strict
+verification against `/etc/ssh/ssh_known_hosts`. Falcon's dedicated
+`authorized_keys2` entry accepts only Owl's IPv4 source, disables forwarding,
+PTY and user rc, and forces the installed dispatcher. It accepts only run with
+bounded delay and expected architecture, status, cancel and is-active checks
+for `cuda-` plus 32 lowercase hex digits. Input is checked again under the
+service limits and lock. No SSH command, Python source, paths or service
+properties are supplied by the caller. This is a job capability shared by
+the Owl UID, not authentication of a particular agent. Do not copy the key.
+
+Apply `star_gpu_transport` on Falcon before Owl. Check that `authorized_keys2`
+is unused before first installation. No daemon restart is needed. For rollback,
+drain jobs, remove the dedicated authorization first via Puppet, then ensure
+`/etc/star-gpu/key` and Falcon's two program files are absent. Revert the
+class and host changes through normal review and reapply Owl's previous files.
+Leave CUDA disabled for Star until a bounded transport is available; do not
+substitute a login key. Preserve results and unrelated SSH files.
