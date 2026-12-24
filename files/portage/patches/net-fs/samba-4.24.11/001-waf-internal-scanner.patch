@@ -1,0 +1,11 @@
+Use Waf's built-in C preprocessor scanner by default. Configure probes
+can finish compilation without the matching .d file required by gccdeps.
+Keep --enable-gccdeps available for explicit opt-in.
+
+--- a/buildtools/wafsamba/wscript
++++ b/buildtools/wafsamba/wscript
+@@ -186,3 +186,3 @@
+                    help=("Enable use of gcc -MD dependency module"),
+-                   action="store_true", dest='enable_gccdeps', default=True)
++                   action="store_true", dest='enable_gccdeps', default=False)
+     gr.add_option('--pedantic',
