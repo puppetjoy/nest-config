@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Supervise the COSI processes outside the worker network."""
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess as sp
 import tempfile
 import threading
 import time
+import uuid
 
 SCRIPT = Path(__file__).name
 if SCRIPT == 'eyrie-cosi-test.py':
@@ -24,6 +26,8 @@ API = 'https://control-plane.eyrie:6443'
 SOCKET = 'unix:///socket/cosi.sock'
 STOP = threading.Event()
 ROLES = ('controller', 'sidecar')
+RUN = Path('/run')
+PREFIX = f'eyrie-cosi-{SCOPE}-'
 
 
 def kubectl(*args):
@@ -73,8 +77,8 @@ def storage():
     return info['Id'], info['State']['Pid']
 
 
-def start(root, role, pid):
-    args = ['podman', 'run', '--rm', '--pull=never', f'--name=eyrie-cosi-{SCOPE}-' + role,
+def start(root, role, pid, instance):
+    args = ['podman', 'run', '--rm', '--pull=never', f'--name={PREFIX}{role}-{instance}',
             '--cidfile=' + str(root / (role + '.cid')), '--read-only', '--read-only-tmpfs=false',
             '--user=65534:65534', '--cap-drop=all', '--security-opt=no-new-privileges',
             '--memory=8g', '--memory-swap=8g', '--cpus=2', '--log-driver=none',
@@ -98,7 +102,21 @@ def start(root, role, pid):
 def main():
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
-    with tempfile.TemporaryDirectory(dir='/run', prefix=f'eyrie-cosi-{SCOPE}-') as work:
+    # Serialize admission through teardown. A previous supervisor can also
+    # leave live containers behind, so the lock alone is not sufficient.
+    with (RUN / f'eyrie-cosi-{SCOPE}.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        roles = '|'.join(('driver', *ROLES))
+        states = sp.check_output(['podman', 'ps', '--all', '--filter', f'name=^{PREFIX}({roles})(-|$)',
+                                  '--format', '{{.State}}'], text=True, timeout=10)
+        if any(state not in ('exited', 'stopped') for state in states.splitlines()):
+            raise RuntimeError(f'{SCOPE} COSI role not confirmed stopped')
+        supervise()
+
+
+def supervise():
+    instance = uuid.uuid4().hex
+    with tempfile.TemporaryDirectory(dir=RUN, prefix=PREFIX) as work:
         root = Path(work)
         (root / 'socket').mkdir()
         os.chown(root / 'socket', 65534, 65534)
@@ -110,7 +128,7 @@ def main():
             for role in ('driver', *ROLES):
                 if STOP.is_set() or generation != storage():
                     return
-                procs[role] = start(root, role, generation[1])
+                procs[role] = start(root, role, generation[1], instance)
             while not STOP.wait(10):
                 for role, proc in procs.items():
                     if proc.poll() is not None:
