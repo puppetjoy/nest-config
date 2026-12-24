@@ -103,6 +103,15 @@ class Worker(unittest.TestCase):
         status = dict(before, state='CONTAINER_EXITED', exitCode=0, reason='Completed', log=log, offset=100 + len(log),
                       finishedAt='2026-01-02T00:00:04Z', observed=before['observed'] + 30 * w.NS)
         w.shutdown(self.pins, before, status)
+        # MariaDB 12.3 emits the checkpoint without an InnoDB prefix.
+        checkpoint = '2026-01-02  0:00:02 0 [Note] Shutdown completed; log sequence number 149572101; transaction id 27'
+        current = log.replace('InnoDB: Shutdown completed', checkpoint)
+        w.shutdown(self.pins, before, dict(status, log=current, offset=100 + len(current)))
+        for bad in (current.replace('149572101', ''), current.replace('id 27', 'id ?'),
+                    current.replace('[Note]', '[Warning]'), current.replace('id 27', 'id 27 incomplete'),
+                    current.replace('2026-01-02T', '2001-01-02T'), current + current.splitlines(True)[1],
+                    current.replace(checkpoint, 'Shutdown completed')):
+            self.assertRaises(ValueError, w.shutdown, self.pins, before, dict(status, log=bad, offset=100 + len(bad)))
         for bad in (dict(exitCode=137), dict(reason='OOMKilled'), dict(id='b' * 64), dict(state='CONTAINER_RUNNING'),
                     dict(boot=uid()), dict(startedAt='2026-01-01T00:00:00Z'), dict(file=[11, 3]),
                     dict(metadata=dict(name='mariadb', attempt=3), logPath=before['logPath'].replace('2.log', '3.log')),

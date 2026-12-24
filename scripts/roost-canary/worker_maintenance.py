@@ -275,6 +275,10 @@ def shutdown(pins, before, status):
         check(stream in ('stdout', 'stderr') and flag == 'F' and last <= stamp_ns <= finish, 'log bounds')
         last = stamp_ns
         found = [m for m in markers if m in message]
+        # MariaDB 12.3 omits the engine label on the final checkpoint.
+        if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2} [ 0-2][0-9]:[0-5][0-9]:[0-5][0-9] 0 \[Note\] '
+                        r'Shutdown completed; log sequence number [0-9]+; transaction id [0-9]+', message):
+            found.append(markers[1])
         check(len(found) <= 1, 'ambiguous marker')
         seen.extend(found)
     check(seen == markers, 'shutdown sequence')
