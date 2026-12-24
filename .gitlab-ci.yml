@@ -419,6 +419,9 @@ stages:
     - *skip_snapshot_or_fixture
     - if: *runner_smoke_selection
       when: never
+    - &skip_release_source_aliases
+      if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_TITLE =~ /^release-source: /'
+      when: never
     - if: '$RELEASE_GRAPH =~ /[\s\S]/ || $RELEASE_GRAPH_FILE =~ /[\s\S]/ || $RELEASE_GRAPH_NODE =~ /[\s\S]/ || $RELEASE_GRAPH_MEMBER =~ /[\s\S]/ || $RELEASE_GRAPH_INPUT_PIPELINE =~ /[\s\S]/ || $RELEASE_GRAPH_INPUT_JOB =~ /[\s\S]/ || $RELEASE_GRAPH_INPUT_SHA256 =~ /[\s\S]/ || $RELEASE_GRAPH_ROOT_PIPELINE =~ /[\s\S]/'
       when: never
     - if: '$RELEASE_INPUTS'
@@ -511,6 +514,7 @@ stages:
     - *skip_snapshot_or_fixture
     - if: *runner_smoke_selection
       when: never
+    - *skip_release_source_aliases
     - if: '$RELEASE_GRAPH =~ /[\s\S]/ || $RELEASE_GRAPH_FILE =~ /[\s\S]/ || $RELEASE_GRAPH_NODE =~ /[\s\S]/ || $RELEASE_GRAPH_MEMBER =~ /[\s\S]/ || $RELEASE_GRAPH_INPUT_PIPELINE =~ /[\s\S]/ || $RELEASE_GRAPH_INPUT_JOB =~ /[\s\S]/ || $RELEASE_GRAPH_INPUT_SHA256 =~ /[\s\S]/ || $RELEASE_GRAPH_ROOT_PIPELINE =~ /[\s\S]/'
       when: never
     - if: '$EXECUTOR_BOOTSTRAP =~ /[\s\S]/ || $RELEASE_BOOTSTRAP_FILE =~ /[\s\S]/ || $RELEASE_BOOTSTRAP_PIPELINE =~ /[\s\S]/ || $RELEASE_BOOTSTRAP_JOB =~ /[\s\S]/ || $RELEASE_BOOTSTRAP_SHA256 =~ /[\s\S]/'
