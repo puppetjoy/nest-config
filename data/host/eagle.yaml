@@ -1,5 +1,6 @@
 ---
 nest::classes:
+  - 'nest::service::falcon_watch'
   - 'nest::service::eyrie_egress'
 
 nest::service::kubernetes::kubelet_serving_generation: '8ea6b3da2e1c092dae1fd56f5d7ba258'

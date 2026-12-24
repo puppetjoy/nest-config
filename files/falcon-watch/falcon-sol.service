@@ -1,0 +1,31 @@
+[Unit]
+Description=Falcon hardware monitor (sol)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+User=falcon-passive
+Group=falcon-watch
+LoadCredentialEncrypted=falcon-ipmi
+KillMode=mixed
+TimeoutStopSec=10
+ExecStart=/usr/bin/python3 /usr/local/lib/falcon-watch/bmc.py sol
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+LimitCORE=0
+MemoryMax=40M
+TasksMax=16
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
