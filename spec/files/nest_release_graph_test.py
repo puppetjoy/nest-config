@@ -123,6 +123,7 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         directory = self.f.checkout / 'release-graph'
         graph = R['load'](directory / 'graph.yml')
+        self.assertEqual(graph['workflow']['auto_cancel'], {'on_new_commit': 'none'})
         self.assertEqual(graph['Freeze release inputs stage1']['needs'], ['Release node stage0'])
         self.assertEqual(graph['Accept release graph']['needs'], ['Release node stage0', 'Release node stage1'])
         self.assertFalse(R['load'](directory / 'receipt.json')['promotion_authorized'])
@@ -150,6 +151,7 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         directory = self.f.checkout / 'release-graph'
         graph = R['load'](directory / 'graph.yml')
+        self.assertNotIn('auto_cancel', graph['workflow'])
         self.assertEqual(set(graph), {'workflow', 'stages', 'Freeze release inputs stage0', 'Release node stage0'})
         freezer = graph['Freeze release inputs stage0']
         self.assertEqual(freezer['variables']['RELEASE_GRAPH_NODE'], 'verify-inputs')
@@ -168,6 +170,7 @@ class GraphTest(unittest.TestCase):
         G['freeze_node'](self.node_env, self.api)
         directory = self.f.checkout / 'release-inputs'
         route = R['load'](directory / 'candidate.yml')
+        self.assertNotIn('auto_cancel', route['workflow'])
         self.assertEqual(set(route), {'workflow', 'stages', 'Verify frozen inputs'})
         variables = route['Verify frozen inputs']['variables']
         self.assertEqual(variables['RELEASE_VERIFY_INPUTS'], 'true')

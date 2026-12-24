@@ -137,6 +137,8 @@ def compile_graph(request: Any, env):
     raw = R['canonical'](request)
     graph = {'workflow': {'rules': [{'if': '$CI_PIPELINE_SOURCE == "parent_pipeline"'}, {'when': 'never'}]},
              'stages': ['Candidates']}
+    if not verifying:
+        graph['workflow']['auto_cancel'] = {'on_new_commit': 'none'}
     image = 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
     for name in order:
         freezer = 'Freeze release inputs ' + name

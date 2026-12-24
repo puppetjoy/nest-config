@@ -107,6 +107,8 @@ def compile_bridge(expected, receipt, env, api):
     }
     if verifying:
         graph['Verify frozen inputs'] = graph.pop('Build frozen member')
+    else:
+        graph['workflow']['auto_cancel'] = {'on_new_commit': 'none'}
     # Re-read the independently selected executor resource and artifact before
     # permitting publication. No retries or mutable latest-success lookups.
     require(B['job'](api, 'nest/config', pipeline, job_id, expected['executor']['source']) == observed

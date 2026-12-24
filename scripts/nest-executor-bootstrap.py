@@ -300,7 +300,8 @@ def compile_route(env, api):
     # Same-project trigger:project is invalid. One artifact-backed child retains
     # this exact commit; the child selects a leaf, never another route compiler.
     child = dict(include=[dict(local='.gitlab-ci.yml')], variables=variables,
-                 workflow=dict(rules=[{'if': '$CI_PIPELINE_SOURCE == "parent_pipeline"'}, {'when': 'never'}]))
+                 workflow=dict(auto_cancel={'on_new_commit': 'none'},
+                               rules=[{'if': '$CI_PIPELINE_SOURCE == "parent_pipeline"'}, {'when': 'never'}]))
     if discovery is not None:
         fresh_request, fresh_discovery, fresh_acquired = discover_route(submitted, source, env['CPU'], api)
         require((fresh_request, fresh_discovery, fresh_acquired) == (request, discovery, acquired),

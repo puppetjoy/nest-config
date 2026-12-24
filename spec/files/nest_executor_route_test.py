@@ -76,6 +76,7 @@ class ExecutorRouteTest(unittest.TestCase):
         receipt = self.compile()
         directory = self.f.f.checkout / 'executor-bootstrap-route'
         child = json.loads((directory / 'child.yml').read_bytes())
+        self.assertEqual(child['workflow']['auto_cancel'], {'on_new_commit': 'none'})
         self.assertEqual(child['include'], [dict(local='.gitlab-ci.yml')])
         self.assertEqual(child['variables']['EXECUTOR_BOOTSTRAP'], 'true')
         self.assertEqual(set(child['variables']), {'EXECUTOR_BOOTSTRAP', 'EXECUTOR_ONLY', 'BUILD', *M['ROUTE_KEYS']})
