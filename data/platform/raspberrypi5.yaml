@@ -10,7 +10,7 @@ nest::fscache: false
 nest::journal: volatile
 nest::kernel_defconfig: 'bcm2712_defconfig'
 nest::kernel_tag: 'raspberrypi/v6.18.70'
-nest::kernel_revision: '274f76508d7e498fde0c1345c5aaa4ab0660a32f'
+nest::kernel_revision: 'af9d479cdc7a4f02d416b2e13b1f68372b454d30'
 nest::swap_alt_win: true
 nest::uroot_delay: 1
 nest::wifi: true

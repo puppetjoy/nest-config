@@ -1,5 +1,5 @@
 {
-  "reviewed": "2026-12-23",
+  "reviewed": "2026-12-24",
   "stable": {
     "version": "6.18.71",
     "revision": "2b74b0535efd420cde2f2517fdbcec3771625652",
@@ -7,9 +7,9 @@
   },
   "raspberrypi": {
     "version": "6.18.70",
-    "revision": "274f76508d7e498fde0c1345c5aaa4ab0660a32f",
-    "tree": "2b63f9e449fa420014ffcbe4ca3e86b7d3f655c5"
+    "revision": "af9d479cdc7a4f02d416b2e13b1f68372b454d30",
+    "tree": "f4a418510d1ffd981bb9724a39136dbc9993f72e"
   },
-  "security": "All 15 Linux security/vulns.git 78dc2a5b540e1f9bc8bb1b84ef66721c7c8e04d5 fixes listed for 6.18.71 are in stable. Pi carries nine patch-ID matches including the TCP folio fallback, TCP listener (CVE-2026-157637), OverlayFS (157697), L2CAP/6LoWPAN (139082, 139084, 139085) and virtiofs (146319). SMB Direct, Qualcomm FastRPC, Stinger, Versal Net EDAC, mlx5 and s390 PCI are not enabled on Eagle or Kite. Pi is not the full stable update.",
-  "configs": "Changed effective symbols versus running configs (upgrade/clean, absent treated as disabled): Eagle and Kite 8/66 each, Owl 5/6, Falcon 7/8, Kestrel 5/5, Hawk 4/4. All twelve synchronized kernelrelease checks matched the plain versions. Initiators retain iSCSI and authenticated NVMe/TCP with TLS; Kestrel retains LIO, nvmet auth/TLS, AQtion and amdgpu. Only enabled symbol lost was a Rust compiler probe on Kestrel (1.98 to 1.97). Hawk retains vmwgfx. Clean Pi adds drivers including virtiofs; clean x86 builds CTS in."
+  "security": "All 15 Linux security/vulns.git e4c0ecd483e8866ed1f82e9bd7e5e3dc6aeec649 fixes listed for 6.18.71 are in stable. Pi carries nine patch-ID matches including the TCP folio fallback, TCP listener (CVE-2026-157637), OverlayFS (157697), L2CAP/6LoWPAN (139082, 139084, 139085) and virtiofs (146319). SMB Direct, Qualcomm FastRPC, Stinger, Versal Net EDAC, mlx5 and s390 PCI are not enabled on Eagle or Kite. Pi is not the full stable update.",
+  "configs": "Changed effective symbols versus the reviewed running config snapshots (upgrade/clean, absent treated as disabled): Eagle and Kite 8/67 each, Owl 5/6, Falcon 7/8, Kestrel 5/5, Hawk 4/4. All twelve synchronized kernelrelease checks matched the plain versions. Initiators retain iSCSI and authenticated NVMe/TCP with TLS; Kestrel retains LIO, nvmet auth/TLS, AQtion and amdgpu. Only enabled symbol lost was a Rust compiler probe on Kestrel (1.98 to 1.97). Hawk retains vmwgfx. Clean Pi adds drivers including virtiofs and BATTERY_SBS=m; clean x86 builds CTS in."
 }
