@@ -1,0 +1,7 @@
+---
+# Only protected main adds builder tags. Keep the shared test rules and scripts.
+'Update report fixtures':
+  tags: ['builder', 'zen5']
+
+'Release DAG policy tests':
+  tags: ['builder', 'zen5']
