@@ -11,7 +11,8 @@ cd /sys/kernel/config/netconsole || exit 0
 mkdir -p falcon-watch
 cd falcon-watch
 if [ "$(cat enabled)" = 0 ]; then
-    echo ens7f0 > dev_name
+    # Netpoll rejects enslaved ports; bind to the bridge owning local_ip.
+    echo br0 > dev_name
     echo 172.22.4.2 > local_ip
     echo 172.22.4.5 > remote_ip
     echo 90:59:af:55:6f:cc > remote_mac

@@ -69,7 +69,8 @@ one warning-priority `falcon-watch-probe` kernel marker and check the
 source-specific probe timestamps. The warning console floor is 5; higher
 verbosity is preserved. UDP 9515 is a normalized journal fallback, not
 kernel netconsole. UDP 6666 requires a running dynamic-netconsole kernel,
-configfs and the specified physical uplink and board MAC. Netconsole is
+configfs, bridge `br0` and the board MAC. Netpoll rejects the enslaved
+physical port `ens7f0` as a target device. Netconsole is
 plaintext on the trusted segment and can include unrelated kernel warnings;
 the receiver discards everything but categories and PCI addresses. Neither
 UDP console path authenticates origin beyond source filtering. Confirm with
