@@ -67,9 +67,28 @@ class ReleaseDagFixtureTest(unittest.TestCase):
         self.assertEqual(rules[3], {'if': '$CI_COMMIT_BRANCH'})
         self.assertEqual(rules[4], {'if': '$CI_COMMIT_TAG'})
 
+    def test_only_production_selections_opt_out_of_new_commit_cancellation(self):
+        self.assertIs(self.config['default']['interruptible'], True)
+        workflow = self.config['workflow']
+        self.assertEqual(set(workflow), {'rules'})
+        guard, graph, route, direct, bootstrap, fallback = workflow['rules']
+        self.assertEqual(guard, {'if': '$CI_COMMIT_TAG || $NEST_DAG_FIXTURE || $RUNNER_SMOKE_TAG', 'when': 'always'})
+        self.assertEqual(fallback, {'when': 'always'})
+        operator = '$CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "trigger"'
+        downstream = f'({operator} || $CI_PIPELINE_SOURCE == "pipeline")'
+        executor = ('$RELEASE_BOOTSTRAP_FILE && $EXECUTOR_ONLY == "true" && '
+                    '($BUILD == "haswell" || $BUILD == "cortex-a53" || $BUILD == "sifive-u74")')
+        for rule, predicate in (
+            (graph, f'({operator}) && $CI_COMMIT_BRANCH == "main" && $RELEASE_GRAPH == "true" && $RELEASE_GRAPH_FILE'),
+            (route, f'{downstream} && $RELEASE_INPUTS == "true" && ($RELEASE_ROUTE == "true" || $RELEASE_GRAPH_NODE == "true")'),
+            (direct, f'{downstream} && $EXECUTOR_BOOTSTRAP == "true" && {executor}'),
+            (bootstrap, f'$CI_COMMIT_BRANCH == "main" && ({operator}) && $EXECUTOR_BOOTSTRAP == "route" && {executor}'),
+        ):
+            self.assertEqual(rule, {'if': predicate, 'auto_cancel': {'on_new_commit': 'none'}})
+
     def test_all_existing_jobs_suppressed_even_with_malformed_fixture(self):
         for name, job in self.config.items():
-            if not isinstance(job, dict) or name in ('default', 'variables') or name.startswith('.'):
+            if not isinstance(job, dict) or name in ('default', 'variables', 'workflow') or name.startswith('.'):
                 continue
             if job.get('extends') == '.all-branch-ci':
                 rules = self.config['.all-branch-ci']['rules']

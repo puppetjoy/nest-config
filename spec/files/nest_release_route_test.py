@@ -71,6 +71,7 @@ class ReleaseRouteTest(unittest.TestCase):
                                              forward=dict(yaml_variables=True, pipeline_variables=False)))
         self.assertFalse(job['allow_failure'])
         self.assertEqual(job['inherit'], dict(variables=False))
+        self.assertEqual(graph['workflow']['auto_cancel'], {'on_new_commit': 'none'})
         self.assertEqual(graph['workflow']['rules'][0], {'if': '$CI_PIPELINE_SOURCE == "parent_pipeline"'})
         self.assertNotIn('script', job)
         variables = job['variables']
