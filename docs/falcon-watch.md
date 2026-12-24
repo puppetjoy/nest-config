@@ -35,11 +35,32 @@ distcc processes. BMC voltages are coarse estimates, not calibrated readings.
 * Full SEL means new events can be missed. Root-only raw copies live under
   `/var/lib/falcon-sel-archive/`. Never clear without separate authorization.
 
+## SEL and tachometers
+
+The board polls `sdr type Fan` and follows Get SEL Entry links every 30 s,
+up to 16 new entries per pass (12 s work budget plus in-flight queries).
+`falcon_bmc_backlog` should drain to zero. A changed erase time, missing
+anchor or count regression raises a continuity warning and replays surviving
+records, including when full. IDs need not be consecutive. The private
+`/var/lib/falcon-watch/hardware.json` holds the last 128 decoded records
+(receipt epoch, raw hex, quiet flag, detail), 4096 recent identities, cursor,
+fan state and up to 256 queued hardware messages plus an overflow warning.
+Delivery retries until acknowledged; a crash after remote delivery but before
+local checkpoint can repeat a message. Check `falcon_hardware_pending`,
+`falcon_quiet_fan_events`, `falcon_stopped_fans` and `falcon_sel_fresh`.
+
+A0–A7 normally spin. Their known 700 RPM lower critical/non-critical
+threshold crossings are evidence only. A8 starts unarmed until observed
+spinning. Zero while powered on alerts independently of SEL; only a positive
+tach reading with power on reports spin resumed. Missing readings mean
+coverage loss, not a stop. SEL deassertion describes the recorded event,
+not current health. BMC/recorder updates do not restart the SOL reader.
+
 ## Coverage and checks
 
 One corrected event is advisory; bursts or nonfatal errors warn. Fatal
-errors are critical even on a live host. After 120 quiet seconds recovery
-means no new evidence. Heartbeat warnings after 17 seconds escalate after
+errors are critical even on a live host. After 120 quiet seconds duplicate suppression
+expires silently. Only an observed transition can report recovery. Heartbeat warnings after 17 seconds escalate after
 40 seconds. Check chassis, gateway, host reachability, serial activity and
 boot identity together. Neither failed ping nor serial silence proves a hang.
 

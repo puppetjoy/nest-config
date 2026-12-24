@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.request
 from events import classify
+from bmc import FANS
 
 HOST = '172.22.4.2'
 BOARD = '172.22.4.5'
@@ -41,11 +42,14 @@ def telegram(text):
 
 def notify(q,health):
     while True:
-        message = q.get()
+        item = q.get()
+        message,done = item if isinstance(item,tuple) else (item,None)
         while True:
             try:
                 health['telegram_id'] = telegram(message)
                 health['telegram_failed'] = 0
+                if done:
+                    done.set()
                 break
             except Exception:
                 health['telegram_failed'] = 1
@@ -67,7 +71,7 @@ def diagnosis(power, serial, network, host):
 
 
 class Recorder:
-    def __init__(self,send,now,state=STATE):
+    def __init__(self,send,now,state=STATE,run=None):
         self.send = send
         self.state = state
         self.ring = collections.deque(maxlen=150)
@@ -83,6 +87,110 @@ class Recorder:
         self.events = {}
         self.sequence = 0
         self.bursts = {}
+        self.run = run
+        self.inflight = self.saved = None
+        path = self.state/'hardware.json'
+        try:
+            self.log: dict = json.loads(path.read_text())
+        except (FileNotFoundError,json.JSONDecodeError) as exc:
+            self.log = dict(cursor=['',0,None],seen=[],recent=[],pending=[],quiet=0,
+                            moving={name:True for name in FANS[:8]})
+            if isinstance(exc,json.JSONDecodeError):
+                self.log['pending'].append('Falcon: invalid SEL checkpoint; replaying available records')
+        self.publish_cursor()
+
+    def checkpoint(self):
+        # Commit evidence and pending delivery together before advertising a cursor.
+        body = json.dumps(self.log,separators=(',',':'))
+        if body == self.saved:
+            return
+        tmp = self.state/'hardware.tmp'
+        with tmp.open('w') as f:
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(self.state/'hardware.json')
+        directory = os.open(self.state,os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        self.saved = body
+        self.publish_cursor()
+
+    def publish_cursor(self):
+        if self.run:
+            tmp = self.run/'cursor.tmp'
+            tmp.write_text(json.dumps(self.log['cursor']))
+            tmp.chmod(0o640)
+            tmp.replace(self.run/'cursor')
+
+    def deliver(self):
+        if self.inflight and self.inflight.is_set():
+            self.log['pending'].pop(0)
+            self.checkpoint()
+            self.inflight = None
+        if not self.inflight and self.log['pending']:
+            message = self.log['pending'][0]
+            if self.run:
+                done = threading.Event()
+                if self.send((message,done)):
+                    self.inflight = done
+            else:
+                self.send(message)
+                self.log['pending'].pop(0)
+                self.checkpoint()
+        self.health['hardware_pending'] = len(self.log['pending'])
+
+    def hardware(self,now,d):
+        log = self.log
+        messages = []
+        if 'fans' in d and d.get('power') == 1:
+            speeds = d['fans']
+            self.alert(now,'fan tach coverage',2 if set(speeds) != set(FANS) else 0,sticky=True)
+            for name,rpm in speeds.items():
+                self.health[name+'_rpm'] = rpm
+                was = log['moving'].get(name)
+                if rpm and was is False:
+                    messages.append(f'{name} spinning again ({rpm} RPM)')
+                if not rpm and was is True:
+                    messages.append(f'{name} stopped (0 RPM, chassis on)')
+                if rpm or was is not None:
+                    log['moving'][name] = bool(rpm)
+        self.health['stopped_fans'] = list(log['moving'].values()).count(False)
+        if d.get('sel_error') or d.get('partial'):
+            self.alert(now,'SEL read',2,'incomplete; retrying',True)
+        # Backpressure on a long Telegram outage: keep SEL entries on the
+        # controller rather than advancing past messages that cannot be queued.
+        if d.get('base') == log['cursor'] and len(log['pending']) <= 220:
+            self.sel = now
+            if not d.get('partial'):
+                self.alert(now,'SEL read',0,'succeeded')
+            if d['gap'] and not log.get('gap'):
+                messages.append('SEL continuity lost; rescanning available events')
+            log['gap'] = d['gap']
+            for raw,quiet,detail in d['batch']:
+                if raw in log['seen']:
+                    continue
+                log['seen'].append(raw)
+                log['recent'].append([int(time.time()),raw,quiet,detail])
+                if quiet:
+                    log['quiet'] += 1
+                else:
+                    number = int.from_bytes(bytes.fromhex(raw[:4]),'little')
+                    messages.append(f'SEL {number:04x}: {detail}')
+            log['seen'] = log['seen'][-4096:]
+            log['recent'] = log['recent'][-128:]
+            log['cursor'] = d['cursor']
+        self.health['quiet_fan_events'] = log['quiet']
+        for message in messages:
+            self.record(now,'hardware',message)
+            if len(log['pending']) < 256:
+                log['pending'].append('Falcon: '+message)
+            elif not log['pending'][-1].startswith('Falcon: delivery overflow'):
+                log['pending'].append('Falcon: delivery overflow; inspect local hardware evidence')
+        self.checkpoint()
+        self.deliver()
 
     def record(self,now,kind,value):
         line = json.dumps([time.time(),kind,value],separators=(',',':'))+'\n'
@@ -190,13 +298,11 @@ class Recorder:
             self.sensors = now
             for rail in ('+3.3V','+3.3VSB'):
                 self.alert(now,rail,2 if d[rail] <= 2.98 else 0,'BMC estimate, not calibrated',True)
-        if 'entries' in d:
-            self.sel = now
-            if 'entries' in self.bmc and d['entries'] > self.bmc['entries']:
-                self.alert(now,'SEL change',2 if d.get('hardware') else 1)
-        self.bmc.update(d)
+        self.hardware(now,d)
+        self.bmc.update({k:v for k,v in d.items() if isinstance(v,(int,float)) and type(v) != bool})
 
     def tick(self,now,probe):
+        self.deliver()
         age = now-self.last
         if age > 17 and ('heartbeat' not in self.active or self.active['heartbeat'][0] < 3 and age > 40):
             detail = diagnosis(self.bmc.get('power') if now-self.power < 55 else None,
@@ -204,12 +310,13 @@ class Recorder:
             self.alert(now,'heartbeat',3 if age > 40 else 2,detail,True)
         if now-self.start > 100:
             for name,failed in [('BMC',now-self.power>75 or now-self.sensors>75),
-                                ('SEL coverage',now-self.sel>130 or self.bmc.get('full')),
+                                ('SEL coverage',now-self.sel>130),
+                                ('SEL full or overflow',self.bmc.get('full')),
                                 ('SOL',now-self.sol>90)]:
                 self.alert(now,name,1 if failed else 0,'degraded' if failed else '',True)
         for key,(_,expires) in list(self.active.items()):
             if expires and expires <= now:
-                self.alert(now,key,0,'quiet for 120 s; not proof of repair')
+                del self.active[key]  # End duplicate suppression, not a recovery.
         if self.incident and now >= self.flush_at:
             self.flush(now)
 
@@ -217,6 +324,8 @@ class Recorder:
         data = dict(self.health,heartbeat_age_seconds=int(now-self.last),sol=int(now-self.sol<15),
                     bmc=int(now-self.power<75),sel_fresh=int(now-self.sel<130),
                     severity=max((v[0] for v in self.active.values()),default=0))
+        if self.health.get('stopped_fans'):
+            data['severity'] = 3
         for k,v in self.bmc.items():
             if isinstance(v,(int,float)):
                 data['bmc_'+re.sub(r'\W','_',k)] = v
@@ -276,7 +385,9 @@ def main():
     def push(message):
         if not q.full():
             q.put_nowait(message)
-    rec = Recorder(push,time.monotonic())
+            return True
+        return False
+    rec = Recorder(push,time.monotonic(),run=RUN)
     threading.Thread(target=notify,args=(q,rec.health),daemon=True).start()
     sel = selectors.DefaultSelector()
     for port in (9514,9515,6666,0):
