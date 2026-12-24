@@ -189,7 +189,32 @@ plan nest::build::stage1 (
     }
 
     # Make the system consistent with the profile
-    run_command('emerge --deep --newuse --update --verbose --with-bdeps=y @world', $target, 'Install packages')
+    $world = 'emerge --deep --newuse --update --verbose --with-bdeps=y @world'
+    if $repo_revisions != undef and $candidate != undef {
+      $started = Timestamp()
+      $install = run_command($world, $target, 'Install packages', _catch_errors => true)
+      unless $install.ok {
+        $elapsed = Integer(Timestamp() - $started)
+        $result = $install.first
+        if $result.error.kind == 'puppetlabs.tasks/command-error' and
+          $result.value['exit_code'] =~ Integer[1, 255] and
+          $elapsed =~ Integer[0, 604800] and $result.value['stderr'] =~ String {
+          # Only record marker presence, not the signal sender or cause.
+          $term = $result.value['stderr'] ? {
+            /^Exiting on signal 15\n/ => 1,
+            default                   => 0,
+          }
+          fail_plan('Stage 1 world failed', 'nest/stage1-world-v1', {
+            'status'  => $result.value['exit_code'],
+            'elapsed' => $elapsed,
+            'term'    => $term,
+          })
+        }
+        fail_plan('Stage 1 package installation failed')
+      }
+    } else {
+      run_command($world, $target, 'Install packages')
+    }
     run_command('emerge --depclean', $target, 'Remove unused packages')
 
     # Apply the main configuration

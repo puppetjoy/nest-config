@@ -168,6 +168,31 @@ def image_environment(member, output):
         yield env
 
 
+class WorldFailure(ValueError):
+    """Only constructed from a complete, typed Bolt plan failure."""
+
+
+def world_failure(output):
+    # Never search command output or Bolt logs for a diagnostic. fail_plan
+    # adds source coordinates to the plan's own three numeric fields.
+    output.seek(0)
+    raw = output.read(4097)
+    require(len(raw) <= 4096)
+    failure = json.loads(raw.decode("utf-8"), object_pairs_hook=release.unique_object)
+    release.fields(failure, "kind msg details", "Bolt failure")
+    require(failure["kind"] == "nest/stage1-world-v1" and failure["msg"] == "Stage 1 world failed")
+    details = failure["details"]
+    release.fields(details, "status elapsed term file line column", "world failure")
+    require(type(details["file"]) is str and details["file"].endswith("/plans/build/stage1.pp"))
+    for key in ("line", "column"):
+        require(type(details[key]) is int and details[key] > 0)
+    status, elapsed, term = details["status"], details["elapsed"], details["term"]
+    require(type(status) is int and 1 <= status <= 255)
+    require(type(elapsed) is int and 0 <= elapsed <= 604800)
+    require(type(term) is int and term in (0, 1))
+    raise WorldFailure(f"NEST_WORLD_V1 status={status} elapsed={elapsed} term={term}")
+
+
 def execute(expected, member_id, receipt, directory, placement=None):
     member, params, producer = prepare(expected, member_id, receipt, placement)
     directory = Path(directory)
@@ -191,6 +216,8 @@ def execute(expected, member_id, receipt, directory, placement=None):
         result = subprocess.run([str(PROJECT / "bin" / "bolt-wrapper"), "plan", "run", "nest::build::" + plan,
                                  "--project", str(PROJECT), "--params", "-", "--format", "json"],
                                 cwd=PROJECT, env=env, input=release.canonical(params), stdout=output, stderr=error, check=False)
+        if result.returncode == 1 and member["stage"] == "stage1":
+            world_failure(output)
         require(result.returncode == 0)
         output.seek(0)
         raw = output.read(release.LIMIT + 1)
@@ -265,6 +292,9 @@ def main():
                                  release.load(args.executor_receipt), args.output_dir,
                                  release.load(args.stage3_placement) if args.stage3_placement else None), sort_keys=True))
         return 0
+    except WorldFailure as failure:
+        sys.stderr.buffer.write(str(failure).encode("ascii") + b"\n")
+        return 1
     except (OSError, ValueError, TypeError, KeyError, StopIteration, RecursionError, subprocess.SubprocessError):
         print("Candidate build failed; no accepted release member emitted", file=sys.stderr)
         return 1

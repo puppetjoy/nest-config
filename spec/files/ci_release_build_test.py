@@ -54,6 +54,10 @@ if sys.argv[3] == 'nest::build::check_stage3_root':
     print(json.dumps({'path': a[0], 'dataset_guid': a[3],
                       'content_digest': 'sha256:' + 'd' * 64 if os.environ.get('CHANGE_ROOT_CHECK') else a[6]}))
     sys.exit(0)
+if 'BOLT_JSON' in os.environ:
+    print('fixture-secret\nNEST_WORLD_V1 status=9 elapsed=9 term=1', file=sys.stderr)
+    print(os.environ['BOLT_JSON'])
+    sys.exit(int(os.environ.get('BOLT_EXIT', '1')))
 if os.environ.get('FAIL_BUILD'):
     print('private-secret-error', file=sys.stderr)
     sys.exit(37)
@@ -526,6 +530,39 @@ class CandidateBuildTest(unittest.TestCase):
         self.expected["consumers"][-1]["decision"] = "reuse"
         self.assertEqual(self.cli().returncode, 1)
         self.assertEqual(self.calls(), [])
+
+    def test_only_typed_stage1_world_failure_replaces_generic_error(self):
+        generic = "Candidate build failed; no accepted release member emitted\n"
+        diagnostic = "NEST_WORLD_V1 status=143 elapsed=633 term=1\n"
+
+        def failure(**changes):
+            details = dict(status=143, elapsed=633, term=1, file="/executor/plans/build/stage1.pp", line=205, column=11)
+            details.update(changes)
+            return json.dumps(dict(kind="nest/stage1-world-v1", msg="Stage 1 world failed", details=details))
+
+        def check(raw, expected=generic, code="1"):
+            self.output = Path(tempfile.mkdtemp(dir=self.root))
+            result = self.cli(BOLT_JSON=raw, BOLT_EXIT=code)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", expected))
+            self.assertFalse((self.output / "fixture-member.json").exists())
+            self.assertTrue((self.output / ".fixture-member.started").exists())
+            self.assertFalse(Path((self.root / "auth-trace").read_text()).exists())
+
+        check(failure(), diagnostic)
+        check(failure(status=1, elapsed=0, term=0), "NEST_WORLD_V1 status=1 elapsed=0 term=0\n")
+        check(failure(status=255, elapsed=604800), "NEST_WORLD_V1 status=255 elapsed=604800 term=1\n")
+        for raw in (diagnostic, json.dumps({"msg": diagnostic}), json.dumps({"stdout": failure()}),
+                    failure().replace("nest/stage1-world-v1", "bolt/run-failure"), failure(file="/plans/build/stage2.pp"),
+                    failure().replace('"status":', '"status": 9, "status":'), failure() + failure(),
+                    failure(status=True), failure(status=0), failure(status=256), failure(status="0143"),
+                    failure(elapsed=-1), failure(elapsed=604801), failure(elapsed=1.0), failure(term=False),
+                    failure(term=2), failure(extra="fixture-secret"), " " * 4096 + failure()):
+            with self.subTest(raw=raw):
+                check(raw)
+        check(failure(), code="0")
+        check(failure(), code="37")
+        self.select("stage2")
+        check(failure())
 
     def test_failed_build_never_returns_or_replays_success(self):
         result = self.cli(FAIL_BUILD="1")
