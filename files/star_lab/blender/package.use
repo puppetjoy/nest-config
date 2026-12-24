@@ -1,0 +1,2 @@
+media-gfx/blender -X -wayland -cuda -hip -hiprt -optix -cycles-bin-kernels -embree -ffmpeg -openvdb -nanovdb -oidn -openpgl -opensubdiv -manifold -fluid -bullet -fftw -openal -pulseaudio -pipewire -sdl -sndfile -jack -color-management -pdf -potrace -vulkan cycles opengl tbb tiff openexr
+media-libs/freetype brotli

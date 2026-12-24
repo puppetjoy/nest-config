@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+export FEATURES="-distcc -getbinpkg -buildpkg -splitdebug -parallel-fetch"
+export MAKEOPTS=-j3 EMERGE_DEFAULT_OPTS='' CMAKE_BUILD_PARALLEL_LEVEL=3
+export CFLAGS='-march=haswell -O2 -g0' CXXFLAGS='-march=haswell -O2 -g0'
+export GENTOO_MIRRORS=https://distfiles.gentoo.org
+cp /recipe/package.use /etc/portage/package.use/star-blender
+args=(--jobs=1 --usepkg=n --getbinpkg=n --autounmask=n --quiet media-gfx/blender:4.5)
+emerge --fetchonly "${args[@]}"
+if [[ $1 == fetch ]]; then exit 0; fi
+emerge --noreplace "${args[@]}"
+/usr/bin/blender-4.5 --version

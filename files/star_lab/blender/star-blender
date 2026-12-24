@@ -1,0 +1,24 @@
+#!/bin/bash
+set -eu
+umask 077
+[[ $(hostname -s) == owl && $EUID != 0 ]]
+recipe=$(dirname "$(realpath "$0")")
+case ${1:-} in
+  build) exec "$recipe/build" ;;
+  check) job=(--tmpfs /job:rw,size=64m -v "$recipe/check.py:/check.py:ro"); script=/check.py ;;
+  run)
+    dir=$(realpath -e "${2:?private job directory containing main.py required}")
+    [[ $dir == "$HOME/.local/share/star-pattern-lab/blender/"* && $dir != *:* ]]
+    [[ -d $dir && -O $dir && $(stat -c %a "$dir") == 700 && -f $dir/main.py && ! -L $dir/main.py ]]
+    job=(-v "$dir:/job:rw")
+    script=/job/main.py
+    shift 2 ;;
+  *) echo 'Usage: star-blender build | check | run JOBDIR [args...]' >&2; exit 2 ;;
+esac
+exec podman run --rm --name star-blender-worker --pull=never --network=none \
+  --read-only --cap-drop=all --security-opt=no-new-privileges --pids-limit=128 \
+  --cpus=2 --memory=3g --memory-swap=3g --timeout=330 --workdir /job "${job[@]}" \
+  --env HOME=/tmp --env OMP_NUM_THREADS=2 --env OPENBLAS_NUM_THREADS=1 \
+  --entrypoint /usr/bin/nice "${BLENDER_IMAGE:-localhost/star-blender:4.5}" \
+  -n 15 timeout -k 10s 300s /usr/bin/blender-4.5 --background --factory-startup \
+  --disable-autoexec --offline-mode -t 2 --python-exit-code 1 --python "$script" -- "$@"
