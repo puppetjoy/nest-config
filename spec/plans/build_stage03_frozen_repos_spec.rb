@@ -325,9 +325,10 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
     it(export_failure ? 'stops before publication after native export failure' : 'publishes the stopped native build on an inventory-backed Joy target') do
       mocks(3)
       expect_script('nest/build/check-stage3-paths.py').with_targets('localhost').with_params('arguments' => mounted_args).be_called_times(3).always_return('stdout' => "42:23:17\n")
-      expect_script('nest/build/check-stage3-paths.py').with_targets('stage3-publish-falcon').with_params('arguments' => mounted_args + ['--role-host', 'falcon'])
-      expect_script('nest/build/check-stage3-paths.py').with_targets('stage3-export-fixture-host')
-        .with_params('arguments' => mounted_args + ['--role-host', 'fixture-host']).always_return('stdout' => "42:23:17\n")
+      publish_params = { 'arguments' => mounted_args + ['--role-host', 'falcon'] }.merge(run_as: 'root')
+      export_params = { 'arguments' => mounted_args + ['--role-host', 'fixture-host'] }.merge(run_as: 'root')
+      expect_script('nest/build/check-stage3-paths.py').with_targets('stage3-publish-falcon').with_params(publish_params)
+      expect_script('nest/build/check-stage3-paths.py').with_targets('stage3-export-fixture-host').with_params(export_params).always_return('stdout' => "42:23:17\n")
       expect_script('nest/build/check-stage3-paths.py').with_targets('fixture-host').with_params('arguments' => nested_args)
       expect_script('nest/build/check-stage3-paths.py').with_targets('fixture-host').with_params('arguments' => nested_args + ['--install'])
       expect_command(create_command).always_return('stdout' => "#{'a' * 64}\n")
