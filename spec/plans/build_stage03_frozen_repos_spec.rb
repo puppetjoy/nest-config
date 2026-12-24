@@ -14,11 +14,11 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
   let(:inventory_transport) { nil }
   let(:inventory_user) { 'joy' }
   let(:inventory_data) do
-    { 'targets' => ['falcon', 'fixture-host'].map do |name|
-      config = { 'ssh' => { 'user' => inventory_user } }
-      config['transport'] = inventory_transport unless inventory_transport.nil?
-      { 'name' => name, 'uri' => "#{name}.nest", 'config' => config }
-    end }
+    config = { 'ssh' => { 'user' => inventory_user, 'port' => 2222 } }
+    config['transport'] = inventory_transport unless inventory_transport.nil?
+    targets = ['falcon', 'fixture-host'].map { |name| { 'name' => name, 'uri' => "#{name}.nest" } }
+    targets += [{ 'name' => 'wrong-user', 'uri' => 'JOY@builder.invalid' }, { 'name' => 'wrong-transport', 'uri' => 'local://builder' }]
+    { 'groups' => [{ 'name' => 'gentoo', 'config' => config, 'targets' => targets }] }
   end
   let(:catalog_check) do
     "python3 /opt/nest/scripts/nest-executor-inputs.py check --source #{catalog['source']} --base #{catalog['base']} > /dev/null"
@@ -271,6 +271,31 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
     expect(run_plan('nest::build::stage3', publication_options).ok?).to be(false)
   end
 
+  [['falcon', 'falcon'], ['falcon', 'fixture-host'], ['fixture-host', 'fixture-host']].each do |hostname, builder|
+    it "keeps both inherited SSH endpoints when building #{hostname} on #{builder} for Falcon" do
+      selected = publication.merge('target' => 'falcon', 'archive' => '/private/transfer/root.tar', 'build_target' => builder)
+      expect_command(catalog_check).error_with('msg' => 'Stop after registration', 'kind' => 'fixture/stop')
+      result = run_plan('nest::build::stage3', publication_options.merge(
+        'hostname' => hostname, 'hostroot' => "/nest/releases/fixture-release/hosts/#{hostname}", 'root_publication' => selected,
+      ))
+      expect(result.ok?).to be(false)
+      expect(inventory.targets.fetch(hostname)).to have_attributes(transport: 'podman', host: 'fixture')
+      { 'stage3-publish-falcon' => 'falcon', "stage3-export-#{builder}" => builder }.each do |name, host|
+        expect(inventory.targets.fetch(name)).to have_attributes(transport: 'ssh', user: 'joy', host: "#{host}.nest", port: 2222)
+      end
+    end
+  end
+
+  ['target', 'build_target'].product(['wrong-user', 'wrong-transport']).each do |role, invalid|
+    it "rejects #{invalid} for #{role} before registering Podman" do
+      expect(executor).not_to receive(:run_command)
+      selected = publication.merge('target' => 'falcon', 'archive' => '/private/transfer/root.tar', 'build_target' => 'fixture-host')
+      selected[role] = invalid
+      expect(run_plan('nest::build::stage3', publication_options.merge('root_publication' => selected)).ok?).to be(false)
+      expect(inventory.targets['fixture-host']&.transport).not_to eq('podman')
+    end
+  end
+
   shared_examples 'native Stage 3 export' do |export_failure|
     it(export_failure ? 'stops before publication after native export failure' : 'publishes the stopped native build on an inventory-backed Joy target') do
       mocks(3)
@@ -279,10 +304,10 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
       expect_command(catalog_check).be_called_times(4)
       helpers = '/private/receipts/stage3-helpers.fixture'
       expect_command('mktemp -d /private/receipts/stage3-helpers.XXXXXXXX')
-        .with_targets('falcon').always_return('stdout' => "#{helpers}\n")
+        .with_targets('stage3-publish-falcon').always_return('stdout' => "#{helpers}\n")
       ['check-stage3-root.py', 'publish-stage3-root.py', 'materialize-stage3-root.py',
        'finish-stage3-root.py', 'transfer-stage3-root.py'].each do |helper|
-        expect_upload("nest/build/#{helper}").with_destination("#{helpers}/#{helper}").with_targets('falcon')
+        expect_upload("nest/build/#{helper}").with_destination("#{helpers}/#{helper}").with_targets('stage3-publish-falcon')
       end
       build_helpers = '/private/receipts/stage3-helpers.build-fixture'
       expect_command('mktemp -d /private/receipts/stage3-export-helpers.XXXXXXXX')
@@ -292,7 +317,7 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
         expect_upload("nest/build/#{helper}").with_destination("#{build_helpers}/#{helper}").with_targets('stage3-export-fixture-host')
       end
       remote_finish = finish_command.sub('/opt/nest/files/build', helpers)
-      expect_command("#{remote_finish} --check").with_targets('falcon')
+      expect_command("#{remote_finish} --check").with_targets('stage3-publish-falcon')
       export_prefix = "python3 #{build_helpers}/transfer-stage3-root.py"
       expect_command("#{export_prefix} export-check fixture /private/transfer/root.tar").with_targets('stage3-export-fixture-host')
       digests = { 'archive_digest' => "sha256:#{'c' * 64}", 'content_digest' => "sha256:#{'b' * 64}" }
@@ -308,7 +333,7 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
       if export_failure
         expect_command(receive).not_be_called
       else
-        expect_command(receive).with_targets('falcon').always_return('stdout' => root_artifact.to_json)
+        expect_command(receive).with_targets('stage3-publish-falcon').always_return('stdout' => root_artifact.to_json)
       end
       expect_command(finish_command).not_be_called
       result = run_plan('nest::build::stage3', publication_options.merge(

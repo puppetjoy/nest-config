@@ -146,9 +146,15 @@ Admission checks Bolt's effective `Target.transport` and `Target.user`, includin
 inherited/default configuration. `Target.config` contains only inventory-level
 configuration and may omit the normal default SSH transport. A missing raw
 `transport` key is not a transport failure; an effective non-SSH transport or
-non-Joy identity still refuses before initialization. Materialize and reopen the
-exact selected placement file on the executor's actual shared mount; a corrected
-local copy alone does not update the file that CI consumes.
+any user other than lowercase `joy` still refuses before initialization. Bolt
+resolves targets by name, so the plan registers separate `stage3-publish-` and
+`stage3-export-` targets and checks their effective SSH user, host and port
+before registering Podman. The image keeps its hostname as the Puppet certname,
+even when the same host builds and publishes its own image.
+
+Materialize and reopen the exact selected placement file on the executor's
+actual shared mount; a corrected local copy alone does not update the file
+that CI consumes.
 
 Select and provision the same local ZFS placement on the publication host first,
 using the existing `--provision` interface above. For the adapter's remote
