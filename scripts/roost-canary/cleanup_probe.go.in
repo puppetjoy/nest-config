@@ -1,0 +1,160 @@
+// Copy only into the disposable Kubernetes v1.34.3 pkg/volume/csi test package.
+package csi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	c "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/types"
+	api "k8s.io/kubelet/pkg/apis/pluginregistration/v1"
+	"k8s.io/kubernetes/pkg/volume"
+	vt "k8s.io/kubernetes/pkg/volume/util/types"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const driverID = "block.roost.eyrie"
+
+type labHost struct {
+	volume.VolumeHost
+	volume.KubeletVolumeHost
+}
+
+func (labHost) GetPodVolumeDir(uid types.UID, plugin, name string) string {
+	return filepath.Join("/var/lib/kubelet/pods", string(uid), "volumes", plugin, name)
+}
+
+type routeRow struct{ Pod, Volume, Guid, Receipt string }
+
+func TestRoostCleanup(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := os.Stat("/run/disposable-roost-root")
+	must(err)
+	mode := os.Getenv("CASE")
+	var rows []routeRow
+	must(json.Unmarshal([]byte(os.Getenv("ROWS")), &rows))
+	if len(rows) != 3 {
+		t.Fatal("group")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	dial := func(path string) *grpc.ClientConn {
+		conn, e := grpc.NewClient("unix://"+path, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		must(e)
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	p, _ := newTestPlugin(t, nil)
+	h := labHost{p.host, p.host.(volume.KubeletVolumeHost)}
+	p.host = h
+	dir := func(r routeRow) string { return h.GetPodVolumeDir(types.UID(r.Pod), "kubernetes.io~csi", r.Volume) }
+	teardown := func(r routeRow) error {
+		spec, e := p.ConstructVolumeSpec(r.Volume, dir(r))
+		must(e)
+		if spec.Spec.Name() != r.Volume || spec.Spec.PersistentVolume.Spec.CSI.VolumeHandle != r.Volume || spec.Spec.PersistentVolume.Spec.CSI.Driver != driverID {
+			t.Fatal("reconstruction")
+		}
+		u, e := p.NewUnmounter(r.Volume, types.UID(r.Pod))
+		must(e)
+		if u.GetPath() != filepath.Join(dir(r), "mount") {
+			t.Fatal(u.GetPath())
+		}
+		return u.TearDown()
+	}
+	if mode == "retry" {
+		for _, r := range rows {
+			var transient *vt.TransientOperationFailure
+			if e := teardown(r); !errors.As(e, &transient) {
+				t.Fatalf("missing driver: %v", e)
+			}
+		}
+		t.Log("transient failure before registration; retained metadata")
+	}
+	reg := api.NewRegistrationClient(dial("/var/lib/kubelet/plugins_registry/" + driverID + "-reg.sock"))
+	info, e := reg.GetInfo(ctx, &api.InfoRequest{}, grpc.WaitForReady(true))
+	must(e)
+	if info.Type != "CSIPlugin" || info.Name != driverID || info.Endpoint != "/run/eyrie-csi/node.sock" {
+		t.Fatal(info)
+	}
+	must(PluginHandler.ValidatePlugin(info.Name, info.Endpoint, info.SupportedVersions))
+	must(PluginHandler.RegisterPlugin(info.Name, info.Endpoint, info.SupportedVersions, nil))
+	_, e = reg.NotifyRegistrationStatus(ctx, &api.RegistrationStatus{PluginRegistered: true})
+	must(e)
+	node := c.NewNodeClient(dial(info.Endpoint))
+	publish := func(r routeRow, ro bool) error {
+		_, e := node.NodePublishVolume(ctx, &c.NodePublishVolumeRequest{VolumeId: r.Volume, TargetPath: dir(r) + "/mount", Readonly: ro, PublishContext: map[string]string{"receipt": r.Receipt}, VolumeContext: map[string]string{"guid": r.Guid}, VolumeCapability: &c.VolumeCapability{AccessType: &c.VolumeCapability_Mount{Mount: &c.VolumeCapability_MountVolume{FsType: "ext4"}}, AccessMode: &c.VolumeCapability_AccessMode{Mode: c.VolumeCapability_AccessMode_SINGLE_NODE_WRITER}}})
+		return e
+	}
+	if mode == "deny" || mode == "retry" {
+		r := rows[0]
+		r.Receipt = strings.Repeat("0", 136)
+		if e := publish(r, false); status.Code(e) != codes.InvalidArgument {
+			t.Fatal("rw", e)
+		}
+		wrong := rows[1]
+		wrong.Pod = r.Pod
+		if _, e := node.NodeUnpublishVolume(ctx, &c.NodeUnpublishVolumeRequest{VolumeId: wrong.Volume, TargetPath: dir(wrong) + "/mount"}); status.Code(e) != codes.InvalidArgument {
+			t.Fatal("wrong pod", e)
+		}
+		if mode == "deny" {
+			if e := publish(r, true); status.Code(e) != codes.PermissionDenied {
+				t.Fatal("ro", e)
+			}
+			t.Log("valid-shaped request denied")
+			return
+		}
+	} else {
+		for _, r := range rows {
+			must(publish(r, false))
+		}
+		must(os.WriteFile("/run/mapped", nil, 0600))
+		for {
+			if _, e := os.Stat("/run/drained"); e == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	for i, r := range rows {
+		if i == 2 && mode == "missing" {
+			must(os.WriteFile("/run/withheld", nil, 0600))
+			for {
+				if _, e := os.Stat("/run/resume"); e == nil {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatal(ctx.Err())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		e := teardown(r)
+		if mode == "retry" {
+			must(e)
+			if _, e = os.Lstat(dir(r)); !os.IsNotExist(e) {
+				t.Fatal("residual volume", e)
+			}
+		} else if e == nil {
+			t.Fatal("unexpected release ACK")
+		} else {
+			t.Log("no ACK", i, e)
+		}
+	}
+}
