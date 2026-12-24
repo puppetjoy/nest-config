@@ -71,7 +71,15 @@ class ReleaseDagFixtureTest(unittest.TestCase):
         self.assertIs(self.config['default']['interruptible'], True)
         workflow = self.config['workflow']
         self.assertEqual(set(workflow), {'rules'})
-        guard, graph, route, direct, bootstrap, fallback = workflow['rules']
+        snapshot, denied, guard, graph, route, direct, bootstrap, fallback = workflow['rules']
+        self.assertEqual(snapshot['auto_cancel'], {'on_new_commit': 'none'})
+        self.assertIn('$RELEASE_GRAPH_SNAPSHOT', snapshot['if'])
+        graph_jobs = yaml.safe_load((ROOT / '.gitlab/ci/release-graph.yml').read_text())
+        for name in ('Compile release graph', 'Run release graph'):
+            self.assertEqual(graph_jobs[name]['rules'][0], {'if': snapshot['if']})
+        self.assertIn('$CI_COMMIT_REF_PROTECTED == "true"', snapshot['if'])
+        self.assertIn('$CI_PIPELINE_SOURCE == "api"', snapshot['if'])
+        self.assertEqual(denied, {'if': r'$CI_COMMIT_REF_NAME =~ /^nest-release\// || $CI_COMMIT_BRANCH =~ /^nest-release\// || $CI_COMMIT_TAG =~ /^nest-release\// || $RELEASE_GRAPH_SNAPSHOT', 'when': 'never'})
         self.assertEqual(guard, {'if': '$CI_COMMIT_TAG || $NEST_DAG_FIXTURE || $RUNNER_SMOKE_TAG', 'when': 'always'})
         self.assertEqual(fallback, {'when': 'always'})
         operator = '$CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "trigger"'
@@ -96,7 +104,7 @@ class ReleaseDagFixtureTest(unittest.TestCase):
                 rules = self.config['.template']['rules']
             else:
                 rules = job['rules']
-            self.assertEqual(rules[0], {'if': r'$NEST_DAG_FIXTURE =~ /[\s\S]/', 'when': 'never'}, name)
+            self.assertEqual(rules[0], {'if': r'$NEST_DAG_FIXTURE =~ /[\s\S]/ || $CI_COMMIT_REF_NAME =~ /^nest-release\// || $CI_COMMIT_BRANCH =~ /^nest-release\// || $CI_COMMIT_TAG =~ /^nest-release\// || $RELEASE_GRAPH_SNAPSHOT', 'when': 'never'}, name)
 
     def test_native_bridge_has_no_command_or_inherited_pipeline_variables(self):
         for stage, prefix in (('stage0', ''), ('stage1', 'stage1-'), ('stage2', 'stage2-'), ('stage3', 'stage3-')):
@@ -205,7 +213,7 @@ class ReleaseDagFixtureTest(unittest.TestCase):
         check = self.config['Check release route selection']
         self.assertEqual(check['stage'], 'Test')
         self.assertEqual(check['script'], ['python3 scripts/nest-release-route.py --check-selection'])
-        self.assertEqual(check['rules'][0], {'if': r'$NEST_DAG_FIXTURE =~ /[\s\S]/', 'when': 'never'})
+        self.assertEqual(check['rules'][0], {'if': r'$NEST_DAG_FIXTURE =~ /[\s\S]/ || $CI_COMMIT_REF_NAME =~ /^nest-release\// || $CI_COMMIT_BRANCH =~ /^nest-release\// || $CI_COMMIT_TAG =~ /^nest-release\// || $RELEASE_GRAPH_SNAPSHOT', 'when': 'never'})
 
 
 if __name__ == '__main__':

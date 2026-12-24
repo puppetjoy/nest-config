@@ -30,9 +30,9 @@ class NativeGitLab(F['FakeGitLab']):
         self.request['kind'] = 'nest_release_base_discovery'
         self.request['producers'] = dict(upstream=dict(project='nest/stage0', member='stage0', root_pipeline=800,
                                                      bridge='Stage 0 candidate', job_name='Candidate haswell', input_pipeline=800))
-        self.root = dict(id=800, project_id=3, sha=self.expected['sources']['nest/config'], ref='main',
+        self.root = dict(id=800, project_id=3, sha=self.expected['sources']['nest/config'], ref='main', tag=False,
                          source='api', status='running')
-        self.child = dict(id=1, project_id=10, sha=self.expected['sources']['nest/stage0'], ref='main',
+        self.child = dict(id=1, project_id=10, sha=self.expected['sources']['nest/stage0'], ref='main', tag=False,
                           source='pipeline', status='success')
         self.bridge = dict(id=700, name='Stage 0 candidate', status='success', allow_failure=False,
                            pipeline=copy.deepcopy(self.root), downstream_pipeline=copy.deepcopy(self.child))
@@ -50,6 +50,8 @@ class NativeGitLab(F['FakeGitLab']):
         if len(parts) >= 4 and parts[2] == 'pipelines':
             project = parts[1].replace('%2F', '/')
             row = self.root if project == 'nest/config' else self.child
+            if row is self.root and self.root['id'] == 850 and parts[3] == '800':
+                row = dict(self.root, id=800)
             if len(parts) == 5:
                 if parts[4].startswith('bridges'):
                     row = [self.bridge] + self.extra_bridges if project == 'nest/config' else self.outgoing
