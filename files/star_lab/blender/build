@@ -1,0 +1,29 @@
+#!/bin/bash
+set -eu
+umask 077
+[[ $(hostname -s) == owl && $EUID != 0 ]]
+cd "$(dirname "$(realpath "$0")")"
+exec 9< .
+flock -n 9
+mode=${1:-build}
+case $mode in
+  fetch) memory=1g; floor=8388608 ;;
+  build) memory=5g; floor=12582912 ;;
+  *) exit 2 ;;
+esac
+awk -v floor="$floor" '$1 == "MemAvailable:" { exit !($2 >= floor) }' /proc/meminfo || { echo 'Insufficient available memory' >&2; exit 75; }
+base=registry.gitlab.joyfullee.me/nest/stage1/server:latest
+name=star-blender-$(sha256sum compile package.use build | sha256sum | cut -c1-16)-$mode
+if podman container exists "$name"; then
+  podman start -a "$name"
+else
+  podman run --name "$name" --pull=never --cpus=3 --memory="$memory" --memory-swap="$memory" \
+    --timeout=43200 --pids-limit=512 --volume /var/db/repos:/var/db/repos:ro \
+    --volume "$PWD:/recipe:ro" --entrypoint /usr/bin/ionice "$base" \
+    -c3 nice -n 15 timeout -k 30s 11h bash /recipe/compile "$mode"
+fi
+[[ $(podman inspect --format '{{.State.ExitCode}}' "$name") == 0 ]]
+if [[ $mode == build ]]; then
+  podman commit "$name" "${BLENDER_IMAGE:-localhost/star-blender:4.5}"
+fi
+podman rm "$name"
