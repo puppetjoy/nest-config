@@ -43,7 +43,7 @@ class Mixed(unittest.TestCase):
         self.pins = [m.Publication('kite', e.uid, uid(), uid(), str(i), 64) for i, e in enumerate(self.entries, 1)]
         self.objects, self.tickets, self.members, self.events = {}, [], [], []
         self.lose = None
-        self.objects[attach.Attachment.collection] = dict(metadata={}, items=[])
+        self.objects[attach.Attachment.collection] = dict(kind='VolumeAttachmentList', apiVersion='storage.k8s.io/v1', metadata={}, items=[])
         self.objects['/apis/storage.k8s.io/v1/storageclasses/' + sc] = dict(
             metadata=dict(uid='class'), provisioner=attach.DRIVER, reclaimPolicy='Retain')
         self.driver, self.node, self.csi = uid(), uid(), uid()
@@ -212,6 +212,8 @@ class Mixed(unittest.TestCase):
             if self.lose == event:
                 self.lose = None
                 raise TimeoutError('lost reply')
+        if key.startswith(m.Attachment.collection + '/'):
+            return dict(deepcopy(obj), kind='VolumeAttachment', apiVersion='storage.k8s.io/v1')
         return deepcopy(obj)
 
     @contextmanager
@@ -427,6 +429,20 @@ class Mixed(unittest.TestCase):
             self.recover('fence-test')
         self.assertEqual((self.config / 'token').read_bytes(), prior)
         self.assertEqual(self.events.count('final'), 1)
+
+    def test_list_identity(self):
+        self.original()
+        t = self.tickets[1]
+        listing = self.objects[t.collection]
+        for obj, field, value in [(listing, 'kind', 'List'), (listing, 'apiVersion', 'storage.k8s.io/v2'),
+                                  (self.objects[t.path], 'kind', 'Other'), (self.objects[t.path], 'apiVersion', 'v1')]:
+            with self.subTest(field=field), patch.dict(obj, {field: value}), self.assertRaises(RuntimeError):
+                self.recover('fence-test')
+        altered = deepcopy(listing['items'])
+        for item in altered:
+            item['metadata']['resourceVersion'] = '777'
+        with patch.dict(listing, items=altered), self.assertRaises(RuntimeError):
+            self.recover('fence-test')
 
     def test_refuse(self):
         self.original()

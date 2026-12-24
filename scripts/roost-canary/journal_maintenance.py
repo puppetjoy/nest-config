@@ -233,9 +233,7 @@ def online(spec, fresh, evidence, attach, members, keys, tickets, group):
     active = evidence['active']
     require(set(active) in ({'test'}, {'test', 'default'}))
     pods = list(c.pods())
-    listing = api(c.Attachment.collection)
-    require(not listing['metadata'].get('continue'))
-    vas = [v for v in listing['items'] if v['spec']['attacher'] == c.DRIVER or
+    vas = [v for v in c.listed_attachments(api) if v['spec']['attacher'] == c.DRIVER or
            v['spec']['source'].get('persistentVolumeName') in {t.volume for t in tickets.values()}]
     expected, records = [], {}
     with closing(sqlite3.connect(f'file:{c.STATE}/claims.db?mode=ro', uri=True)) as db:
