@@ -146,7 +146,25 @@ def local_users(device, number, owned):
         try:
             for thread in (process / 'task').iterdir():
                 try:
-                    for line in (thread / 'mountinfo').read_bytes().splitlines():
+                    try:
+                        mounts = (thread / 'mountinfo').read_bytes()
+                    except OSError as error:
+                        if error.errno != errno.EINVAL:
+                            raise
+                        # Unreaped tasks can outlive their namespace. Check this
+                        # specific TID, never skip the rest of its thread group.
+                        status = (thread / 'stat').read_bytes()
+                        command, _, fields = status.rpartition(b') ')
+                        # Linux stat fields 3–52: state, PPID, remaining counters.
+                        require(command.startswith(thread.name.encode() + b' (') and
+                                re.fullmatch(rb'Z [0-9]+(?: -?[0-9]+){48}\n', fields))
+                        try:
+                            os.readlink(thread / 'ns/mnt')
+                        except FileNotFoundError:
+                            require(not any((thread / 'fd').iterdir()))
+                            continue
+                        raise
+                    for line in mounts.splitlines():
                         require(line.split()[2] != key.encode())
                     for entry in (thread / 'fd').iterdir():
                         try:
