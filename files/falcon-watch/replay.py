@@ -44,3 +44,93 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'private-canary' not in lines and 'heartbeat' in lines and 'critical' in lines
     print(*out,sep='\n')
     print('Private incident readback:',len(lines.splitlines()),'records')
+
+# Raw Get SEL Entry payloads from Falcon, plus synthetic fault transitions.
+import bmc
+from unittest.mock import patch
+
+captured = [bytes.fromhex(x) for x in Path(__file__).with_name('fans.capture').read_text().splitlines()]
+assert len(captured) == 104
+records = captured.copy()
+full = False
+
+
+def simulated(*args):
+    if args == ('sel','info'):
+        return f'Entries: {len(records)}\nLast Del Time: initial\nOverflow: false\nFree Space: {0 if full else 4096} bytes'
+    if args[0] == 'raw':
+        n = int(args[5])+256*int(args[6])
+        ids = [int.from_bytes(row[:2],'little') for row in records]
+        if n and n not in ids:
+            return ''
+        i = ids.index(n) if n else 0
+        return ((ids+[65535])[i+1].to_bytes(2,'little')+records[i]).hex()
+    assert args[:2] == ('sel','get')
+    n = int(args[2],16)
+    kind,name,event,reading = {
+        201: ('Temperature','CPU1','Upper Critical going high','95 C'),
+        202: ('Voltage','+12V','Lower Critical going low','10 V'),
+        203: ('Critical Interrupt','PCIe','Bus Fatal Error',''),
+        204: ('Temperature','CPU1','Upper Critical going high','70 C'),
+    }[n]
+    return (f'SEL Record ID : {n:04x}\nSensor Type : {kind}\nSensor ID : {name}\n'
+            f'Event Data (RAW) : 590102\nDescription : {event}\nTrigger Reading : {reading}')
+
+
+with tempfile.TemporaryDirectory() as tmp, patch.object(bmc,'query',simulated):
+    out = []
+    state = Path(tmp)
+    r = Recorder(out.append,0,state)
+    speeds = bmc.fans('\n'.join(f'{name} | A{i}h | ok | 0.0 | {600 if i<8 else 0} RPM'
+                                for i,name in enumerate(bmc.FANS)))
+    def check():
+        data = dict(power=1,fans=speeds.copy())
+        bmc.collect(data,r.log['cursor'])
+        r.management(1,data)
+        while r.log['pending']:
+            r.deliver()
+        return data
+    for _ in range(12):
+        check()
+    assert not out and r.log['quiet'] == 104
+    assert len(r.log['recent']) == 104 and '700 RPM' in r.log['recent'][-1][-1]
+    r = Recorder(out.append,0,state)
+    assert not check()['batch'] and not out
+    for n,sensor in enumerate([1,2,19,1],201):
+        records.append(bytes([n,0,2,0,0,0,0,32,0,4,sensor,5,129 if n==204 else 1,89,1,2]))
+    records.append(bytes.fromhex('ce00c0'+'00'*13))
+    records.extend(bytes([i,0])+captured[0][2:] for i in range(210,245))
+    full = True
+    first = check()
+    assert first['full'] and first['backlog']
+    r.management(2,first)
+    for _ in range(5):
+        check()
+    assert len(out)==5 and len(r.log['recent'])==128,out
+    for line,expected in zip(out,['95 C','10 V','Bus Fatal Error','deasserted','unknown']):
+        assert expected in line,line
+    records.pop()
+    assert check()['gap'] and 'continuity' in out[-1]
+    for _ in range(12):
+        check()
+    assert len(out)==6
+    speeds['CPU_FAN1'] = 0
+    r.management(3,dict(power=0,fans=speeds))
+    assert not any('stopped' in x for x in out)
+    check()
+    assert 'stopped' in out[-1]
+    r = Recorder(out.append,0,state)
+    check()
+    r.management(4,dict(power=1,fans={},sel_error=True))
+    assert 'SEL read' in out[-1]
+    check()
+    speeds['CPU_FAN1'] = 600
+    check()
+    assert 'spinning again' in out[-1] and sum('stopped' in x for x in out)==1
+    r.alert(5,'pcie',3)
+    r.last = r.sol = r.power = r.sensors = r.sel = 130
+    r.bmc['full'] = 0
+    r.tick(130,lambda _:True)
+    assert not any('recovery: pcie' in x for x in out)
+    print('104 captured transitions silent; mixed batch, restart, gap, full, tach and coverage checks passed')
+    print(*out,sep='\n')

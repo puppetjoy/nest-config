@@ -65,10 +65,16 @@ class nest::service::falcon_watch (
       source => "puppet:///modules/nest/falcon-watch/${name}",
       notify => Exec['falcon-watch-reload'],
     }
+    # BMC polling and recorder updates must not release the live SOL payload.
+    $refresh = $unit ? {
+      'sol'   => File["/etc/systemd/system/${name}"],
+      default => Exec['falcon-watch-reload'],
+    }
     service { $name:
       ensure    => running,
       enable    => true,
-      subscribe => Exec['falcon-watch-reload'],
+      require   => Exec['falcon-watch-reload'],
+      subscribe => $refresh,
     }
   }
 }
