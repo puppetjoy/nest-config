@@ -41,7 +41,7 @@ class ExecutorAcceptanceTest(unittest.TestCase):
         self.job['pipeline']['sha'] = fixture.f.sha
         self.job['commit']['id'] = fixture.f.sha
         self.job['allow_failure'] = False
-        self.pipeline = dict(id=1000, project_id=3, sha=fixture.f.sha, ref='main', source='api', status='success')
+        self.pipeline = dict(id=1000, project_id=3, sha=fixture.f.sha, ref='main', tag=False, source='api', status='success')
         self.jobs = [self.job]
         self.bridges = []
         self.request = dict(schema=1, kind='nest_executor_successor_request', bootstrap=fixture.request,

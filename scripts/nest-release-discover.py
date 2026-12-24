@@ -26,6 +26,9 @@ class GitLab(BIND['GitLab']):
     """Add only bounded exact-pipeline GETs to the existing artifact reader."""
 
     def get(self, path):
+        if re.fullmatch(r'projects/nest%2Fconfig/repository/(?:tags/nest-release%2F[0-9a-f]{40}|'
+                        r'branches\?search=%5Enest-release%2F[0-9a-f]{40}%24)', path):
+            return self._read(path, 'repository')
         pattern = (r'projects/nest(?:%2F[a-z0-9._-]+)+/pipelines/[1-9][0-9]{0,19}'
                    r'(?:/(?:jobs|bridges)\?per_page=100&page=[1-9][0-9]?)?')
         if re.fullmatch(pattern, path) is None:
@@ -55,6 +58,19 @@ def listing(api, project, identifier, kind):
     raise ValueError('pipeline inventory exceeds bound')
 
 
+def snapshot_ref(api, sha):
+    R['match'](sha, R['SHA'], 'snapshot source')
+    base = BIND['prefix']('nest/config') + '/repository/'
+    encoded = 'nest-release%2F' + sha
+    branches = BIND['decode'](api.get(base + 'branches?search=%5E' + encoded + '%24'))
+    require(branches == [], 'ambiguous snapshot branch')
+    tag = BIND['decode'](api.get(base + 'tags/' + encoded))
+    require(tag['name'] == 'nest-release/' + sha and tag['protected'] is True
+            and tag['target'] == tag['commit']['id'] == sha and tag['message'] is None,
+            'not the protected lightweight snapshot')
+    return tag['name']
+
+
 def pipeline(api, project, identifier, sha, root=False):
     BIND['positive'](identifier)
     R['match'](sha, R['SHA'], 'pipeline source')
@@ -66,6 +82,13 @@ def pipeline(api, project, identifier, sha, root=False):
     require(type(row['id']) is int and row['id'] == identifier
             and type(row['project_id']) is int and row['project_id'] == repository['id']
             and row['sha'] == sha, 'wrong pipeline identity')
+    if project == 'nest/config':
+        require(row['project_id'] == 3, 'wrong Config project')
+        if row['ref'] == 'main':
+            require(row['tag'] is False, 'main must be a branch')
+        else:
+            require(row['tag'] is True and row['ref'] == snapshot_ref(api, sha)
+                    and row['source'] in ('api', 'parent_pipeline'), 'unexpected Config snapshot')
     allowed = ('running', 'success') if root else ('success',)
     require(row['status'] in allowed, 'pipeline has not succeeded')
     require(root or row['source'] == 'pipeline', 'member pipeline is not a native downstream')
@@ -97,9 +120,15 @@ def edge(api, config_source, producer_source, selector):
     """Resolve one direct native edge; refuse child trigger loops and failure hiding."""
     selector_fields(selector)
     root = pipeline(api, 'nest/config', selector['root_pipeline'], config_source, root=True)
+    inputs_parent = pipeline(api, 'nest/config', selector['input_pipeline'], config_source, root=True)
+    require(inputs_parent['ref'] == root['ref'], 'mixed Config discovery refs')
+    if root['ref'] != 'main':
+        require(root['source'] == inputs_parent['source'] == 'parent_pipeline'
+                and selector['bridge'] == 'Build frozen member' and root['id'] != inputs_parent['id'],
+                'snapshot requires native graph children')
     bridge = selected(listing(api, 'nest/config', root['id'], 'bridges'), selector['bridge'])
     require(bridge['pipeline']['id'] == root['id'] and bridge['pipeline']['sha'] == config_source
-            and bridge['pipeline']['project_id'] == root['project_id'], 'bridge parent mismatch')
+            and bridge['pipeline']['project_id'] == root['project_id'] and bridge['pipeline']['ref'] == root['ref'], 'bridge parent mismatch')
     downstream = bridge['downstream_pipeline']
     require(type(downstream) is dict, 'bridge has no downstream pipeline')
     child = pipeline(api, selector['project'], downstream['id'], producer_source)
@@ -116,6 +145,13 @@ def edge(api, config_source, producer_source, selector):
                   if row['name'] in names]
     require(len(candidates) == 1, 'missing or ambiguous member input job')
     inputs = selected(candidates, candidates[0]['name'])
+    if root['ref'] != 'main':
+        require(inputs['name'] == 'Freeze release inputs ' + selector['member'], 'not a graph freezer')
+        outer = selected(listing(api, 'nest/config', inputs_parent['id'], 'bridges'),
+                         'Release node ' + selector['member'])
+        require(all(actual[k] == identity[k] for actual, identity in ((outer['pipeline'], inputs_parent),
+                                                                      (outer['downstream_pipeline'], root))
+                    for k in ('id', 'project_id', 'ref', 'sha')), 'unbound snapshot route child')
     input_job = BIND['job'](api, 'nest/config', selector['input_pipeline'], inputs['id'], config_source)
     require(input_job['name'] == inputs['name'], 'input job name changed during acquisition')
     member_job = BIND['job'](api, selector['project'], child['id'], member['id'], producer_source)

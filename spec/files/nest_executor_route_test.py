@@ -38,8 +38,8 @@ class ExecutorRouteTest(unittest.TestCase):
     def routed(self, child_id=1000, status='running'):
         raw = R['canonical'](self.f.request)
         self.selector = dict(pipeline=1100, job=1101, sha256=hashlib.sha256(raw).hexdigest())
-        self.parent = dict(id=1100, project_id=3, sha=self.f.f.sha, ref='main', source='api', status='running')
-        self.child = dict(id=child_id, project_id=3, sha=self.f.f.sha, ref='main', source='parent_pipeline', status=status)
+        self.parent = dict(id=1100, project_id=3, sha=self.f.f.sha, ref='main', tag=False, source='api', status='running')
+        self.child = dict(id=child_id, project_id=3, sha=self.f.f.sha, ref='main', tag=False, source='parent_pipeline', status=status)
         self.job = self.api.make_job('nest/config', 1100, 1101, 'Compile executor bootstrap')
         self.job['pipeline']['sha'] = self.job['commit']['id'] = self.f.f.sha
         self.job['allow_failure'] = False
@@ -249,7 +249,7 @@ class ExecutorRouteTest(unittest.TestCase):
     def native_discovery(self):
         expected = self.api.expected
         self.native_root = dict(id=850, project_id=3, sha=expected['sources']['nest/config'],
-                                ref='main', source='parent_pipeline', status='success')
+                                ref='main', tag=False, source='parent_pipeline', status='success')
         self.native_bridge = dict(id=851, name='Build frozen member', status='success', allow_failure=False,
                                   pipeline=copy.deepcopy(self.native_root), downstream_pipeline=copy.deepcopy(self.api.pipeline))
         self.native_request = dict(schema=1, kind='nest_executor_bootstrap_discovery',
@@ -260,6 +260,8 @@ class ExecutorRouteTest(unittest.TestCase):
                                                  input_pipeline=800, bridge='Build frozen member', job_name='Candidate haswell'))
         original = self.api.get
         def get(path):
+            if path.endswith('/pipelines/800'):
+                return R['canonical'](dict(self.native_root, id=800))
             if '/pipelines/850' in path or '/pipelines/800/jobs?' in path:
                 self.api.reads.append(path)
                 if '/pipelines/800/jobs?' in path:

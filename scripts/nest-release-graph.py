@@ -35,7 +35,10 @@ CONFLICTS = ('EXECUTOR_BOOTSTRAP', 'RELEASE_BOOTSTRAP_FILE', 'RELEASE_BOOTSTRAP_
 
 class GitLab(D['GitLab']):
     def get(self, path):
-        if re.fullmatch(r'projects/nest%2Fconfig/jobs/[1-9][0-9]{0,19}/artifacts/release-graph/request.json', path):
+        if path == 'job':
+            require(os.environ.get('CI_JOB_TOKEN'), 'missing job token')
+            return self._read(path, 'job')
+        if re.fullmatch(r'projects/nest%2Fconfig/jobs/[1-9][0-9]{0,19}/artifacts/release-graph/(?:request|receipt)\.json', path):
             return self._read(path, 'artifact')
         return super().get(path)
 
@@ -43,7 +46,14 @@ class GitLab(D['GitLab']):
 def selected(env):
     if not any(env.get(k) for k in KEYS):
         return None
-    require(not any(env.get(k) for k in CONFLICTS) and not env.get('CI_COMMIT_TAG'), 'conflicting graph selection')
+    require(not any(env.get(k) for k in CONFLICTS), 'conflicting graph selection')
+    if env.get('CI_COMMIT_TAG'):
+        require(env['CI_COMMIT_TAG'] == 'nest-release/' + env.get('CI_COMMIT_SHA', '') and not env.get('CI_COMMIT_BRANCH')
+                and (env.get('RELEASE_GRAPH_NODE') == 'true' or (env.get('RELEASE_GRAPH') == 'true'
+                     and env.get('RELEASE_GRAPH_SNAPSHOT') and env.get('CI_PIPELINE_SOURCE') == 'api')),
+                'invalid snapshot selection')
+    else:
+        require(not env.get('RELEASE_GRAPH_SNAPSHOT'), 'snapshot requires tag')
     if env.get('RELEASE_GRAPH') in ('true', 'verify-inputs'):
         require(env.get('CI_PIPELINE_SOURCE') in ('api', 'web', 'trigger'), 'unsupported graph source')
         require(env.get('RELEASE_GRAPH_FILE') and not env.get('RELEASE_INPUTS')
@@ -60,7 +70,12 @@ def selected(env):
 
 
 def selection(request: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, set[str]], list[str]]:
-    R['fields'](request, 'schema kind expectations executor_job nodes', 'release graph')
+    extra = ' snapshot' if 'snapshot' in request else ''
+    R['fields'](request, 'schema kind expectations executor_job nodes' + extra, 'release graph')
+    if extra:
+        R['fields'](request['snapshot'], 'pipeline job', 'main publication')
+        for value in request['snapshot'].values():
+            B['positive'](value)
     require(type(request['schema']) is int and request['schema'] == 1
             and request['kind'] == 'nest_release_graph', 'unsupported graph')
     indexed = R['expectations'](request['expectations'])
@@ -124,7 +139,64 @@ def verification_selection(request):
             and member['mode'] == 'refresh', 'input verification only supports independent Stage 0 refresh')
 
 
-def compile_graph(request: Any, env):
+def graph_ref(request):
+    return 'nest-release/' + request['expectations']['sources']['nest/config'] if 'snapshot' in request else 'main'
+
+
+def anchor(api, request):
+    """A later graph must continue a real main publication of this release."""
+    binding = request['snapshot']
+    expected = request['expectations']
+    source = expected['sources']['nest/config']
+    parent = D['pipeline'](api, 'nest/config', binding['pipeline'], source, root=True)
+    require(parent['ref'] == 'main' and parent['source'] in ('api', 'web', 'trigger'), 'not a main graph')
+    job = B['job'](api, 'nest/config', parent['id'], binding['job'], source)
+    require(job['name'] == 'Compile release graph', 'not a graph publication')
+    path = B['prefix']('nest/config') + '/jobs/' + str(binding['job']) + '/artifacts/release-graph/'
+    raw = api.get(path + 'request.json')
+    receipt = B['decode'](api.get(path + 'receipt.json'))
+    original = B['decode'](raw)
+    selection(original)
+    require(receipt['kind'] == 'nest_release_graph_publication' and receipt['source'] == source
+            and receipt['pipeline'] == parent['id'] and receipt['job'] == binding['job']
+            and receipt['request_sha256'] == hashlib.sha256(raw).hexdigest()
+            and 'snapshot' not in original and original['expectations']['release'] == expected['release']
+            and original['expectations']['sources']['nest/config'] == source, 'wrong main release binding')
+
+
+def authenticate(api, env, source):
+    # Never select the current job by a caller-supplied ID. /job identifies
+    # the bearer; the exact pipeline endpoint supplies ref type and source.
+    job = B['decode'](api.get('job'))
+    parent = job['pipeline']
+    row = D['pipeline'](api, 'nest/config', parent['id'], source, root=True)
+    B['positive'](job['id'])
+    require(env['CI_PROJECT_PATH'] == 'nest/config' and env['CI_PROJECT_ID'] == '3', 'wrong Config environment')
+    require(job['status'] == row['status'] == 'running' and job['name'] == env['CI_JOB_NAME']
+            and job['id'] == int(env['CI_JOB_ID']) and row['id'] == int(env['CI_PIPELINE_ID'])
+            and parent['project_id'] == 3 and parent['sha'] == job['commit']['id'] == source
+            and parent['ref'] == job['ref'] == env['CI_COMMIT_REF_NAME'] == row['ref']
+            and row['source'] == env['CI_PIPELINE_SOURCE'] and job['tag'] is (row['ref'] != 'main')
+            and (env.get('CI_COMMIT_TAG') or env.get('CI_COMMIT_BRANCH')) == row['ref']
+            and not (env.get('CI_COMMIT_TAG') and env.get('CI_COMMIT_BRANCH')), 'wrong running Config job')
+    return row['ref']
+
+
+def graph_child(api, request, compiler_id, child_id, bridge):
+    source = request['expectations']['sources']['nest/config']
+    compiler = D['pipeline'](api, 'nest/config', compiler_id, source, root=True)
+    child = D['pipeline'](api, 'nest/config', child_id, source, root=True)
+    require(compiler['source'] in ('api', 'web', 'trigger') and child['source'] == 'parent_pipeline'
+            and compiler['ref'] == child['ref'] == graph_ref(request)
+            and all(edge[k] == actual[k] for edge, actual in ((bridge['pipeline'], compiler),
+                                                             (bridge['downstream_pipeline'], child))
+                    for k in ('project_id', 'id', 'ref', 'sha')), 'wrong native Config lineage')
+    if 'snapshot' in request:
+        anchor(api, request)
+    return child['ref']
+
+
+def compile_graph(request: Any, env, api=None):
     require(selected(env) == 'compile', 'graph compilation not selected')
     indexed, nodes, dependencies, order = selection(request)
     verifying = env.get('RELEASE_GRAPH') == 'verify-inputs'
@@ -133,7 +205,18 @@ def compile_graph(request: Any, env):
     source = I['identity'](dict(env, RELEASE_INPUTS='true'), Path(env.get('CI_PROJECT_DIR', '')))
     require(source == request['expectations']['sources']['nest/config']
             and env.get('CI_JOB_NAME') == 'Compile release graph'
-            and env.get('CI_COMMIT_BRANCH') == 'main', 'wrong graph source, branch or job')
+            and (env.get('CI_COMMIT_TAG') or env.get('CI_COMMIT_BRANCH')) == graph_ref(request),
+            'wrong graph source, ref or job')
+    if api is not None:
+        require(authenticate(api, env, source) == graph_ref(request), 'unauthenticated graph ref')
+    if 'snapshot' in request:
+        require(api is not None and env.get('RELEASE_GRAPH_SNAPSHOT') == request['expectations']['release']
+                and env.get('CI_COMMIT_TAG') and not verifying, 'snapshot not selected')
+        require(request['snapshot']['pipeline'] < int(env['CI_PIPELINE_ID']), 'not a later graph root')
+        anchor(api, request)
+        executor = D['pipeline'](api, 'nest/config', request['executor_job']['pipeline'],
+                                 request['expectations']['executor']['source'], root=True)
+        require(executor['ref'] == 'main' and executor['status'] == 'success', 'snapshot executor not on main')
     raw = R['canonical'](request)
     graph = {'workflow': {'rules': [{'if': '$CI_PIPELINE_SOURCE == "parent_pipeline"'}, {'when': 'never'}]},
              'stages': ['Candidates']}
@@ -146,7 +229,7 @@ def compile_graph(request: Any, env):
             'stage': 'Candidates', 'needs': ['Release node ' + p for p in sorted(dependencies[name])],
             'allow_failure': False, 'inherit': {'variables': False},
             'image': image, 'tags': ['builder', 'zen5'],
-            'script': ['python3 scripts/nest-release-graph.py --freeze-node'],
+            'script': ['python3 scripts/nest-release-graph.py --ci --freeze-node'],
             'variables': {'RELEASE_INPUTS': 'true', 'RELEASE_GRAPH_NODE': 'verify-inputs' if verifying else 'true', 'RELEASE_GRAPH_MEMBER': name,
                           'RELEASE_GRAPH_INPUT_PIPELINE': env['CI_PIPELINE_ID'],
                           'RELEASE_GRAPH_INPUT_JOB': env['CI_JOB_ID'],
@@ -162,7 +245,7 @@ def compile_graph(request: Any, env):
         'stage': 'Candidates', 'needs': ['Release node ' + name for name in order],
         'allow_failure': False, 'inherit': {'variables': False},
         'image': 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34',
-        'tags': ['builder', 'zen5'], 'script': ['python3 scripts/nest-release-graph.py --accept'],
+        'tags': ['builder', 'zen5'], 'script': ['python3 scripts/nest-release-graph.py --ci --accept'],
         'variables': {'RELEASE_INPUTS': 'true', 'RELEASE_GRAPH_INPUT_PIPELINE': env['CI_PIPELINE_ID'],
                       'RELEASE_GRAPH_INPUT_JOB': env['CI_JOB_ID'],
                       'RELEASE_GRAPH_INPUT_SHA256': hashlib.sha256(raw).hexdigest(),
@@ -207,12 +290,12 @@ def native_node(api, request: Any, root_id, name):
     """Resolve graph/freezer -> route child directly, without a config node layer."""
     sha = request['expectations']['sources']['nest/config']
     root = D['pipeline'](api, 'nest/config', root_id, sha, root=True)
-    require(root['source'] == 'parent_pipeline', 'not a compiled graph child')
+    require(root['source'] == 'parent_pipeline' and root['ref'] == graph_ref(request), 'not a compiled graph child')
     bridge = D['selected'](D['listing'](api, 'nest/config', root_id, 'bridges'), 'Release node ' + name)
     require(bridge['pipeline']['id'] == root_id and bridge['pipeline']['sha'] == sha
-            and bridge['pipeline']['project_id'] == root['project_id'], 'graph bridge parent mismatch')
+            and bridge['pipeline']['project_id'] == root['project_id'] and bridge['pipeline']['ref'] == root['ref'], 'graph bridge parent mismatch')
     child = D['pipeline'](api, 'nest/config', bridge['downstream_pipeline']['id'], sha, root=True)
-    require(child['status'] == 'success' and child['source'] == 'parent_pipeline'
+    require(child['ref'] == root['ref'] and child['status'] == 'success' and child['source'] == 'parent_pipeline'
             and all(bridge['downstream_pipeline'][k] == child[k] for k in ('id', 'project_id', 'sha', 'ref', 'status')),
             'route child has not succeeded or moved')
     routes = D['listing'](api, 'nest/config', child['id'], 'bridges')
@@ -292,6 +375,8 @@ def freeze_node(env, api):
             and matches[0]['downstream_pipeline']['id'] == root_id
             and matches[0]['downstream_pipeline']['sha'] == source
             and matches[0]['downstream_pipeline']['project_id'] == 3, 'graph root is not the published child')
+    ref = graph_child(api, request, graph_pipeline, root_id, matches[0])
+    require((env.get('CI_COMMIT_TAG') or 'main') == ref, 'wrong freezer ref')
     node = nodes[name]
     producers, observations = {}, {}
     for parent in sorted(dependencies[name]):
@@ -315,6 +400,9 @@ def freeze_node(env, api):
     route_env = dict(env, RELEASE_ROUTE='verify-inputs' if verifying else 'true', RELEASE_ROUTE_MEMBER=name,
                      RELEASE_ROUTE_EXECUTOR_PIPELINE=str(request['executor_job']['pipeline']),
                      RELEASE_ROUTE_EXECUTOR_JOB=str(request['executor_job']['job']))
+    # Consume the authenticated Config-only tag here; the standalone route
+    # remains tag-hostile and the downstream ref is still its own main.
+    route_env.pop('CI_COMMIT_TAG', None)
     # The ordinary route sees no graph selection and never recursively schedules it.
     for key in KEYS:
         route_env.pop(key, None)
@@ -335,6 +423,7 @@ def freeze_node(env, api):
             rows = D['listing'](api, 'nest/config', pipeline_id, 'bridges')
             found = [b for b in rows if b['name'] == bridge_name]
             require(len(found) == 1, 'active graph bridge disappeared')
+            graph_child(api, request, graph_pipeline, root_id, found[0])
             for key in ('id', 'status', 'allow_failure'):
                 require(found[0][key] == original[key], 'active graph bridge changed')
             for key in ('id', 'sha', 'project_id'):
@@ -372,6 +461,8 @@ def accept_graph(env, api):
             and routes[0]['downstream_pipeline']['sha'] == source
             and routes[0]['downstream_pipeline']['project_id'] == 3, 'unbound graph acceptance')
     expected = copy.deepcopy(request['expectations'])
+    require(graph_child(api, request, graph_pipeline, root_id, routes[0]) == (env.get('CI_COMMIT_TAG') or 'main'),
+            'wrong acceptance ref')
     outputs: dict[str, Any] = {}
     acquired = {}
     producers, observations = {}, {}
@@ -415,6 +506,7 @@ def accept_graph(env, api):
             'graph publication changed during acceptance')
     fresh = [b for b in D['listing'](api, 'nest/config', graph_pipeline, 'bridges') if b['name'] == 'Run release graph']
     require(len(fresh) == 1, 'graph compiler bridge disappeared')
+    graph_child(api, request, graph_pipeline, root_id, fresh[0])
     for key in ('id', 'status', 'allow_failure'):
         require(fresh[0][key] == routes[0][key], 'graph compiler bridge changed')
     for key in ('id', 'sha', 'project_id'):
@@ -434,6 +526,7 @@ def accept_graph(env, api):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ci', action='store_true')
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument('--check-selection', action='store_true')
     choice.add_argument('--compile', action='store_true')
@@ -441,10 +534,13 @@ def main():
     choice.add_argument('--accept', action='store_true')
     args = parser.parse_args()
     try:
+        api = GitLab()
+        if args.ci and not args.compile:
+            authenticate(api, os.environ, os.environ['CI_COMMIT_SHA'])
         if args.check_selection:
             require(selected(os.environ) is not None, 'no graph selected')
         elif args.compile:
-            compile_graph(R['load'](os.environ['RELEASE_GRAPH_FILE']), os.environ)
+            compile_graph(R['load'](os.environ['RELEASE_GRAPH_FILE']), os.environ, api if args.ci else None)
             print('Release graph retained; native CI executes only the explicitly selected build path')
         elif args.accept:
             accept_graph(os.environ, GitLab())

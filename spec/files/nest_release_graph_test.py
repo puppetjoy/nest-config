@@ -70,7 +70,7 @@ class NativeGraph(F['FakeGitLab']):
 
     def pipeline(self, number, source, status, project='nest/config'):
         return dict(id=number, project_id=3 if project == 'nest/config' else 10,
-                    sha=self.expected['sources'][project], ref='main', source=source, status=status)
+                    sha=self.expected['sources'][project], ref='main', tag=False, source=source, status=status)
 
     def bridge(self, number, name, parent, child, status='success'):
         return dict(id=number, name=name, status=status, allow_failure=False,
@@ -156,7 +156,7 @@ class GraphTest(unittest.TestCase):
         freezer = graph['Freeze release inputs stage0']
         self.assertEqual(freezer['variables']['RELEASE_GRAPH_NODE'], 'verify-inputs')
         self.assertEqual(freezer['needs'], [])
-        self.assertEqual(freezer['script'], ['python3 scripts/nest-release-graph.py --freeze-node'])
+        self.assertEqual(freezer['script'], ['python3 scripts/nest-release-graph.py --ci --freeze-node'])
         self.assertEqual(graph['Release node stage0']['trigger']['strategy'], 'mirror')
         receipt = R['load'](directory / 'receipt.json')
         self.assertEqual(receipt['kind'], 'nest_release_graph_input_verification_publication')
@@ -238,7 +238,7 @@ class GraphTest(unittest.TestCase):
             frozen = graph[freezer]
             self.assertEqual(frozen['variables']['RELEASE_GRAPH_ROOT_PIPELINE'], '$CI_PIPELINE_ID')
             self.assertNotIn('RELEASE_GRAPH', frozen['variables'])
-            self.assertEqual(frozen['script'], ['python3 scripts/nest-release-graph.py --freeze-node'])
+            self.assertEqual(frozen['script'], ['python3 scripts/nest-release-graph.py --ci --freeze-node'])
             self.assertEqual(frozen['artifacts'], dict(when='on_success', paths=['release-inputs/']))
         self.assertNotIn(b'fixture-private-value', (directory / 'graph.yml').read_bytes())
         self.assertEqual(hashlib.sha256((directory / 'request.json').read_bytes()).hexdigest(), receipt['request_sha256'])

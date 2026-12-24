@@ -1,5 +1,96 @@
 # Native same-source release graph
 
+## Later Config roots
+
+Prefer one complete graph per architecture. A queued job or artifact-backed
+child of that graph already inherits the frozen commit. Only a **new** graph
+root for the same release needs this exception. Executor bootstrap, the first
+real graph and input verification stay on `main`. Never backfill a tag for an
+old tip. The kernel freshness, executor receipt, base, source and promotion
+checks still apply. A successful submission is not build acceptance.
+
+### Trust boundary
+
+This is a trusted Maintainer procedure, not an authorization service. Use a
+trusted clean checkout of the reviewed merge and authenticated `glab` on
+`gitlab.joyfullee.me` outside CI. Review the actual MR, merge SHA, successful
+main CI, release and operator authority independently. `--reviewed-sha` is
+the operator's attestation, not an inferred approval. The helper verifies the
+merged MR target and exact merge commit, not human review. It does not change
+settings, issue tags, retry pipelines or promote anything.
+
+Before issuance, an authorized administrator must have restricted pipeline
+variable overrides to trusted Maintainers or Owners and installed **one
+literal** protected tag rule `nest-release/<40 lowercase hex characters>`
+for this SHA, with only the Maintainer role (40) allowed to create. No
+wildcard substitute, overlapping grant, individual, group or deploy key.
+A full page of 100 rules fails closed. Reserve the namespace against branch
+creation; exclude other writers during issuance and retain that policy for
+the release. Check inherited rules, schedules, trigger credentials, pipeline
+policies, project/group variables, runner settings and protected secrets.
+Do not enable if a less trusted actor can supply variables, run arbitrary
+code on the protected ref, or obtain protected credentials. Rules are
+scheduling filters: GitLab permits overriding predefined variables, including
+ref and job IDs. No YAML rule can isolate a hostile privileged pipeline.
+
+CI uses `GET /job` with the current job token and exact GitLab pipeline reads
+(including project 3, source, tag boolean, ref and SHA), not a pipeline ID
+from the request as proof of the caller. Snapshot reads additionally require
+`READ_REPOSITORIES` for the exact tag and branch search. The graph compiler,
+freezers and acceptance recheck the same main publication; discovery checks
+the two Config children and the scoped freezer separately from the downstream
+project. A missing field, denied token, expired artifact or branch/tag
+ambiguity is a stop, not a reason to inject a PAT. The job token cannot audit
+protected-tag grants or historical main tips. A lightweight tag contains no
+release metadata. The local receipts are trusted operator records, **not**
+signed capabilities. Keep them under change control. GitLab administrators
+and Maintainers who can change policy, delete tags or override variables are
+inside this trust boundary. Never delete, recreate, retarget or reuse a tag
+for another release. A delete/recreate at the same SHA cannot be detected
+from the lightweight ref alone.
+
+### Issuance and later submission
+
+1. While the reviewed protected `main` tip is still current, run the normal
+   authorized first graph. Retain its successful `Compile release graph` job
+   artifacts and the exact main pipeline ID. The main pipeline must be running
+   or successful at every acquisition. Copy its request to `issue.json` and add
+   exactly one top-level field `"snapshot":{"pipeline":P,"job":J}` using
+   those positive JSON integers. This anchor must be a real graph publication,
+   not verification or another snapshot. Keep the same release ID and Config
+   SHA across later requests; nodes and their reviewed inputs may differ.
+2. Set `SHA`, `MR` (numeric IID) and `RELEASE` from that review. In a private
+   evidence directory with new filenames, serialize changes to main, tag,
+   branch and permissions for the short preflight/create/seal interval.
+   GitLab has no atomic compare-and-create across those resources. Stop if
+   serialization is unavailable. With separate tag authority only:
+
+   ```sh
+   set -euC
+   tool=scripts/nest-release-snapshot.py
+   python3 "$tool" preflight issue.json --reviewed-sha "$SHA" --mr "$MR" --release "$RELEASE" > preflight.json
+   # Creation boundary: authorized Maintainer only, once, no message or force.
+   glab api --hostname gitlab.joyfullee.me --method POST projects/3/repository/tags \
+     -f "tag_name=nest-release/$SHA" -f "ref=$SHA" > creation.json
+   python3 "$tool" seal issue.json --reviewed-sha "$SHA" --mr "$MR" --release "$RELEASE" --receipt preflight.json > sealed.json
+   ```
+
+   Preflight rejects existing tags. Seal repeats admission and verifies the
+   protected lightweight target and peeled commit while main is still at the
+   reviewed SHA. If anything races, fails or times out, stop and inspect the
+   actual state; never adopt a pre-existing tag or blindly retry. Release the
+   short exclusion after sealing. Ordinary main merges may now continue.
+3. For each independently authorized later root, prepare `later.json` with
+   the same `snapshot` pair, release and Config source. Review the graph and
+   run once: `python3 scripts/nest-release-snapshot.py submit later.json --release "$RELEASE" --receipt sealed.json`.
+   This action **creates a pipeline** via the API using only `RELEASE_GRAPH=true`,
+   `RELEASE_GRAPH_SNAPSHOT` equal to the release ID and the graph file variable.
+   It checks the POST response and exact pipeline GET. On any ambiguous result
+   inspect GitLab before proceeding; creation may already have occurred. Verify
+   the reported pipeline, both Config child refs, downstream SHAs and final
+   acceptance as usual. Tag pushes, web/trigger runs, standalone routes,
+   fixtures, executor builds and deployments are not snapshot entry points.
+
 ## Required Linux refresh before freezing inputs
 
 Review Linux separately from Portage for **every** release, including partial
@@ -90,7 +181,7 @@ access and three Firefox fixture jobs. The early graph-selection check,
 compiler and required bridge still apply. A graph result does not replace
 ordinary configuration CI or prove equivalent inputs for post-merge validation.
 
-The JSON request has exactly:
+The ordinary JSON request has exactly (see the [later-root exception](#later-config-roots) below):
 
 - `schema`: integer 1.
 - `kind`: `nest_release_graph`.
@@ -251,12 +342,11 @@ config orchestration checkout; build plans/modules still come from the pinned
 executor. This does not make old schema-1-only images or consumers support
 schema 2, and does not enable the executing graph.
 
-Compilation requires the actual clean `main` checkout at the graph's config
-source. Native config/Stage/tool targets use their existing `main` routes;
-if a branch moves away from the frozen source, the checkout/source contract
-fails closed rather than silently changing the release. This interface does
-not create tags or change refs. Do not compile from an uninstalled feature
-branch and expect it to execute as `main`.
+Initial compilation requires the actual clean `main` checkout at the graph's
+Config source. Native children inherit their parent ref and SHA. Stage/tool
+projects keep their own `main` routes and source checks even when Config uses
+[the later-root exception](#later-config-roots). A changed downstream checkout
+still fails closed. Never substitute an uninstalled feature branch.
 
 Artifact acquisition uses only fixed allowlisted GitLab GETs. Local reads use
 existing `glab` authentication; CI uses only its ephemeral job token with the
