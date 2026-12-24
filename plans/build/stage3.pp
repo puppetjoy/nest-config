@@ -75,18 +75,30 @@ plan nest::build::stage3 (
       assert_type(String[1], $root_publication['build_target'])
       # Target.config omits defaults; admission needs the effective transport.
       $publication_targets = get_targets($root_publication['target'])
-      unless $publication_targets.length == 1 and $publication_targets[0].transport == 'ssh' and $publication_targets[0].user == 'joy' {
+      unless $publication_targets.length == 1 and $publication_targets[0].transport == 'ssh' and $publication_targets[0].user =~ /\Ajoy\z/ {
         fail('Remote publication requires one inventory-backed Joy SSH target')
       }
-      $publication_target = $publication_targets[0]
       $build_targets = get_targets($root_publication['build_target'])
-      unless $build_targets.length == 1 and $build_targets[0].transport == 'ssh' and $build_targets[0].user == 'joy' {
+      unless $build_targets.length == 1 and $build_targets[0].transport == 'ssh' and $build_targets[0].user =~ /\Ajoy\z/ {
         fail('Native root export requires one inventory-backed Joy SSH build target')
       }
-      # Preserve the inventory SSH transport when the image hostname below is
-      # registered as a podman target with the same name.
-      $native_build_target = Target.new(name => "stage3-export-${root_publication['build_target']}",
+      # Bolt resolves existing Target handles by name. Keep the image hostname
+      # for apply's certname, and register both SSH roles under separate names.
+      $publish_name = "stage3-publish-${root_publication['target']}"
+      $export_name = "stage3-export-${root_publication['build_target']}"
+      if $hostname in [$publish_name, $export_name] or $publish_name == $build_targets[0].name or $export_name == $publication_targets[0].name {
+        fail('Stage 3 SSH role names must not collide with image or inventory targets')
+      }
+      $publication_target = Target.new(name => $publish_name,
+        uri => $publication_targets[0].uri, config => $publication_targets[0].config)
+      $native_build_target = Target.new(name => $export_name,
         uri => $build_targets[0].uri, config => $build_targets[0].config)
+      [[$publication_target, $publication_targets[0]], [$native_build_target, $build_targets[0]]].each |$pair| {
+        [$role, $source] = $pair
+        unless $role.transport == 'ssh' and $role.user =~ /\Ajoy\z/ and $role.host == $source.host and $role.port == $source.port {
+          fail('Stage 3 role must preserve its inventory Joy SSH endpoint')
+        }
+      }
     } elsif $root_publication['archive'] != undef or $root_publication['build_target'] != undef {
       fail('A shared archive requires an explicit publication target')
     }
