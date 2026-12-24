@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shlex
+import runpy
 import socket
 import subprocess
 import sys
@@ -29,12 +29,38 @@ def private(path):
         raise SystemExit(f'expected owned private directory: {path}')
 
 
-def command(job, args):
-    if job.startswith('cuda-'):
-        return ['ssh', '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
-                '-oConnectTimeout=6', '-oClearAllForwardings=yes', '-oForwardAgent=no',
-                'joy@falcon.nest', shlex.join(args)]
-    return args
+def remote(request):
+    return ['/usr/bin/ssh', '-F', '/dev/null', '-T', '-4', '-oBatchMode=yes',
+            '-oStrictHostKeyChecking=yes', '-oUserKnownHostsFile=/dev/null',
+            '-oGlobalKnownHostsFile=/etc/ssh/ssh_known_hosts', '-oUpdateHostKeys=no',
+            '-oIdentitiesOnly=yes', '-oIdentityAgent=none', '-oControlPath=none',
+            '-oConnectTimeout=6', '-oClearAllForwardings=yes', '-oForwardAgent=no',
+            '-i', '/etc/star-gpu/key', 'joy@falcon.nest', request]
+
+
+def control(action, job):
+    verbs = {'cancel': ['stop'], 'inactive': ['is-active'],
+             'status': ['show', '-p', 'ActiveState,MemoryCurrent,MemoryMax,RuntimeMaxUSec,MainPID']}
+    return ['/usr/bin/systemctl', '--user', *verbs[action], 'star-lab-' + job + '.service']
+
+
+def service(job):
+    return ['/usr/bin/systemd-run', '--user', '--quiet', '--collect', '--pipe', '--wait',
+            '--unit=star-lab-' + job, '--setenv=CUDA_CACHE_DISABLE=1',
+            *['--property=' + p for p in PROPERTIES], '/usr/bin/python3', '-I',
+            str(Path(__file__).resolve()), '--compute']
+
+
+def dispatch(request):
+    # Never interpret SSH_ORIGINAL_COMMAND as shell syntax or accept a unit/path.
+    job = r'(cuda-[0-9a-f]{32})'
+    match = re.fullmatch(r'run ' + job + r' ([0-9]|10) (sm_89|gfx1151)', request)
+    if match:
+        return service(match[1]) + ['cuda', match[2], match[3]]
+    match = re.fullmatch(r'(status|cancel|inactive) ' + job, request)
+    if match:
+        return control(match[1], match[2])
+    raise SystemExit('invalid GPU request')
 
 
 def prune():
@@ -55,11 +81,12 @@ def inputs():
         if not isinstance(row, list) or len(row) != 2 or not all(
                 type(v) in (float, int) and abs(v) <= 1e12 and math.isfinite(v) for v in row):
             raise SystemExit('expected finite numeric pairs within +/-1e12')
-    return [[float(a), float(b)] for a, b in rows]
+    return raw, [[float(a), float(b)] for a, b in rows]
 
 
 def run(backend, delay, expected):
-    pairs = inputs()
+    data, pairs = inputs()
+    expected = expected or ('sm_89' if backend == 'cuda' else 'gfx1151')
     slot = (JOBS / (backend + '.lock')).open('a')
     try:
         fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -74,19 +101,15 @@ def run(backend, delay, expected):
         part = JOBS / (job + '.part')
         part.touch(exist_ok=False)
     print(job, flush=True)
-    args = ['systemd-run', '--user', '--quiet', '--collect', '--pipe', '--wait',
-            '--unit=star-lab-' + job, '--setenv=CUDA_CACHE_DISABLE=1',
-            *['--property=' + p for p in PROPERTIES], '/usr/bin/python3', '-I', '-']
-    source = Path(__file__).resolve().with_name('kernel.py').read_text()
-    # Keep data as JSON, not executable statements or remote shell arguments.
-    source += f'\ncompute({backend!r}, json.loads({json.dumps(pairs)!r}), {delay}, {expected!r})\n'
+    args = (remote(f'run {job} {delay} {expected}') if backend == 'cuda'
+            else service(job) + [backend, str(delay), expected])
     try:
-        proc = subprocess.run(command(job, args), input=source.encode(), stdout=subprocess.PIPE,
+        proc = subprocess.run(args, input=data, stdout=subprocess.PIPE,
                               timeout=65, check=True)
         if not proc.stdout:
             raise SystemExit('job stopped without a result')
         result = json.loads(proc.stdout)
-        if result['backend'] != backend or len(result['squared_residuals']) != len(pairs):
+        if result['backend'] != backend or result['arch'] != expected or len(result['squared_residuals']) != len(pairs):
             raise SystemExit('invalid device response')
         part.write_bytes(proc.stdout)
         part.replace(JOBS / (job + '.json'))
@@ -97,7 +120,17 @@ def run(backend, delay, expected):
 
 
 def main():
-    if os.getuid() == 0 or socket.gethostname().split('.')[0] != 'owl':
+    host = socket.gethostname().split('.')[0]
+    if os.getuid() == 0:
+        raise SystemExit('unprivileged user required')
+    if host == 'falcon' and sys.argv[1:] == ['--serve']:
+        args = dispatch(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
+        os.execv(args[0], args)
+    if sys.argv[1:2] == ['--compute']:
+        backend, delay, expected = sys.argv[2:]
+        compute = runpy.run_path(str(Path(__file__).resolve().with_name('kernel.py')))['compute']
+        return compute(backend, inputs, int(delay), expected)
+    if host != 'owl':
         raise SystemExit('run as unprivileged Owl user')
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -138,9 +171,8 @@ def main():
     elif opts.action == 'remove':
         raise SystemExit('unfinished job; cancel first or prune after expiry')
     else:
-        verb = ['stop'] if opts.action == 'cancel' else ['show', '-p', 'ActiveState,MemoryCurrent,MemoryMax,RuntimeMaxUSec,MainPID']
-        subprocess.run(command(job, ['systemctl', '--user', *verb, 'star-lab-' + job + '.service']),
-                       check=True, timeout=15)
+        args = remote(f'{opts.action} {job}') if job.startswith('cuda-') else control(opts.action, job)
+        subprocess.run(args, check=True, timeout=15)
 
 
 if __name__ == '__main__':

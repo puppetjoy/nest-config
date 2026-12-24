@@ -1,6 +1,7 @@
 """Run on Owl with a supplied absolute star-gpu path. Synthetic fixtures only."""
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -61,7 +62,8 @@ with TemporaryDirectory(dir=Path.cwd()) as home:
     invoke(client, 'get', job, success=False)
     invoke(client, 'remove', job)
     assert all(p.suffix == '.lock' for p in gpu.iterdir())
-    prefix = ['ssh', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', 'joy@falcon.nest'] if backend == 'cuda' else []
-    state = invoke(*prefix, 'systemctl', '--user', 'is-active', 'star-lab-'+job+'.service', success=False)
+    api = runpy.run_path(str(client))
+    cmd = api['remote']('inactive ' + job) if backend == 'cuda' else api['control']('inactive', job)
+    state = invoke(*cmd, success=False)
     assert state.stdout.strip() in ('inactive', 'unknown')
     print(backend, 'permissions, retention, negative identity, contention, cancellation, removal, unit cleanup OK')
