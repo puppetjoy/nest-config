@@ -105,14 +105,17 @@ class nest::service::gitlab (
         $registry = $registry_bucket_config['client']
         # Registry indents this fragment alongside delete and redirect keys.
         $driver = {
-          'accesskey'      => $registry['accessKeyID'],
-          'secretkey'      => $registry['accessSecretKey'],
-          'region'         => 'us-east-1',
-          'regionendpoint' => $registry['endpoint'],
-          'bucket'         => $registry_bucket_config['BUCKET_NAME'],
-          'chunksize'      => 67108864,
-          'secure'         => true,
-          'forcepathstyle' => true,
+          'accesskey'                   => $registry['accessKeyID'],
+          'secretkey'                   => $registry['accessSecretKey'],
+          'region'                      => 'us-east-1',
+          'regionendpoint'              => $registry['endpoint'],
+          'bucket'                      => $registry_bucket_config['BUCKET_NAME'],
+          'chunksize'                   => 67108864,
+          # Limit concurrent server-side ranges per blob, independent of upload size.
+          'multipartcopymaxconcurrency' => 1,
+          'multipartcopychunksize'      => 16777216,
+          'secure'                      => true,
+          'forcepathstyle'              => true,
         }
         $registry_config_base64 = base64('encode', "s3: ${driver.to_json}")
 
