@@ -64,6 +64,13 @@ plan nest::build::stage3 (
     unless $catalog_inputs != undef and !$deploy and $hostroot == "/nest/releases/${root_publication['release']}/hosts/${hostname}" {
       fail('Local root publication requires frozen catalogs, the exact versioned hostroot and deploy=false')
     }
+    assert_type(Pattern[/\A[\/a-z0-9-]+\z/], $identityroot)
+    unless $identityroot == "/srv/nest-stage3/private/identities/${identity_reference}" {
+      fail('Frozen publication requires the dedicated identity generation path')
+    }
+    assert_type(Pattern[/\A[a-z0-9][a-z0-9-]{0,62}\z/], $hostname)
+    assert_type(Pattern[/\A[a-z0-9][a-z0-9_.-]{0,127}\z/], $container)
+    assert_type(Array[Pattern[/\A[a-z0-9_]+\z/]], $qemu_user_targets)
     $finish_args = [$container, $root_publication['staging'], $root_publication['staging_guid'],
       $root_publication['receipts'], $hostname, $root_publication['release'],
       $root_publication['parent_guid'], $root_publication['expectations'], $identityroot]
@@ -109,7 +116,11 @@ plan nest::build::stage3 (
     }
     assert_type(Pattern[/\A[0-9a-f]{64}\z/], $identity_ca_sha256)
     assert_type(Pattern[/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/], $identity_reference)
-    $identity_args = [$identityroot, $hostroot, $hostname, $identity_ca_sha256, '--identity-reference', $identity_reference]
+    $capture_args = [$identityroot, $hostroot, $hostname, $identity_ca_sha256, '--identity-reference', $identity_reference]
+    $identity_args = $root_publication ? {
+      undef   => $capture_args,
+      default => $capture_args + ['--mounted'],
+    }
     assert_type(Struct[{
       'source' => Pattern[/\A[0-9a-f]{40}\z/],
       'base'   => Pattern[/\A[a-z0-9][a-z0-9._:\/-]*@sha256:[0-9a-f]{64}\z/],
@@ -131,7 +142,11 @@ plan nest::build::stage3 (
     unless $build and $init {
       fail('Frozen Stage 3 repositories require build, init and an exact Stage 2 base')
     }
-    $repos_volume_arg = "--volume=${container}-frozen-repos:/var/db/repos:nocopy"
+    $identity_bind = $root_publication ? {
+      undef   => '',
+      default => " --volume=${identityroot}:${identityroot}:ro,private",
+    }
+    $repos_volume_arg = "--volume=${container}-frozen-repos:/var/db/repos:nocopy${identity_bind}"
     $repo_args = [$repo_revisions['gentoo'], $repo_revisions['nest'], $repo_revisions['haskell']]
   } else {
     $repos_volume_arg = ''
@@ -147,9 +162,13 @@ plan nest::build::stage3 (
     run_command($check_catalog, 'localhost', 'Verify frozen catalog executor before initialization')
     # Frozen builds consume preprovisioned private identity; they must not create
     # or repair it, nor copy a root over that same source through legacy defaults.
-    run_script('nest/build/check-stage3-paths.py', 'localhost', arguments => $identity_args)
+    $outer_check = run_script('nest/build/check-stage3-paths.py', 'localhost', arguments => $identity_args)
     if $root_publication != undef {
       if $root_publication['target'] != undef {
+        run_script('nest/build/check-stage3-paths.py', $publication_target,
+          { 'arguments' => $identity_args + ['--role-host', $root_publication['target']], '_run_as' => 'root' })
+        $native_check = run_script('nest/build/check-stage3-paths.py', $native_build_target,
+          { 'arguments' => $identity_args + ['--role-host', $root_publication['build_target']], '_run_as' => 'root' })
         $helper_template = "${root_publication['receipts']}/stage3-helpers.XXXXXXXX"
         $helpers = run_command("mktemp -d ${helper_template.shellquote}", $publication_target,
           'Stage publication helpers through ordinary Bolt escalation', { '_run_as' => 'root' }).first.value['stdout'].chomp
@@ -175,8 +194,17 @@ plan nest::build::stage3 (
         run_command("python3 ${native_export_path.shellquote} export-check ${export_args.shellquote}",
           $native_build_target, 'Admit native private shared archive without creating it', { '_run_as' => 'root' })
       } else {
+        $native_check = $outer_check
         run_command("${finish_command} --check", 'localhost', 'Admit local Stage 3 publication placement before build')
       }
+      $native_object = $native_check.first.value['stdout'].chomp
+      assert_type(Pattern[/\A[0-9]+:[0-9]+:[0-9]+\z/], $native_object)
+      unless $native_object == $outer_check.first.value['stdout'].chomp {
+        fail('Outer and native identity mounts must expose the same generation')
+      }
+      $install_args = $identity_args + ['--role-host', $hostname, '--native-object', $native_object]
+    } else {
+      $install_args = $identity_args
     }
   }
 
@@ -209,12 +237,22 @@ plan nest::build::stage3 (
       sleep infinity
       | CREATE
 
-    run_command($podman_create_cmd, 'localhost', 'Create build container')
+    $created = run_command($podman_create_cmd, 'localhost', 'Create build container')
+    if $root_publication != undef and $root_publication['target'] != undef {
+      $created_id = $created.first.value['stdout'].chomp
+      assert_type(Pattern[/\A[0-9a-f]{64}\z/], $created_id)
+      run_command("podman container exists ${created_id}", $native_build_target,
+        'Verify the native export role sees this exact container before start', { '_run_as' => 'root' })
+    }
   }
 
   if $build {
     run_command("podman start ${container}", 'localhost', 'Start build container')
 
+    if $root_publication != undef {
+      # Check the actual bind before repository work, then recapture at install.
+      run_script('nest/build/check-stage3-paths.py', $target, arguments => $install_args)
+    }
     if $repo_revisions != undef {
       run_script('nest/build/freeze-repos.py', $target, arguments => ['prepare'] + $repo_args)
     }
@@ -223,7 +261,7 @@ plan nest::build::stage3 (
     if $catalog_inputs != undef {
       # One process admits a stable private capture and installs those exact
       # bytes in this disposable container. Puppet must not reopen the live tree.
-      run_script('nest/build/check-stage3-paths.py', $target, arguments => $identity_args + ['--install'])
+      run_script('nest/build/check-stage3-paths.py', $target, arguments => $install_args + ['--install'])
     }
 
     # Preserve and restore host identity info
@@ -350,7 +388,7 @@ plan nest::build::stage3 (
   if $root_publication != undef {
     run_command($check_catalog, 'localhost', 'Verify frozen executor before root publication')
     if $root_publication['target'] != undef {
-      $transfer = parsejson(run_command("python3 ${native_export_path.shellquote} export ${export_args.shellquote}",
+      $transfer = parsejson(run_command("python3 ${native_export_path.shellquote} export ${export_args.shellquote} ${identityroot.shellquote}",
         $native_build_target, 'Archive stopped native root and frozen repositories on private shared storage',
         { '_run_as' => 'root' }).first.value['stdout'])
       assert_type(Struct[{

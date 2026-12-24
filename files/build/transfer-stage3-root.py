@@ -49,10 +49,10 @@ def file_digest(path):
     return 'sha256:' + digest
 
 
-def export(container, archive):
+def export(container, archive, identity=None):
     archive = export_check(archive)
     require(re.fullmatch(r'[a-z0-9][a-z0-9_.-]{0,127}', container) is not None)
-    before = MAT.inspect(container)
+    before = MAT.inspect(container, identity)
     vol, repositories = MAT.volume(container)
     MAT.exclusive_volume(container, before['Id'])
     require(next(m['Source'] for m in before['Mounts'] if m['Destination'] == '/var/db/repos') == str(repositories))
@@ -80,7 +80,7 @@ def export(container, archive):
                      '--transform=flags=rh;s,^\\.,./var/db/repos,', '--directory', str(repositories), '.'])
         require(ROOT.content_digest(source) == source_digest and ROOT.content_digest(repositories) == repos_digest)
         require(ROOT.content_digest(source, repositories=repositories) == digest)
-        require(MAT.inspect(container) == before and MAT.volume(container)[0] == vol)
+        require(MAT.inspect(container, identity) == before and MAT.volume(container)[0] == vol)
         MAT.exclusive_volume(container, before['Id'])
         MAT.no_submounts(source)
         MAT.no_submounts(repositories)
@@ -146,8 +146,8 @@ def main():
             export_check(args.archive)
             result = {'transfer_admitted': True}
         elif args.action == 'export':
-            require(not args.values)
-            result = export(args.container, args.archive)
+            require(len(args.values) == 1)
+            result = export(args.container, args.archive, args.values[0])
         else:
             require(len(args.values) == 10)
             result = receive(args.archive, args.values[0], args.values[1], [args.container, *args.values[2:]])

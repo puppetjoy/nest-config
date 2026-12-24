@@ -70,7 +70,7 @@ def finish(container, staging, staging_guid, receipts, hostname, release, parent
     binding = {'container': container, 'staging': str(staging), 'staging_guid': staging_guid,
                'host': hostname, 'release': release, 'parent_guid': parent_guid, 'expectations': expectations}
     retain(receipts / ('finish-' + staging_guid + '.started'), binding)
-    materialized = MAT.materialize(container, str(staging), staging_guid, str(receipts))
+    materialized = MAT.materialize(container, str(staging), staging_guid, str(receipts), identity)
     # Reopen the materializer's retained result, then recheck the exact sealed
     # source before handing it to publication. A stdout-only claim is not enough.
     raw = (receipts / ('materialize-' + staging_guid + '.json')).read_bytes()

@@ -11,6 +11,13 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
   let(:catalog) { { 'source' => 'e' * 40, 'base' => "registry.example/nest/bolt@sha256:#{'f' * 64}" } }
   let(:ca_sha256) { 'a' * 64 }
   let(:identity_reference) { '12345678-1234-4123-8123-123456789abc' }
+  let(:generation) { "/srv/nest-stage3/private/identities/#{identity_reference}" }
+  let(:mounted_args) { [generation, publication_options['hostroot'], 'fixture-host', ca_sha256, '--identity-reference', identity_reference, '--mounted'] }
+  let(:nested_args) { mounted_args + ['--role-host', 'fixture-host', '--native-object', '42:23:17'] }
+  let(:create_command) do
+    'podman create --env=GOTOOLCHAIN=local --init --hostname=fixture-host --name=fixture --no-hosts --pull=always --volume=/falcon:/falcon --volume=/nest:/nest ' \
+      "--volume=fixture-frozen-repos:/var/db/repos:nocopy --volume=#{generation}:#{generation}:ro,private   #{base} sleep infinity\n"
+  end
   let(:inventory_transport) { nil }
   let(:inventory_user) { 'joy' }
   let(:inventory_data) do
@@ -28,11 +35,11 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
       'staging' => '/private/staging', 'staging_guid' => '123', 'receipts' => '/private/receipts', 'parent_guid' => '456' }
   end
   let(:publication_options) do
-    options(3).merge('catalog_inputs' => catalog, 'identityroot' => '/private/fixture-host',
+    options(3).merge('catalog_inputs' => catalog, 'identityroot' => generation,
                      'hostroot' => '/nest/releases/fixture-release/hosts/fixture-host', 'root_publication' => publication)
   end
   let(:finish_command) do
-    "python3 /opt/nest/files/build/finish-stage3-root.py fixture /private/staging 123 /private/receipts fixture-host fixture-release 456 sha256:#{'a' * 64} /private/fixture-host"
+    "python3 /opt/nest/files/build/finish-stage3-root.py fixture /private/staging 123 /private/receipts fixture-host fixture-release 456 sha256:#{'a' * 64} #{generation}"
   end
   let(:root_artifact) do
     { 'root' => { 'path' => publication_options['hostroot'], 'dataset_guid' => '789', 'content_digest' => "sha256:#{'b' * 64}" } }
@@ -237,9 +244,27 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
     expect(run_plan('nest::build::stage3', options(3).merge('catalog_inputs' => catalog, 'deploy' => true)).ok?).to be(false)
   end
 
+  it 'rejects alternate publication identity paths and extra mount arguments before commands' do
+    expect(executor).not_to receive(:run_command)
+    ["/nest/#{identity_reference}", "#{generation}/", generation.upcase, "#{generation}:rw", "#{generation}/../#{identity_reference}"].each do |path|
+      expect(run_plan('nest::build::stage3', publication_options.merge('identityroot' => path)).ok?).to be(false)
+    end
+    expect(run_plan('nest::build::stage3', publication_options.merge('qemu_user_targets' => ['arm --volume=/srv:/srv'])).ok?).to be(false)
+  end
+
+  it 'stops before repository work on a wrong nested mount' do
+    allow_any_command
+    expect_command(create_command)
+    expect_script('nest/build/check-stage3-paths.py').with_params('arguments' => mounted_args).always_return('stdout' => "42:23:17\n")
+    expect_script('nest/build/check-stage3-paths.py').with_params('arguments' => nested_args).error_with('msg' => 'Wrong mount', 'kind' => 'fixture/mount')
+    expect_script('nest/build/freeze-repos.py').not_be_called
+    expect_command(finish_command).not_be_called
+    expect(run_plan('nest::build::stage3', publication_options).ok?).to be(false)
+  end
+
   it 'admits placement before initialization and returns the completed stopped-root artifact without restart' do
     mocks(3)
-    expect_script('nest/build/check-stage3-paths.py').be_called_times(4)
+    expect_script('nest/build/check-stage3-paths.py').be_called_times(5).always_return('stdout' => "42:23:17\n")
     expect_script('nest/build/freeze-repos.py').be_called_times(3)
     expect_command(catalog_check).be_called_times(4)
     expect_command("#{finish_command} --check")
@@ -263,7 +288,7 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
 
   it 'never invokes publication after a failed container stop' do
     mocks(3)
-    expect_script('nest/build/check-stage3-paths.py').be_called_times(4)
+    expect_script('nest/build/check-stage3-paths.py').be_called_times(5).always_return('stdout' => "42:23:17\n")
     expect_script('nest/build/freeze-repos.py').be_called_times(3)
     expect_command("#{finish_command} --check")
     expect_command('podman stop fixture').error_with('msg' => 'Stop failed', 'kind' => 'fixture/stop')
@@ -299,7 +324,15 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
   shared_examples 'native Stage 3 export' do |export_failure|
     it(export_failure ? 'stops before publication after native export failure' : 'publishes the stopped native build on an inventory-backed Joy target') do
       mocks(3)
-      expect_script('nest/build/check-stage3-paths.py').be_called_times(4)
+      expect_script('nest/build/check-stage3-paths.py').with_targets('localhost').with_params('arguments' => mounted_args).be_called_times(3).always_return('stdout' => "42:23:17\n")
+      publish_params = { 'arguments' => mounted_args + ['--role-host', 'falcon'], '_run_as' => 'root' }
+      export_params = { 'arguments' => mounted_args + ['--role-host', 'fixture-host'], '_run_as' => 'root' }
+      expect_script('nest/build/check-stage3-paths.py').with_targets('stage3-publish-falcon').with_params(publish_params)
+      expect_script('nest/build/check-stage3-paths.py').with_targets('stage3-export-fixture-host').with_params(export_params).always_return('stdout' => "42:23:17\n")
+      expect_script('nest/build/check-stage3-paths.py').with_targets('fixture-host').with_params('arguments' => nested_args)
+      expect_script('nest/build/check-stage3-paths.py').with_targets('fixture-host').with_params('arguments' => nested_args + ['--install'])
+      expect_command(create_command).always_return('stdout' => "#{'a' * 64}\n")
+      expect_command("podman container exists #{'a' * 64}").with_targets('stage3-export-fixture-host')
       expect_script('nest/build/freeze-repos.py').be_called_times(3)
       expect_command(catalog_check).be_called_times(4)
       helpers = '/private/receipts/stage3-helpers.fixture'
@@ -322,14 +355,14 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
       expect_command("#{export_prefix} export-check fixture /private/transfer/root.tar").with_targets('stage3-export-fixture-host')
       digests = { 'archive_digest' => "sha256:#{'c' * 64}", 'content_digest' => "sha256:#{'b' * 64}" }
       if export_failure
-        expect_command("#{export_prefix} export fixture /private/transfer/root.tar")
+        expect_command("#{export_prefix} export fixture /private/transfer/root.tar #{generation}")
           .with_targets('stage3-export-fixture-host').error_with('msg' => 'Native export failed', 'kind' => 'fixture/export')
       else
-        expect_command("#{export_prefix} export fixture /private/transfer/root.tar")
+        expect_command("#{export_prefix} export fixture /private/transfer/root.tar #{generation}")
           .with_targets('stage3-export-fixture-host').always_return('stdout' => digests.to_json)
       end
       receive = "python3 #{helpers}/transfer-stage3-root.py receive fixture /private/transfer/root.tar #{digests['archive_digest']} #{digests['content_digest']} " \
-                "/private/staging 123 /private/receipts fixture-host fixture-release 456 sha256:#{'a' * 64} /private/fixture-host"
+                "/private/staging 123 /private/receipts fixture-host fixture-release 456 sha256:#{'a' * 64} #{generation}"
       if export_failure
         expect_command(receive).not_be_called
       else
@@ -378,7 +411,7 @@ RSpec.describe 'Stage 0 and Stage 3 frozen repository inputs' do
 
   it 'refuses changed publication paths rather than returning an accepted member' do
     mocks(3)
-    expect_script('nest/build/check-stage3-paths.py').be_called_times(4)
+    expect_script('nest/build/check-stage3-paths.py').be_called_times(5).always_return('stdout' => "42:23:17\n")
     expect_script('nest/build/freeze-repos.py').be_called_times(3)
     expect_command("#{finish_command} --check")
     wrong = { 'root' => root_artifact['root'].merge('path' => '/wrong') }
