@@ -79,11 +79,15 @@ def admit(hip):
     if available < 10 * 1024**2:
         raise SystemExit('insufficient RAM headroom')
     if hip:
-        sensor, = Path('/sys/class/drm').glob('card[0-9]*/device/gpu_busy_percent')
-        busy = int(sensor.read_text())
-    else:
-        busy = int(subprocess.check_output(['/usr/sbin/nvidia-smi', '-i', '0',
-                   '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits']))
+        # Owl shares the Radeon. Missing or ambiguous telemetry is not a veto.
+        try:
+            sensor, = Path('/sys/class/drm').glob('card[0-9]*/device/gpu_busy_percent')
+            busy = int(sensor.read_text())
+        except (OSError, ValueError):
+            return available, None
+        return available, busy if 0 <= busy <= 100 else None
+    busy = int(subprocess.check_output(['/usr/sbin/nvidia-smi', '-i', '0',
+               '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits']))
     if not 0 <= busy < 70:
         raise SystemExit(f'GPU busy: {busy}%')
     return available, busy

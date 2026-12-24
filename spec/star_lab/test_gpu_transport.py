@@ -45,12 +45,26 @@ class Transport(unittest.TestCase):
             with patch('sys.stdin', io.TextIOWrapper(io.BytesIO(data))), self.assertRaises((ValueError, SystemExit)):
                 api['inputs']()
 
-    def test_hip_busy_refusal(self):
+    def test_hip_utilization_is_optional_telemetry(self):
         admit = runpy.run_path(str(GPU / 'kernel.py'))['admit']
-        with patch.object(Path, 'glob', return_value=[Path('sensor')]), \
-                patch.object(Path, 'read_text', side_effect=['MemAvailable: 20000000 kB', '70']), \
-                self.assertRaisesRegex(SystemExit, 'GPU busy'):
+        for sample, expected in [('70', 70), ('100', 100), ('invalid', None), (OSError(), None)]:
+            with self.subTest(sample=sample), patch.object(Path, 'glob', return_value=[Path('sensor')]), \
+                    patch.object(Path, 'read_text', side_effect=['MemAvailable: 20000000 kB', sample]):
+                self.assertEqual(admit(True), (20000000, expected))
+
+    def test_hip_requires_ram(self):
+        admit = runpy.run_path(str(GPU / 'kernel.py'))['admit']
+        with patch.object(Path, 'read_text', return_value='MemAvailable: 1024 kB'), \
+                self.assertRaisesRegex(SystemExit, 'RAM headroom'):
             admit(True)
+
+    def test_cuda_busy_refusal(self):
+        admit = runpy.run_path(str(GPU / 'kernel.py'))['admit']
+        with patch.object(Path, 'read_text', return_value='MemAvailable: 20000000 kB'), \
+                patch('subprocess.check_output', side_effect=[b'69', b'70']):
+            self.assertEqual(admit(False), (20000000, 69))
+            with self.assertRaisesRegex(SystemExit, 'GPU busy'):
+                admit(False)
 
 
 if __name__ == '__main__':
