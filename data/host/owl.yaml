@@ -7,6 +7,9 @@ nest::classes:
   - 'nest::service::gitlab_runner'
   - 'nest::service::kubernetes'
   - 'nest::service::rocm'
+  - 'nest::star_lab::blender'
+  - 'nest::star_lab::gpu'
+  - 'nest::star_lab::science'
   - 'nest::tool::bolt'
   - 'nest::tool::pdk'
 

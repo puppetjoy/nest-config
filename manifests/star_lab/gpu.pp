@@ -19,13 +19,13 @@ class nest::star_lab::gpu {
   }
 
   $assets = { 'kernel.py' => '0644', 'replay.py' => '0644', 'star-gpu' => '0755' }
-  $assets.each |$name, $mode| {
-    file { "/usr/local/share/star-gpu/${name}":
+  $assets.each |String $asset, String $mode| {
+    file { "/usr/local/share/star-gpu/${asset}":
       ensure => file,
       owner  => 'root',
       group  => 'root',
       mode   => $mode,
-      source => "puppet:///modules/nest/star_lab/gpu/${name}",
+      source => "puppet:///modules/nest/star_lab/gpu/${asset}",
     }
   }
 

@@ -1,8 +1,14 @@
 # Owl's rootless Blender recipe. Builds are explicit, never part of an agent run.
 class nest::star_lab::blender {
+  if $facts['networking']['hostname'] != 'owl' {
+    fail('The Star Blender launcher requires Owl')
+  }
+
   $recipe = '/usr/local/lib/star-blender'
   file { $recipe:
     ensure => directory,
+    owner  => 'root',
+    group  => 'root',
     mode   => '0755',
   }
 
@@ -16,6 +22,8 @@ class nest::star_lab::blender {
   $assets.each |String $asset, String $mode| {
     file { "${recipe}/${asset}":
       ensure => file,
+      owner  => 'root',
+      group  => 'root',
       mode   => $mode,
       source => "puppet:///modules/nest/star_lab/blender/${asset}",
     }
