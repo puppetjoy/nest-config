@@ -242,7 +242,7 @@ def deleting(api, ticket):
 
 
 @contextmanager
-def publication(api, state, runtime, entry, pin, recovery=None, members=()):
+def publication(api, state, runtime, entry, pin, recovery=None, members=(), preflight=None):
     from eyrie_lio import backstore, serve_writer, target
 
     expected = json.loads(private(runtime, 'consumer.json'), object_pairs_hook=unique)
@@ -287,6 +287,9 @@ def publication(api, state, runtime, entry, pin, recovery=None, members=()):
         if recovery is None:
             require(not db.execute('SELECT 1 FROM attachments WHERE guid=? OR claim=?',
                                    (pin.guid, pin.claim_uid)).fetchone())
+    # From here on, any failure may have consumed admission or touched LIO.
+    if recovery is not None:
+        preflight.remove(entry.uid)
     # Require fresh admission before any retry, including after a crash.
     (runtime / ('consumer.json' if derived else 'pair')).unlink()
 
@@ -405,7 +408,7 @@ def rearm(api, jobs, templates):
             stream.write(raw)
 
 
-def independent_slot(api, state, runtime, directory, entry, template, count, occupied, seen, failed, idle_seconds, recovery=None, groups=None):
+def independent_slot(api, state, runtime, directory, entry, template, count, occupied, seen, failed, preflight, idle_seconds, recovery=None, groups=None):
     raw = private(directory, 'consumer.json')
     expected = json.loads(raw, object_pairs_hook=unique)
     workers, _ = candidates(directory, expected)
@@ -414,13 +417,17 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
         deadline = time.monotonic() + (180 if idle_seconds is None else idle_seconds)
         uid = None
         while True:
-            if failed or draining(runtime):
+            # Only an original reservation can outlive a peer's read-only
+            # rejection. Renewal and uncertain backend failures stop all starts.
+            if failed and (recovery is None or not preflight.issuperset(failed)):
+                return
+            if draining(runtime):
                 return
             require(time.monotonic() < deadline)
             try:
                 obj = api(path)
             except ApiError as error:
-                if error.status != 404 or uid is not None:
+                if error.status != 404 or uid is not None or recovery is not None:
                     raise
                 if idle_seconds is None:
                     now = time.monotonic()
@@ -460,7 +467,7 @@ def independent_slot(api, state, runtime, directory, entry, template, count, occ
         slot = (node, entry.uid) if groups else node
         occupied.add(slot)
         members = groups[node] if groups else ()
-        with publication(api, state, directory, entry, pin, recovery, members) as (ticket, writer):
+        with publication(api, state, directory, entry, pin, recovery, members, preflight) as (ticket, writer):
             recovery = None
             while not (deleting(api, ticket) and writer.disconnected()):
                 yield
@@ -572,8 +579,9 @@ def cold_sessions(state, entries, lio, *, grouped=False):
 
 
 def independent(api, state, runtime, entries, count, tick=None, *, recoveries=None, grouped=False):
-    # A single thread owns configfs. Stop new admissions after an error,
-    # but continue servicing already published writers until normal release.
+    # A single thread owns configfs. A cold refusal before consumption
+    # stops fresh admissions but leaves other original reservations eligible.
+    # Always service published writers until normal release.
     idle_seconds = 180
     if os.path.lexists(runtime / 'idle-seconds'):
         raw = private(runtime, 'idle-seconds')
@@ -597,6 +605,7 @@ def independent(api, state, runtime, entries, count, tick=None, *, recoveries=No
     require(len({entry.uid for entry in entries}) == len(entries))
     require(len({(entry.namespace, entry.claim) for entry in entries}) == len(entries))
     active, failed = {}, []
+    preflight = set(recoveries or ())
     occupied, seen, guids, volumes = set(), set(), set(), set()
     if recoveries and not grouped:
         occupied.update(ticket.node for ticket, _ in recoveries.values())
@@ -621,7 +630,7 @@ def independent(api, state, runtime, entries, count, tick=None, *, recoveries=No
             for node in groups:
                 groups[node].append(replace(template, node=node, pod_uid='receipt'))
         active[entry.uid] = independent_slot(api, state, runtime, directory, entry, template, count,
-                                             occupied, seen, failed, idle_seconds, (recoveries or {}).get(entry.uid), groups)
+                                             occupied, seen, failed, preflight, idle_seconds, (recoveries or {}).get(entry.uid), groups)
     if grouped:
         for node, members in groups.items():
             validate_group(members, node)
@@ -645,7 +654,15 @@ def independent(api, state, runtime, entries, count, tick=None, *, recoveries=No
                 except Exception as error:
                     failed.append(claim)
                     del active[claim]
-                    print('Slot failed', claim, type(error).__name__, flush=True)
+                    # Identify the failed gate without logging API payloads or keys.
+                    gate = ('unknown', 0)
+                    tb = error.__traceback__
+                    while tb:
+                        if tb.tb_frame.f_code.co_filename == __file__:
+                            gate = (tb.tb_frame.f_code.co_name, tb.tb_lineno)
+                        tb = tb.tb_next
+                    print('Slot failed', claim, type(error).__name__, *gate,
+                          'cold preflight' if claim in preflight else 'series', flush=True)
             if active:
                 time.sleep(1)
     if failed:
