@@ -1,0 +1,34 @@
+[Unit]
+Description=Falcon hardware monitor (watch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+User=falcon-record
+Group=falcon-watch
+RuntimeDirectory=falcon-watch
+RuntimeDirectoryMode=0750
+StateDirectory=falcon-watch
+StateDirectoryMode=0700
+LoadCredentialEncrypted=falcon-telegram
+LoadCredential=key:/etc/falcon-watch.key
+ExecStart=/usr/bin/python3 /usr/local/lib/falcon-watch/watch.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+LimitCORE=0
+MemoryMax=64M
+TasksMax=16
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

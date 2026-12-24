@@ -1,4 +1,12 @@
 ---
+nest::classes:
+  - 'nest::service::falcon_watch'
+
+lookup_options:
+  nest::service::falcon_watch::key:
+    convert_to: 'Sensitive'
+nest::service::falcon_watch::key: 'ENC[PKCS7,MIIBuQYJKoZIhvcNAQcDoIIBqjCCAaYCAQAxggEhMIIBHQIBADAFMAACAQEwDQYJKoZIhvcNAQEBBQAEggEAIqn2jFbc4+ueoIRz3mgnbyNsVJMbz8Uoxj8bk/ZpqtSsSqXDMR/a7bi+SMy3BvK52NKSwdpGN7Ga5Th5RSJi5TypMppQs41Dp4hnqQj07B911q+MSCGb/ee+J1tdiuDm82InCmGsanLdWHEnnoMH7V+5CVfzq+lw7tpZzPpjWz5YKqwWNgqK4Qykm2RMpM18q0wY1y1UHbHwAywnXCUguOIoJncrmIQkpVuiLJkIutujZ+TrnbnEcAhTUu11ulE+l6GdJDnxRU0+JbeE+9gQbOmQIEZ/YEWZ/4/tNkPvFSgPwLs/1zgfYbXKHwL8m+jEps5a+Wt3bQIk5WVyrDm8OzB8BgkqhkiG9w0BBwEwHQYJYIZIAWUDBAEqBBBieO+dWuPC2BnB/DdFERPEgFB1Xh4MeN3kX9bYiKNpjT4+pArC8BrdlEx4R3TD9p3NXlBHx6Ry1f8JkBN1fvfLiznG4lUDYZLoS17rk6VmHdF3YeOkjGLmfwQOCcG/Q9B8fA==]'
+
 # Match the production CA used by the host and its Stage 3 identity.
 puppet::agent_server_hostname: 'puppet.eyrie'
 

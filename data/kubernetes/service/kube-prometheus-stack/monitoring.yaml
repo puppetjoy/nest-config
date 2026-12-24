@@ -5,6 +5,26 @@ include:
   - 'nest::service::backup_health'
 
 resources:
+  falcon_watch:
+    apiVersion: monitoring.coreos.com/v1alpha1
+    kind: ScrapeConfig
+    metadata:
+      name: falcon-watch
+      namespace: monitoring
+      labels: {release: kube-prometheus-stack}
+    spec:
+      scrapeInterval: 15s
+      staticConfigs:
+      - targets: ['172.22.4.5:9516']
+  falcon_dashboard:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: falcon-watch-dashboard
+      namespace: monitoring
+      labels: {grafana_dashboard: '1'}
+    data:
+      falcon-watch.json: "%{nest::service::backup_health::falcon_dashboard}"
   backup_dashboard:
     apiVersion: v1
     kind: ConfigMap

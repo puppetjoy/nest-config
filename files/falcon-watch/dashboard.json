@@ -1,0 +1,150 @@
+{
+  "uid": "falcon-watch",
+  "title": "Falcon hardware watch",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Observer and heartbeat",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "falcon_heartbeat_age_seconds"
+        },
+        {
+          "refId": "B",
+          "expr": "falcon_sol"
+        },
+        {
+          "refId": "C",
+          "expr": "falcon_bmc"
+        },
+        {
+          "refId": "D",
+          "expr": "falcon_bmc_full"
+        },
+        {
+          "refId": "E",
+          "expr": "falcon_severity"
+        },
+        {
+          "refId": "F",
+          "expr": "up{instance=\"172.22.4.5:9516\"}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "PCIe errors by socket and port",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(falcon_aer_total[5m])"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "BMC estimates (V), not calibrated",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "falcon_bmc__3_3V"
+        },
+        {
+          "refId": "B",
+          "expr": "falcon_bmc__3_3VSB"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Load and activity",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "falcon_load"
+        },
+        {
+          "refId": "B",
+          "expr": "falcon_builders"
+        },
+        {
+          "refId": "C",
+          "expr": "falcon_gpu_percent"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "CPU temperature (C)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "falcon_bmc_CPU1_Temperature"
+        },
+        {
+          "refId": "B",
+          "expr": "falcon_bmc_CPU2_Temperature"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "NVMe mean ms and outstanding I/O",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "falcon_nvme0n1_ms"
+        },
+        {
+          "refId": "B",
+          "expr": "falcon_nvme0n1_inflight"
+        }
+      ]
+    }
+  ]
+}

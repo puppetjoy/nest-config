@@ -1,0 +1,12 @@
+[Unit]
+Description=Enable Falcon warning-level console delivery
+After=network-online.target systemd-sysctl.service sys-kernel-config.mount
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/falcon-watch/netconsole.sh
+
+[Install]
+WantedBy=multi-user.target

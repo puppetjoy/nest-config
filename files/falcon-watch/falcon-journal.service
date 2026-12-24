@@ -1,0 +1,28 @@
+[Unit]
+Description=Falcon hardware monitor (journal)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+User=falcon-journal
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/local/lib/falcon-watch/journal.sh
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+LimitCORE=0
+MemoryMax=40M
+TasksMax=16
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
