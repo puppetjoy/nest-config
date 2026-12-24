@@ -1,0 +1,104 @@
+#!/usr/bin/python3.14 -ISB
+"""Owl CPU profiles for trusted synthetic experiments, not a security sandbox.
+
+star-science check
+star-science mesh experiment.cpp [args...]   # C++20 with Eigen
+star-science video -i /absolute/input ...    # headless FFmpeg arguments
+
+Use absolute data paths or pipes. The private working directory is ephemeral.
+"""
+from contextlib import chdir
+import os
+from pathlib import Path
+import resource
+import subprocess
+import sys
+import tempfile
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def run(*args, **kwargs):
+    return subprocess.run(['/usr/bin/timeout', '-k', '3', '90', *args],
+                          check=True, **kwargs).stdout
+
+
+def mesh(source, *args):
+    require(Path('/var/db/pkg/sys-devel/gcc-16.2.1_p20260926').is_dir() and
+            run('/usr/bin/g++', '-dumpfullversion', capture_output=True).strip() == b'16.2.1',
+            'Need Nest GCC 16.2.1_p20260926')
+    require(Path('/var/db/pkg/dev-cpp/eigen-3.4.1-r1').is_dir(), 'Need Eigen 3.4.1-r1')
+    run('/usr/bin/g++', '-std=c++20', '-O1', '-DEIGEN_DONT_PARALLELIZE',
+        '-I/usr/include/eigen3', source, '-o', './experiment')
+    run('./experiment', *args)
+
+
+def video(*args, **kwargs):
+    exe = '/usr/bin/ffmpeg'
+    require(run(exe, '-version', capture_output=True).startswith(b'ffmpeg version 8.1.2 '),
+            'Need FFmpeg 8.1.2')
+    return run(exe, '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
+               '-cpucount', '1', '-filter_threads', '1', *args, **kwargs)
+
+
+def check():
+    Path('mesh.cpp').write_text(r'''
+#include <Eigen/Geometry>
+#include <iostream>
+static_assert(EIGEN_WORLD_VERSION == 3 && EIGEN_MAJOR_VERSION == 4 && EIGEN_MINOR_VERSION == 1);
+int main() {
+    using Eigen::Vector3d;
+    const Vector3d p[] = {{0,0,0}, {3,0,0}, {3,4,0}, {0,4,0}};
+    double area = 0;
+    for (int i : {1,2}) {
+        Vector3d n = (p[i]-p[0]).cross(p[i+1]-p[0]);
+        if (!n.normalized().isApprox(Vector3d::UnitZ())) return 1;
+        area += n.norm()/2;
+    }
+    std::cout << "GCC 16.2.1 Eigen 3.4.1: 2 triangles, +Z normals, area " << area << '\n';
+    return area != 12;
+}
+''')
+    mesh('mesh.cpp')
+    pixels = bytes((i + i // 256) % 256 for i in range(4 * 256))
+    raw = ['-f', 'rawvideo', '-pix_fmt', 'gray']
+    video(*raw, '-s', '16x16', '-i', 'pipe:0', '-c:v', 'ffv1', 'test.mkv', input=pixels)
+    decoded = video('-i', 'test.mkv', *raw, 'pipe:1', stdout=subprocess.PIPE)
+    require(decoded == pixels, 'Lossless video roundtrip mismatch')
+    print('FFmpeg 8.1.2: 4 gray 16x16 frames, FFV1 byte-exact')
+
+
+def main(profile=None, *args):
+    require(os.uname().nodename.split('.')[0] == 'owl', 'Owl only')
+    require(sys.version_info[:3] == (3, 14, 7) and sys.flags.isolated and sys.flags.no_site,
+            'Need isolated Nest Python 3.14.7 (-IS)')
+    if profile == 'mesh' and args:
+        source = Path(args[0]).resolve(strict=True)
+    elif not ((profile == 'video' and args) or (profile == 'check' and not args)):
+        raise SystemExit(__doc__)
+    os.umask(0o077)
+    os.nice(10)
+    limit = resource.RLIMIT_AS
+    current, hard = resource.getrlimit(limit)
+    cap = 2 * 1024**3
+    resource.setrlimit(limit, (cap if current == resource.RLIM_INFINITY else min(cap, current), hard))
+    with tempfile.TemporaryDirectory(prefix='star-science-', dir=os.getenv('TMPDIR', '/var/tmp')) as tmp:
+        os.environ.clear()
+        os.environ.update(PATH='/usr/bin:/bin', HOME=tmp, TMPDIR=tmp, LC_ALL='C', OMP_NUM_THREADS='1')
+        with chdir(tmp):
+            if profile == 'mesh':
+                mesh(source, *args[1:])
+            elif profile == 'video':
+                video(*args)
+            else:
+                check()
+
+
+if __name__ == '__main__':
+    try:
+        main(*sys.argv[1:])
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode)
