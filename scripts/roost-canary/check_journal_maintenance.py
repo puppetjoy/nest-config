@@ -207,11 +207,12 @@ class Gates(unittest.TestCase):
                     raise OSError(j.errno.EINVAL, 'no namespace')
                 return original(path)
             with patch.object(Path, 'read_bytes', unavailable):
-                for invalid in (b'124 (fake) Z ) S 1', b'123 (x) Z 1', b'124 (x) D 1'):
+                for invalid in (b'124 (fake) Z ) S 1', b'123 (x) Z 1', b'124 (x) D 1',
+                                b'124 (x) Z ', b'124 (x) S 1) Z nonsense', b'124 (x) Z 1x'):
                     status.write_bytes(invalid)
                     with self.assertRaises(RuntimeError):
                         check()
-                status.write_bytes(b'124 (bolt) Z 1')
+                status.write_bytes(b'124 (bolt) Z 1 ' + b' '.join([b'0'] * 48) + b'\n')
                 check()
                 with patch.object(os, 'readlink', return_value='mnt:[1]'), self.assertRaises(OSError):
                     check()

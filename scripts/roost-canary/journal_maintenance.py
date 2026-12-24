@@ -154,8 +154,10 @@ def local_users(device, number, owned):
                         # Unreaped tasks can outlive their namespace. Check this
                         # specific TID, never skip the rest of its thread group.
                         status = (thread / 'stat').read_bytes()
-                        require(status.startswith(thread.name.encode() + b' (') and
-                                status.rpartition(b') ')[2].startswith(b'Z '))
+                        command, _, fields = status.rpartition(b') ')
+                        # Linux stat fields 3–52: state, PPID, remaining counters.
+                        require(command.startswith(thread.name.encode() + b' (') and
+                                re.fullmatch(rb'Z [0-9]+(?: -?[0-9]+){48}\n', fields))
                         try:
                             os.readlink(thread / 'ns/mnt')
                         except FileNotFoundError:
