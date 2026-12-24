@@ -14,6 +14,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -140,6 +141,16 @@ def expected(spec, members, key, attach):
     return tickets, group
 
 
+def listed_attachments(api) -> Iterator[dict]:
+    # Typed list items omit the TypeMeta returned by a named GET.
+    listing = api(Attachment.collection)
+    require(listing.get('kind') == 'VolumeAttachmentList' and listing.get('apiVersion') == 'storage.k8s.io/v1')
+    require(not listing['metadata'].get('continue'))
+    for obj in listing['items']:
+        require('kind' not in obj and 'apiVersion' not in obj)
+        yield dict(obj, kind='VolumeAttachment', apiVersion=listing['apiVersion'])
+
+
 def observe(api, spec, tickets, fresh, peer):
     active = fresh is None
     node = api('/api/v1/nodes/kite')
@@ -155,9 +166,7 @@ def observe(api, spec, tickets, fresh, peer):
             require(active and meta['uid'] == spec['claims'][t.claim_uid]['pod'])
             found.append(t.namespace)
     require(sorted(found) == (sorted(tickets) if active else []))
-    listing = api(Attachment.collection)
-    require(not listing['metadata'].get('continue'))
-    related = [v for v in listing['items'] if v['spec']['attacher'] == DRIVER or
+    related = [v for v in listed_attachments(api) if v['spec']['attacher'] == DRIVER or
                v['spec']['source'].get('persistentVolumeName') in {t.volume for t in tickets.values()}]
     result = {}
     with closing(sqlite3.connect(f'file:{STATE}/claims.db?mode=ro', uri=True)) as db:
