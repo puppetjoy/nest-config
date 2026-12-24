@@ -1112,6 +1112,29 @@ missing witness, ambiguous grant or deletion needs separate reconciliation;
 never synthesize a witness, remove a finalizer or replay a consumed series.
 This path is not for restoring snapshots or moving a writer to another node.
 
+A rejected cold slot keeps its reservation. Before consumption of its
+admission, that refusal stops fresh grants and rearming but does not skip
+checks for other original writers. A missing original pod is a refusal,
+not an invitation to wait for a replacement. Once admission consumption
+begins, any failure stops all further starts, as does renewal failure.
+Published writers remain supervised. Inspect `Slot failed` for the claim,
+exception type, attacher function and line against the installed revision;
+`cold preflight` means the slot had not begun consumption. Never restart a
+failed series to retry a slot.
+
+The worker stages `node.session.timeo.replacement_timeout = 1200` for new
+private iSCSI node records. During transport recovery I/O may stall for
+20 minutes before errors reach the filesystem. This is not a deadline for
+all I/O, a fence, or a guarantee of recovery. Initial login still uses a
+5-second timeout. Installing files does not change running Python processes,
+existing node records or sessions. Verify `recovery_tmo` in sysfs for each
+new session matched by target IQN after a coordinated, clean worker turnover.
+Do not log out live clients to apply this setting. Kestrel needs the new
+attacher on its next eligible start, not a restart of an active series.
+
+Run `python3 -IB scripts/roost-canary/check_cold_attach.py -v` for offline
+ledger, admission and private configuration checks.
+
 Stop reconciliation and fence surviving target sessions before restoring.
 Keep `claims.db` with the matching configuration, ZFS identity inventory and
 cluster recovery set. Take SQLite backups with its backup API or while stopped

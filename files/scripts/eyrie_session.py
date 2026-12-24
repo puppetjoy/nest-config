@@ -145,7 +145,7 @@ node.session.auth.username = {h}
 node.session.auth.password = {a}
 node.session.auth.username_in = kestrel
 node.session.auth.password_in = {b}
-node.session.timeo.replacement_timeout = 5
+node.session.timeo.replacement_timeout = 1200
 node.conn[0].timeo.login_timeout = 5
 node.session.initial_login_retry_max = 1
 """)
