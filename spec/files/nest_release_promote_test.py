@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -152,6 +153,90 @@ class PromotionTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.run_promotion(True)
         self.assertEqual(self.copies, [])
+
+
+FIRST = ROOT / 'scripts/nest-release-first-use.py'
+
+
+class FirstUseTest(unittest.TestCase):
+    def setUp(self):
+        expected, candidate = F.fixture()
+        expected['members'].pop()  # OS only; no tool publication
+        candidate['outputs'].pop()
+        next(c for c in expected['consumers'] if c['project'] == 'nest/tools/bolt').update(
+            decision='defer', members=[])
+        self.selection = candidate['expectations_digest'] = P.R['digest'](expected)
+        rows = []
+        for out, suffix, tag in zip(candidate['outputs'], ('stage0', 'stage1/server', 'stage2/server'),
+                                    ('haswell', 'haswell', 'wellsburg')):
+            for role, ref in out['artifacts'].items():
+                repo = 'registry.gitlab.joyfullee.me/nest/' + suffix + ('/debug' if role == 'debug' else '')
+                new = repo + '@' + ref.split('@')[1]
+                out['artifacts'][role] = new
+                rows.append(dict(member=out['member']['id'], artifact=role, alias=repo + ':' + tag,
+                                 new=new, old=repo + '@sha256:' + 'a' * 64, retained=repo + ':rollback-fixture',
+                                 retention_evidence='sha256:' + 'b' * 64))
+        self.manifest = P.R['validate'](expected, candidate)
+        self.pointer = '/offline/current.json'
+        self.plan = dict(schema=1, kind='nest_release_first_use', manifest_digest=P.R['digest'](self.manifest),
+                         absent_pointer=self.pointer, aliases=rows,
+                         snapshot=dict(dataset_guid='101', name='data/crypt/export/hosts@fixture',
+                                       snapshot_guid='102', hold='keep', evidence='sha256:' + 'c' * 64),
+                         hosts=[dict(member='stage3', host='fixture-host', legacy_path='/nest/hosts/fixture-host',
+                                     boot_target='previous-BE', boot_evidence='sha256:' + 'e' * 64)])
+
+    def cli(self, valid=False):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest, plan = Path(directory) / 'manifest', Path(directory) / 'plan'
+            manifest.write_bytes(P.R['canonical'](self.manifest))
+            plan.write_bytes(P.R['canonical'](self.plan))
+            result = subprocess.run([sys.executable, str(FIRST), '--manifest', manifest, '--plan', plan,
+                                     '--expectations-digest', self.selection, '--absent-pointer', self.pointer],
+                                    capture_output=True, text=True, check=False)
+            if valid:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Structure only', result.stdout)
+                self.assertIn(P.R['digest'](self.plan), result.stdout)
+            else:
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue(result.stderr.startswith('first-use plan rejected:'), result.stderr)
+
+    def test_disconnected(self):
+        self.cli(valid=True)
+
+    def test_image_map(self):
+        rows = self.plan['aliases']
+        row = rows[0]
+        repo = row['alias'].split(':')[0]
+        for change in (rows[1], dict(artifact='debug'), dict(new=rows[1]['new']), dict(old=F.image(1)),
+                       dict(alias=repo + ':candidate-fixture'), dict(alias=repo + ':zen5'),
+                       dict(retained=row['alias']), dict(retained=repo + ':candidate-other'),
+                       dict(retained=rows[1]['retained']), dict(retention_evidence=False)):
+            with self.subTest(fields=list(change)), patch.dict(row, change):
+                self.cli()
+        rows.pop()
+        self.cli()
+
+    def test_boundary_and_hosts(self):
+        host = self.plan['hosts'][0]
+        for change in (dict(host='other'), dict(member='stage2'), dict(legacy_path='/nest/hosts/other'),
+                       dict(boot_target=' '), dict(boot_evidence=None)):
+            with self.subTest(change=change), patch.dict(host, change):
+                self.cli()
+        for change in (dict(hold=''), dict(snapshot_guid='123456789'), dict(evidence=True)):
+            with self.subTest(change=change), patch.dict(self.plan['snapshot'], change):
+                self.cli()
+        for change in (dict(hosts=[]), dict(hosts=[host, host]), dict(absent_pointer='/another'),
+                       dict(previous_digest=self.selection), dict(manifest_digest=self.selection)):
+            with self.subTest(fields=list(change)), patch.dict(self.plan, change):
+                self.cli()
+
+    def test_independent_selection_and_revalidation(self):
+        with patch.object(self, 'selection', 'sha256:' + 'f' * 64):
+            self.cli()
+        self.manifest['candidate']['outputs'].pop()
+        self.plan['manifest_digest'] = P.R['digest'](self.manifest)
+        self.cli()
 
 
 if __name__ == '__main__':
