@@ -38,6 +38,55 @@ class Stage3ReferenceTest(TRUST.Stage3TrustTest):
     def marker(self):
         return self.generation / ".nest-identity.json"
 
+    def test_mount_requires_single_private_readonly_generation_without_submounts(self):
+        path = CHECK.GENERATIONS / REFERENCE
+        row = f"10 9 0:1 /identities/{REFERENCE} {path} ro,nosuid - zfs pool/private rw"
+        self.assertEqual(CHECK.mount_record(path, [row]), row)
+        for other in (path.parent, path.parent / "sibling", path.parents[1] / "transport"):
+            with self.assertRaises(ValueError):
+                CHECK.mount_record(path, [row, row.replace(str(path), str(other))], nested=True)
+        for lines in ([], [row, row], [row.replace(" ro,", " rw,")], [row.replace(" - ", " shared:1 - ")],
+                      [row.replace("/identities/", "/nest/", 1)], [row.replace(str(path), str(path.parent))],
+                      [row, row.replace(str(path), str(path / "etc"))]):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                CHECK.mount_record(path, lines)
+
+    def test_nested_install_rechecks_native_object_role_and_completed_capture(self):
+        self.publish()
+        mountinfo = self.root / "mountinfo"
+        mountinfo.write_text(f"10 9 0:1 /identities/{REFERENCE} {self.generation} ro - zfs pool/private rw\n")
+        info = self.generation.stat()
+        token = f"{info.st_dev}:{info.st_ino}:{self.marker().stat().st_ino}"
+        args = ["checker", str(self.generation), str(self.output), "fixture-host", self.pin,
+                "--identity-reference", REFERENCE, "--mounted", "--install", "--role-host", "fixture-host", "--native-object", token]
+        with self.fixture_namespace(), mock.patch.object(CHECK, "GENERATIONS", self.generations), \
+                mock.patch.object(CHECK, "MOUNTINFO", mountinfo), mock.patch.object(CHECK, "CONTAINER", mountinfo), \
+                mock.patch.object(CHECK.os, "geteuid", return_value=0), mock.patch.object(CHECK.os, "uname", return_value=mock.Mock(nodename="fixture-host")), \
+                mock.patch.object(CHECK.os, "statvfs", return_value=mock.Mock(f_flag=os.ST_RDONLY)) as fs, \
+                mock.patch.object(CHECK, "install_capture") as install:
+            def run(argv, expected):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(CHECK.main(), expected)
+                self.assertEqual(out.getvalue(), "" if expected else token + "\n")
+                self.assertEqual(err.getvalue(), "Stage 3 identity/path admission failed\n" if expected else "")
+            run(args, 0)
+            install.assert_called_once()
+            install.reset_mock()
+            for index, wrong in [(1, str(self.identity)), (3, "other"), (4, "0" * 64), (6, "latest"), (-3, "other"), (-1, "0:0:0")]:
+                changed = args.copy()
+                changed[index] = wrong
+                run(changed, 1)
+            fs.return_value.f_flag = 0
+            run(args, 1)
+            fs.return_value.f_flag = os.ST_RDONLY
+            self.generations.chmod(0o777)
+            run(args, 1)
+            self.generations.chmod(0o700)
+            (self.generation / "unrelated").touch()
+            run(args, 1)
+            install.assert_not_called()
+
     def test_publish_and_consume_survive_original_source_removal(self):
         before = {p.relative_to(self.identity): p.read_bytes() for p in self.identity.rglob("*") if p.is_file()}
         self.publish()

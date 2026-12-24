@@ -160,26 +160,49 @@ Select and provision the same local ZFS placement on the publication host first,
 using the existing `--provision` interface above. For the adapter's remote
 placement, retain those exact local fields and select the explicit target and
 private shared archive; do not replace a GUID with an NFS path or weaken native
-mount admission. The private identity generation must remain accessible to both
-hosts through the existing share. Budget the temporary archive and both staging
-and published root copies before the build. No helper chooses or expands quotas.
+mount admission. Budget the temporary archive and both staging and published
+root copies before the build. No helper chooses or expands quotas.
 
-The CI executor needs the existing shared `/nest` view for placement and private
-identity admission. Owl's existing builder runner mounts it explicitly; nested
-build-container mounts alone do not make it visible to the executor. The runner
-already has trusted native Podman-socket access. No host storage graph is mounted
-into CI, and no root SSH transport is added.
+### Frozen publication identity mounts
 
-For native Joy/Bolt operations, that trusted builder also exposes the existing
-Joy agent socket read-only at `/run/nest-build-ssh-agent`. Selected jobs set
-`SSH_AUTH_SOCK=/run/nest-build-ssh-agent`; other runner instances do not receive
-this mount. Require a live socket and verify inventory-backed transport to both
-hosts before starting a candidate. An absent or unusable agent is a refusal,
-not permission to enroll a key, copy private keys or fall back to root SSH.
-The read-only mount does not restrict agent signing: jobs on this builder must
-already be trusted for native host access. It neither starts an agent nor changes
-host authorized keys. Remove this builder volume and the selected job variable
-to withdraw forwarding; do not interrupt active jobs to reconfigure the runner.
+Set `identity_root` to `/srv/nest-stage3/private/identities/UUID`, with the exact
+lowercase v4 `identity_reference`. This applies to local and remote publication,
+not legacy builds. Provision a completed, writer-fenced generation and reviewed
+CA pin separately (see [private capture](nest-release-manifest.md#private-identity-generation-reference)).
+No identity belongs under `/nest`, `/falcon`, checkout, caches or archive storage.
+Do not expose any alternate writable path to the generation.
+
+* On the native Podman host, outer executor and publication host, provide an
+  exact private read-only bind at that path. A directory on a read-only parent
+  is insufficient. Use the UUID directory as bind source: Linux mountinfo root
+  must be `/identities/UUID`, `/private/identities/UUID` or the full path,
+  depending on which filesystem contains it. No stacked, propagated or child
+  mounts. Require canonical root-owned ancestry without group or world write,
+  generation mode 0700, completion mode 0400, no hardlinks or unrelated files.
+  Keep private storage parents root-only. Never mount the identities collection,
+  placement or transport directory into the image.
+* The outer executor and native builder must see the same device and inodes for
+  the directory and completion marker. Local placement treats the executor as
+  native. Remote placement checks the SSH roles by short name or `NAME.nest` and
+  requires the native store to see the newly created container ID before start.
+  Each role checks the completed reference, host and CA. The publication host
+  can have a separate trusted replica; establish identical provenance externally.
+  A UUID and a self-consistent private marker cannot authenticate a replacement
+  by privileged storage administrators.
+* The plan adds only `--volume=PATH:PATH:ro,private` for identity. The nested
+  checker requires the image hostname, native objects and actual read-only mount
+  before repository preparation and again when installing the captured bytes.
+  Keep root mapping, `/proc/self/mountinfo`, `/run/.containerenv`, Puppet account,
+  Python and OpenSSL available. Stopped-root inspection requires this exact
+  read-only bind; export takes the expected path after the archive argument.
+  Build binds are not archived, but installed identity **is** part of the root.
+
+These checks do **not** isolate a shared rootful runner. Require protected job
+and image admission, a trusted isolated Podman service and storage including
+retained layers, archives and roots, and restricted host-pinned Joy/Bolt transport
+on the outer executor only. Read-only API or agent sockets do not restrict API
+calls or signing. Neither generic builder tags nor pausing jobs protects retained
+material. Verify mounts and isolation with non-sensitive fixtures before use.
 
 Before container initialization the plan uploads the existing sibling helpers
 through Bolt to both selected hosts, checks publication-host ZFS placement, and

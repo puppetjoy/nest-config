@@ -318,6 +318,74 @@ def publish_reference(identity_value, output_value, hostname, ca_sha256, referen
     capture(str(output), identity_value, hostname, ca_sha256, reference)
 
 
+MOUNTINFO = Path("/proc/self/mountinfo")
+CONTAINER = Path("/run/.containerenv")
+GENERATIONS = Path("/srv/nest-stage3/private/identities")
+
+
+def mount_record(identity, lines, nested=False):
+    matches = []
+    for line in lines:
+        fields = line.split()
+        require(len(fields) >= 10 and "-" in fields[6:])
+        target = Path(fields[4])
+        require(identity not in target.parents)
+        if nested and target != identity:
+            require(target == Path("/") or target not in identity.parents)
+            require(GENERATIONS.parent.parent not in target.parents)
+        if target == identity:
+            options = fields[5].split(",")
+            require("ro" in options and "rw" not in options)
+            require(fields[6] == "-")  # No shared, slave or unbindable propagation.
+            require(fields[3] in (str(identity), "/identities/" + identity.name, "/private/identities/" + identity.name))
+            matches.append(line)
+    require(len(matches) == 1)
+    return matches[0]
+
+
+def mounted_generation(value, reference, nested):
+    require(reference is not None)
+    reference_name(reference)
+    path = GENERATIONS / reference
+    require(value == str(path) and canonical(value) == path)
+    for directory in [path, *path.parents]:
+        safe_directory(directory, {0}, set())
+    record = mount_record(path, MOUNTINFO.read_text(errors="surrogateescape").splitlines(), nested)
+    require(os.statvfs(path).f_flag & os.ST_RDONLY)
+    info = path.lstat()
+    marker = (path / ".nest-identity.json").lstat()
+    require(marker.st_dev == info.st_dev and marker.st_nlink == 1)
+    # Public namespace coordinates only. Never export the private receipt or a
+    # digest of it. A bind on this kernel must preserve both filesystem objects.
+    return f"{info.st_dev}:{info.st_ino}:{marker.st_ino}", record
+
+
+def admit_mounted(args):
+    require(os.geteuid() == 0 and args.publish_reference is None)
+    if args.role_host is not None:
+        require(os.uname().nodename in (args.role_host, args.role_host + ".nest"))
+    if args.native_object is not None or args.install:
+        require(args.role_host == args.hostname and args.native_object is not None)
+        require(CONTAINER.is_file())
+    before = mounted_generation(args.identity_root, args.identity_reference, args.native_object is not None)
+    require(args.native_object is None or args.native_object == before[0])
+    inventory, material = capture(args.identity_root, args.publication_root, args.hostname,
+                                  args.ca_sha256, args.identity_reference)
+    # The generation is a dedicated tree, not a directory with extra payloads
+    # outside the machine-id/SSL inventory. Reject alternate hardlink names.
+    root = Path(args.identity_root)
+    for relative, info in inventory.items():
+        if stat.S_ISDIR(info[3]):
+            for entry in (root / relative).iterdir():
+                require(entry.relative_to(root) in inventory or entry == root / ".nest-identity.json")
+        else:
+            require((root / relative).lstat().st_nlink == 1)
+    require(mounted_generation(args.identity_root, args.identity_reference, args.native_object is not None) == before)
+    if args.install:
+        install_capture(inventory, material, Path("/"))
+    return before[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("identity_root")
@@ -328,8 +396,15 @@ def main():
     mode.add_argument("--install", action="store_true", help="Capture and install identity inside a disposable Podman build container only")
     mode.add_argument("--publish-reference", metavar="UUID", help="Explicitly capture a new private local generation at publication_root; never overwrite")
     parser.add_argument("--identity-reference", metavar="UUID", help="Require the exact completed private generation; read-only unless --install")
+    parser.add_argument("--mounted", action="store_true", help="Require a dedicated read-only generation bind")
+    parser.add_argument("--role-host", help="Expected native or container hostname")
+    parser.add_argument("--native-object", help="Require the native generation and marker in this container")
     args = parser.parse_args()
     try:
+        if args.mounted:
+            print(admit_mounted(args))
+            return 0
+        require(args.role_host is None and args.native_object is None)
         if args.publish_reference:
             require(args.identity_reference is None)
             publish_reference(args.identity_root, args.publication_root, args.hostname, args.ca_sha256, args.publish_reference)

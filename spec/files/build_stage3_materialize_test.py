@@ -73,6 +73,19 @@ class MaterializeTests(unittest.TestCase):
         self.assertEqual(readonly, 'on' if self.sealed else 'off')
         return ['pool/staging', '123', str(path), 'yes', readonly]
 
+    def test_only_expected_generation_bind_is_permitted(self):
+        path = '/srv/nest-stage3/private/identities/12345678-1234-4123-8123-123456789abc'
+        mount = {'Type': 'bind', 'Source': path, 'Destination': path, 'RW': False}
+        with patch.object(MAT, 'command', side_effect=self.command):
+            with self.assertRaises(ValueError):
+                MAT.inspect('fixture', path)
+            self.row['Mounts'].append(mount)
+            self.assertEqual(MAT.inspect('fixture', path)['Id'], self.identity)
+            for changes in [{'Source': '/nest'}, {'Destination': '/srv'}, {'RW': True}, {'Type': 'volume'}]:
+                self.row['Mounts'][-1] = dict(mount, **changes)
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    MAT.inspect('fixture', path)
+
     def run_materialize(self, command=None):
         with patch.object(MAT.ROOT, 'safe_ancestors'), patch.object(MAT.os, 'geteuid', return_value=0), \
                 patch.object(MAT.PUB, 'filesystem', side_effect=self.filesystem), \

@@ -23,7 +23,7 @@ def command(arguments):
     return subprocess.run(arguments, capture_output=True, text=True, timeout=3600, check=True).stdout
 
 
-def inspect(container):
+def inspect(container, identity=None):
     rows: list[dict] = json.loads(command(['podman', 'container', 'inspect', container]))
     require(type(rows) is list and len(rows) == 1)
     row = rows[0]
@@ -36,10 +36,15 @@ def inspect(container):
     destinations = [mount['Destination'] for mount in mounts]
     require(len(destinations) == len(set(destinations)))
     require(set(['/nest', '/falcon', '/var/db/repos']).issubset(destinations))
+    if identity is not None:
+        require(re.fullmatch(r'/srv/nest-stage3/private/identities/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', identity) is not None)
+        require(identity in destinations)
     for mount in mounts:
         destination = mount['Destination']
         if destination == '/var/db/repos':
             require(mount['Type'] == 'volume' and mount['Name'] == container + '-frozen-repos')
+        elif identity is not None and destination == identity:
+            require(mount['Type'] == 'bind' and mount['Source'] == destination and mount['RW'] is False)
         elif destination in ['/nest', '/falcon']:
             require(mount['Type'] == 'bind' and mount['Source'] == destination)
         else:
@@ -84,7 +89,7 @@ def exclusive_volume(container, identity):
     require(users == [identity])
 
 
-def materialize(container, path, guid, receipts):
+def materialize(container, path, guid, receipts, identity=None):
     require(os.geteuid() == 0)
     require(re.fullmatch(r'[a-z0-9][a-z0-9_.-]{0,127}', container) is not None)
     require(re.fullmatch(ROOT.GUID, guid) is not None)
@@ -97,7 +102,7 @@ def materialize(container, path, guid, receipts):
     require(target != ROOT.BASE and ROOT.BASE not in target.parents and target not in ROOT.BASE.parents)
     destination = PUB.filesystem(target, 'off', guid)
     require(not os.listdir(target))
-    before = inspect(container)
+    before = inspect(container, identity)
     source_volume, repositories = volume(container)
     exclusive_volume(container, before['Id'])
     require(next(mount['Source'] for mount in before['Mounts'] if mount['Destination'] == '/var/db/repos') == str(repositories))
@@ -134,7 +139,7 @@ def materialize(container, path, guid, receipts):
         source_digest = ROOT.content_digest(source)
         repos_digest = ROOT.content_digest(repositories)
         assembled_digest = ROOT.content_digest(source, repositories=repositories)
-        require(inspect(container) == before and volume(container)[0] == source_volume)
+        require(inspect(container, identity) == before and volume(container)[0] == source_volume)
         exclusive_volume(container, before['Id'])
         # Preserve the mountpoint but do not copy its hidden image payload.
         # The complete volume replaces that subtree, just as in the build.
@@ -146,7 +151,7 @@ def materialize(container, path, guid, receipts):
         require(ROOT.content_digest(target) == assembled_digest)
         require(ROOT.content_digest(source) == source_digest and ROOT.content_digest(repositories) == repos_digest)
         require(ROOT.content_digest(source, repositories=repositories) == assembled_digest)
-        require(inspect(container) == before and volume(container)[0] == source_volume)
+        require(inspect(container, identity) == before and volume(container)[0] == source_volume)
         exclusive_volume(container, before['Id'])
         no_submounts(source)
         no_submounts(repositories)
