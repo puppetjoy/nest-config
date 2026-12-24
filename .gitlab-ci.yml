@@ -32,6 +32,9 @@ include:
   - local: '.gitlab/ci/release-routing.yml'
   - local: '.gitlab/ci/release-graph.yml'
   - local: '.gitlab/ci/executor-bootstrap.yml'
+  - local: '.gitlab/ci/protected-source-tests.yml'
+    rules:
+      - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE != "merge_request_event"'
 
 stages:
   - 'Test'
@@ -92,9 +95,8 @@ stages:
 
 'Update report fixtures':
   extends: .all-branch-ci
-  image: 'registry.gitlab.joyfullee.me/nest/tools/agent@sha256:820cc8a130309a07db90685958bb9cac87d8376ab63f2d45457e87431ad93e34'
+  image: 'registry.gitlab.joyfullee.me/nest/stage1/server@sha256:35634ccc5fa71bda58e4f84888d0b048fcef47b437ca72b6d5a6e2e2b2ea6287'
   stage: 'Test'
-  tags: ['builder', 'zen5']
   script:
     - |
       # Run fixtures from Git objects, not mutable working files.
@@ -453,6 +455,7 @@ stages:
 
 'Build haswell':
   extends: .template
+  image: 'registry.gitlab.joyfullee.me/nest/stage1/server@sha256:35634ccc5fa71bda58e4f84888d0b048fcef47b437ca72b6d5a6e2e2b2ea6287'
   tags: ['builder', 'zen5']
   variables:
     CPU: 'haswell'
