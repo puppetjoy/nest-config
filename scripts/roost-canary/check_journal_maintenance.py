@@ -200,6 +200,32 @@ class Gates(unittest.TestCase):
                 check()
             (holders / 'alias').unlink()
             check()
+            status = thread / 'stat'
+            original = Path.read_bytes
+            def unavailable(path):
+                if path == mount:
+                    raise OSError(j.errno.EINVAL, 'no namespace')
+                return original(path)
+            with patch.object(Path, 'read_bytes', unavailable):
+                for invalid in (b'124 (fake) Z ) S 1', b'123 (x) Z 1', b'124 (x) D 1'):
+                    status.write_bytes(invalid)
+                    with self.assertRaises(RuntimeError):
+                        check()
+                status.write_bytes(b'124 (bolt) Z 1')
+                check()
+                with patch.object(os, 'readlink', return_value='mnt:[1]'), self.assertRaises(OSError):
+                    check()
+                (fds / '8').touch()
+                with self.assertRaises(RuntimeError):
+                    check()
+                (fds / '8').unlink()
+                sibling = thread.parent / '125'
+                sibling.mkdir()
+                (sibling / 'mountinfo').write_bytes(b'1 0 9:2 / /')
+                with self.assertRaises(RuntimeError):
+                    check()
+                (sibling / 'mountinfo').unlink()
+                sibling.rmdir()
             (fds / '9').touch()
             with patch.object(Path, 'stat', return_value=NS(st_dev=1, st_rdev=number, st_mode=j.stat.S_IFBLK)), self.assertRaises(RuntimeError):
                 check()
