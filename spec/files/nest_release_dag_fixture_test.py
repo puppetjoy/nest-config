@@ -80,7 +80,7 @@ class ReleaseDagFixtureTest(unittest.TestCase):
                     '($BUILD == "haswell" || $BUILD == "cortex-a53" || $BUILD == "sifive-u74")')
         for rule, predicate in (
             (graph, f'({operator}) && $CI_COMMIT_BRANCH == "main" && $RELEASE_GRAPH == "true" && $RELEASE_GRAPH_FILE'),
-            (route, f'{downstream} && $RELEASE_INPUTS == "true" && ($RELEASE_ROUTE == "true" || $RELEASE_GRAPH_NODE == "true")'),
+            (route, f'{downstream} && $RELEASE_INPUTS == "true" && $RELEASE_ROUTE == "true"'),
             (direct, f'{downstream} && $EXECUTOR_BOOTSTRAP == "true" && {executor}'),
             (bootstrap, f'$CI_COMMIT_BRANCH == "main" && ({operator}) && $EXECUTOR_BOOTSTRAP == "route" && {executor}'),
         ):
