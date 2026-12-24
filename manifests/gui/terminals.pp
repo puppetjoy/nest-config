@@ -2,7 +2,18 @@ class nest::gui::terminals {
   case $facts['os']['family'] {
     'Gentoo': {
       if $facts['profile']['variant'] == 'mobile' {
-        nest::lib::package { 'x11-terms/ghostty':
+        # Stage 1 refreshes inherit world. Drop this once all supported
+        # mobile bases contain the Gentoo category move.
+        if $facts['build'] == 'stage1' {
+          file_line { 'deselect-legacy-ghostty':
+            ensure => absent,
+            path   => '/var/lib/portage/world',
+            line   => 'x11-terms/ghostty',
+            tag    => 'profile',
+          }
+        }
+
+        nest::lib::package { 'gui-terms/ghostty':
           ensure => installed,
         }
       } else {
