@@ -105,6 +105,81 @@ class ProgramGitLab:
         return raw
 
 
+class GraphPreflightTest(unittest.TestCase):
+    def setUp(self):
+        self.graphs = ProgramGitLab().request['assemblies']
+        for architecture, graph in self.graphs.items():
+            graph.pop('producers')
+            graph.update(kind='nest_release_graph', nodes=[])
+            cpu = 'cortex-a72' if architecture == 'cortex-a53' else architecture
+            for member in graph['expectations']['members']:
+                member['cpu'] = cpu
+                suffix = '-server' if member['stage'] == 'stage1' else ''
+                graph['nodes'].append(dict(member=member['id'], job_name='Candidate ' + cpu + suffix,
+                                           placement=None, bindings=[]))
+        self.arm = self.graphs['cortex-a53']
+        self.expected = self.arm['expectations']
+
+    def invoke(self, raw, *extra):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'graphs.json'
+            path.write_bytes(raw)
+            result = subprocess.run([sys.executable, str(ROOT / 'scripts/nest-release-envelope.py'),
+                                     '--preflight-graphs', str(path), *extra], cwd=directory,
+                                    env=dict(PATH=directory), capture_output=True)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+            self.assertEqual(path.read_bytes(), raw)
+            return result
+
+    def test_offline_cli_shared_executor_without_a53_targets(self):
+        self.assertNotIn('cortex-a53', [m['cpu'] for g in self.graphs.values() for m in g['expectations']['members']])
+        raw = R['canonical'](self.graphs)
+        result = self.invoke(raw)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), dict(schema=1, architectures=3, members=6,
+                                                         graphs_digest=R['digest'](self.graphs), promotion_authorized=False))
+        self.assertEqual(self.invoke(raw, '--output-dir', '.').returncode, 2)
+        self.assertEqual(self.invoke(b'{"haswell":{},' + raw[1:]).returncode, 1)
+        self.expected['release'] = 'other-freeze'
+        self.assertEqual(self.invoke(R['canonical'](self.graphs)).returncode, 1)
+
+    def test_individually_valid_graphs_must_agree(self):
+        other = self.graphs['haswell']
+        for reason, target, key, value in (
+                ('different release', self.expected, 'release', 'other-freeze'),
+                ('source closure', self.expected['sources'], 'nest/overlay', 'e' * 40),
+                ('executor job reused', self.arm, 'executor_job', other['executor_job']),
+                ('executor image reused', self.expected, 'executor', other['expectations']['executor']),
+                ('decision contradicts', self.expected['consumers'][2], 'decision', 'retire')):
+            with self.subTest(reason=reason):
+                original = target[key]
+                target[key] = value
+                with self.assertRaisesRegex(ValueError, reason):
+                    E['preflight'](self.graphs)
+                target[key] = original
+        self.graphs['haswell'], self.graphs['cortex-a53'] = self.arm, other
+        with self.assertRaisesRegex(ValueError, 'wrong architecture'):
+            E['preflight'](self.graphs)
+
+    def test_duplicate_global_id(self):
+        self.expected['members'][0]['id'] = 'stage0-haswell'
+        self.expected['consumers'][0]['members'] = ['stage0-haswell']
+        self.arm['nodes'][0]['member'] = 'stage0-haswell'
+        with self.assertRaisesRegex(ValueError, 'duplicate ID'):
+            E['preflight'](self.graphs)
+
+    def test_native_coverage_and_conflicting_active_decisions(self):
+        self.arm['nodes'].pop()
+        with self.assertRaisesRegex(ValueError, 'cover every rebuilt member'):
+            E['preflight'](self.graphs)
+        self.expected['consumers'][1]['decision'] = 'reuse'
+        with self.assertRaisesRegex(ValueError, 'decision contradicts'):
+            E['preflight'](self.graphs)
+        self.expected['members'].pop()
+        self.expected['consumers'][1].update(decision='defer', members=[])
+        self.assertEqual(E['preflight'](self.graphs), 5)
+
+
 class EnvelopeTest(unittest.TestCase):
     def setUp(self):
         self.api = ProgramGitLab()

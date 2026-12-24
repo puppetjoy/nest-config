@@ -11,6 +11,31 @@ This is the final aggregation boundary, not automatic graph execution, resource
 admission, promotion or host rollout. It performs authenticated GitLab GETs only;
 no build, trigger, retry, tag update, host operation or private-root read exists.
 
+## Before the first graph submission
+
+Freeze one nonempty JSON object keyed by executor CPU (`haswell`, `cortex-a53`,
+`sifive-u74`). Each value is a complete [native graph request](nest-release-graph.md),
+not a filename, pipeline ID or assembly. Include all selected groups together.
+Run this offline check **before any pipeline POST**:
+
+```sh
+python3 scripts/nest-release-envelope.py --preflight-graphs /absolute/graphs.json || exit 1
+```
+
+The check applies native graph selection to each request and checks the combined
+members against the envelope rules below. It requires one release ID even when
+all source pins match, distinct executor images and job IDs, and consistent
+consumer decisions. It infers the common decision from participating groups,
+or requires agreement if none participate. The executor key is not an OS target:
+`cortex-a53` can serve `cortex-a72` with no Cortex-A53 members.
+
+Exit 0 prints architecture and member counts and `graphs_digest` over the
+canonical map. Submit only the unchanged values through the existing graph
+workflow; repeat the check after any edit. Exit 1 refuses the input; exit 2
+indicates CLI misuse, including `--output-dir` with preflight. This mode makes
+no network calls or publications. It cannot verify live job receipts, detect
+an omitted group outside the map or replace final acquisition.
+
 ## Invocation and request
 
 From the config checkout with existing authenticated `glab`:
