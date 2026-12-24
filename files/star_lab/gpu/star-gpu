@@ -1,0 +1,150 @@
+#!/usr/bin/python3 -I
+"""Owl client for synthetic squared residuals."""
+import argparse
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import socket
+import subprocess
+import sys
+import time
+
+ROOT = Path.home() / '.local/share/star-pattern-lab'
+JOBS = ROOT / 'gpu'
+ID = r'(hip|cuda)-[0-9a-f]{32}'
+PROPERTIES = ['MemoryMax=512M', 'MemorySwapMax=0', 'TasksMax=64', 'Nice=15',
+              'CPUQuota=50%', 'IOWeight=10', 'RuntimeMaxSec=45', 'TimeoutStopSec=3',
+              'UMask=0077', 'LimitCORE=0', 'NoNewPrivileges=yes']
+
+
+def private(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    stat = path.lstat()
+    if stat.st_uid != os.getuid() or stat.st_mode != 0o40700:
+        raise SystemExit(f'expected owned private directory: {path}')
+
+
+def command(job, args):
+    if job.startswith('cuda-'):
+        return ['ssh', '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
+                '-oConnectTimeout=6', '-oClearAllForwardings=yes', '-oForwardAgent=no',
+                'joy@falcon.nest', shlex.join(args)]
+    return args
+
+
+def prune():
+    for path in JOBS.iterdir():
+        if (re.fullmatch(ID + r'\.(json|failed|part)', path.name) and not path.is_symlink()
+                and path.is_file() and time.time() - path.stat().st_mtime > 7*86400):
+            path.unlink(missing_ok=True)
+
+
+def inputs():
+    raw = sys.stdin.buffer.read(1048577)
+    if len(raw) > 1048576:
+        raise SystemExit('input exceeds 1 MiB')
+    rows = json.loads(raw)
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 65536:
+        raise SystemExit('expected 1 to 65536 pairs')
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2 or not all(
+                type(v) in (float, int) and abs(v) <= 1e12 and math.isfinite(v) for v in row):
+            raise SystemExit('expected finite numeric pairs within +/-1e12')
+    return [[float(a), float(b)] for a, b in rows]
+
+
+def run(backend, delay, expected):
+    pairs = inputs()
+    slot = (JOBS / (backend + '.lock')).open('a')
+    try:
+        fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit('GPU job already active')
+    with (JOBS / 'admission.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        prune()
+        if sum(bool(re.fullmatch(ID + r'\.(json|failed|part)', p.name)) for p in JOBS.iterdir()) >= 64:
+            raise SystemExit('job store full; remove old results')
+        job = backend + '-' + secrets.token_hex(16)
+        part = JOBS / (job + '.part')
+        part.touch(exist_ok=False)
+    print(job, flush=True)
+    args = ['systemd-run', '--user', '--quiet', '--collect', '--pipe', '--wait',
+            '--unit=star-lab-' + job, '--setenv=CUDA_CACHE_DISABLE=1',
+            *['--property=' + p for p in PROPERTIES], '/usr/bin/python3', '-I', '-']
+    source = Path(__file__).resolve().with_name('kernel.py').read_text()
+    # Keep data as JSON, not executable statements or remote shell arguments.
+    source += f'\ncompute({backend!r}, json.loads({json.dumps(pairs)!r}), {delay}, {expected!r})\n'
+    try:
+        proc = subprocess.run(command(job, args), input=source.encode(), stdout=subprocess.PIPE,
+                              timeout=65, check=True)
+        if not proc.stdout:
+            raise SystemExit('job stopped without a result')
+        result = json.loads(proc.stdout)
+        if result['backend'] != backend or len(result['squared_residuals']) != len(pairs):
+            raise SystemExit('invalid device response')
+        part.write_bytes(proc.stdout)
+        part.replace(JOBS / (job + '.json'))
+    finally:
+        if part.exists():
+            part.write_bytes(b'')
+            part.replace(JOBS / (job + '.failed'))
+
+
+def main():
+    if os.getuid() == 0 or socket.gethostname().split('.')[0] != 'owl':
+        raise SystemExit('run as unprivileged Owl user')
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(required=True, dest='action')
+    start = sub.add_parser('run', help='read JSON [[x,y],...] on stdin; print ID, wait for completion')
+    start.add_argument('--backend', choices=['hip', 'cuda'], default='hip')
+    start.add_argument('--expect-arch', choices=['gfx1151', 'sm_89'], help='require this exact device architecture')
+    start.add_argument('--delay', type=int, choices=range(11), default=0, help='seconds before admission')
+    sub.add_parser('prune')
+    for action in ('status', 'cancel', 'get', 'remove'):
+        sub.add_parser(action).add_argument('job')
+    opts = parser.parse_args()
+    private(ROOT)
+    private(JOBS)
+    if opts.action == 'run':
+        return run(opts.backend, opts.delay, opts.expect_arch)
+    if opts.action == 'prune':
+        return prune()
+    job = opts.job
+    if not re.fullmatch(ID, job):
+        raise SystemExit('invalid ID')
+    result = JOBS / (job + '.json')
+    failed = JOBS / (job + '.failed')
+    part = JOBS / (job + '.part')
+    if opts.action == 'get':
+        if result.is_symlink() or not result.is_file():
+            raise SystemExit('no verified result')
+        sys.stdout.buffer.write(result.read_bytes())
+    elif result.exists() or failed.exists():
+        if opts.action == 'remove':
+            (result if result.exists() else failed).unlink()
+        elif opts.action == 'status':
+            print('completed' if result.exists() else 'failed or cancelled')
+        else:
+            raise SystemExit('job already finished')
+    elif not part.exists():
+        raise SystemExit('unknown job')
+    elif opts.action == 'remove':
+        raise SystemExit('unfinished job; cancel first or prune after expiry')
+    else:
+        verb = ['stop'] if opts.action == 'cancel' else ['show', '-p', 'ActiveState,MemoryCurrent,MemoryMax,RuntimeMaxUSec,MainPID']
+        subprocess.run(command(job, ['systemctl', '--user', *verb, 'star-lab-' + job + '.service']),
+                       check=True, timeout=15)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))
