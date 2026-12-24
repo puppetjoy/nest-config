@@ -117,13 +117,23 @@ def serve_attachment(directory, api, environment, storage_class, ticket, enable,
         forget(db, ticket, identity)
 
 
-def cold_fence(directory, api, ticket, previous_boot, probe):
+def cold_fence(directory, api, ticket, previous_boot, probe, *, group=()):
     """Require independent cold-start evidence and exclusive backend possession.
 
     Caller owns attacher.lock, pins the live ledger and original ticket and
     supplies the Kestrel backend probe. Never release or regrant here.
     """
-    require(ticket.ext4 and ticket.receipt is None and ticket.namespace == 'default')
+    require(ticket.ext4 and ticket.receipt is None)
+    if group:
+        from eyrie_block import DRIVER, validate_group
+        validate_group(group, 'kite')
+        require(len(group) == 3 and ticket.node == 'kite' and ticket.driver == DRIVER)
+        require((ticket.namespace, ticket.claim) in (('test', 'joyride-test-cnpg-1'), ('joyride', 'joyride-cnpg-1')))
+        pin, = [item for item in group if item.claim_uid == ticket.claim_uid]
+        require((pin.guid, pin.pv_uid, pin.volume) == (ticket.guid, ticket.pv_uid, ticket.volume))
+        require(capacity_mib(pin.mib) == {'storage': ticket.capacity})
+    else:
+        require(ticket.namespace == 'default')
     require(str(uuid.UUID(previous_boot)) == previous_boot != boot_id())
     with ledger(directory) as db:
         identity = binding(db, ticket, 'production', 'roost-production-block')
