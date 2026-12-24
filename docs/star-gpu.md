@@ -31,7 +31,7 @@ Check the exact `star-lab-ID.service` on its host before assuming cancellation.
 
 From a writable worker directory on Owl, replay both independently. Each uses
 a disposable HOME under the current directory, real hardware, and the dedicated
-CUDA transport for Falcon (no profile SSH configuration or agent). Repeat later if admission refuses a busy device.
+CUDA transport for Falcon (no profile SSH configuration or agent). Only Falcon can refuse a busy device.
 
 ```sh
 /usr/bin/python3 -I /usr/local/share/star-gpu/replay.py /usr/local/bin/star-gpu hip
@@ -50,8 +50,11 @@ checks unit exit and exercises modes, selective expiry and removal. Also check
 * 1–65,536 pairs, JSON up to 1 MiB, finite coordinates within ±1e12. Two
   device buffers total at most 1 MiB. Driver context and JIT overhead are
   additional; cgroups do not enforce a VRAM quota. Minimum free device memory
-  2 GiB, available system RAM 10 GiB and GPU utilization below 70% at admission
-  (RAM and busy checked again before dispatch). These are samples, not reserves.
+  2 GiB and available system RAM 10 GiB. RAM is rechecked before launch.
+  Falcon requires utilization below 70% at admission and again before launch.
+  Owl shares its Radeon even at 100% utilization. Submit immediately; do not
+  poll or wait for idle. HIP `gpu_busy_pct` is telemetry only (`null` if
+  unavailable). These are samples, not reserves.
 * One cooperating job per host. User service: 45 s plus 3 s stop grace,
   512 MiB RAM, no swap, 64 tasks, half a CPU, nice 15, I/O weight 10 and the
   device's lowest supported stream priority. No hard GPU scheduling isolation.
