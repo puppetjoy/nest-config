@@ -29,6 +29,24 @@ class CiScopePolicyTest(unittest.TestCase):
             self.assertEqual(matching[0]['if'],
                              '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', name)
 
+    def test_release_source_opt_out_precedes_all_executor_selections(self):
+        guard = {'if': '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && '
+                       '$CI_COMMIT_TITLE =~ /^release-source: /', 'when': 'never'}
+        guarded = {name for name, job in self.ci.items() if isinstance(job, dict)
+                   and any('$CI_COMMIT_TITLE' in rule.get('if', '') for rule in job.get('rules', []))}
+        self.assertEqual(guarded, {'.template', 'Deploy image'})
+        for name in guarded:
+            rules = self.ci[name]['rules']
+            self.assertIn(guard, rules, name)
+            for rule in rules[:rules.index(guard)]:
+                self.assertEqual(rule.get('when'), 'never', name)
+                self.assertNotIn('$BUILD', rule['if'])
+                self.assertNotIn('$EXECUTOR_ONLY', rule['if'])
+        for cpu in ('haswell', 'cortex-a53', 'sifive-u74'):
+            job = self.ci['Build ' + cpu]
+            self.assertEqual(job['extends'], '.template')
+            self.assertNotIn('rules', job)
+
     def test_explicit_main_image_rebuild_includes_builds_and_manifest(self):
         request = {'if': '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BUILD == "all"'}
         for name in ('.template', 'Deploy image'):

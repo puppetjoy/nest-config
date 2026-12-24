@@ -22,6 +22,28 @@ bootstrap or executor-only variables. Starting a manual pipeline without `BUILD`
 does not request images; compiler publication keeps its normal rules. A single CPU
 selection is not a request to publish a multi-architecture manifest.
 
+For an authorized source-only merge that must leave executor aliases alone,
+first verify the rule is present in the resulting tree. Use a real merge commit
+and pin the reviewed MR head with `sha` in the merge API request. Set
+`merge_commit_message` to e.g. `release-source: bind frozen build inputs`.
+The first line of the resulting commit (`CI_COMMIT_TITLE`) must start with
+`release-source:` followed by an ASCII space, case sensitive. An MR title or
+marker in the body alone is insufficient. Do not rely on a fast-forward.
+
+On that `main` push the three executor builds and `Deploy image` are omitted
+even with `BUILD` or `EXECUTOR_ONLY`. Tests and `Deploy environment` keep
+their usual rules. This is scheduling, not authorization or a check of parent
+count: any matching tip suppresses those jobs for the whole push. It does not
+stop concurrent writers or affect explicit API builds or bootstrap pipelines.
+
+Record the three CPU tag digests and both registries' `latest` digests before
+merging. Read back the MR's `merge_commit_sha`, verify its title and parents,
+then inspect the `push` pipeline for that exact SHA on `main`. Check all job
+pages for absent `Build haswell`, `Build cortex-a53`, `Build sifive-u74` and
+`Deploy image`; require successful routine tests and `Deploy environment`.
+Compare the alias digests again. Stop and investigate any discrepancy before
+continuing the release.
+
 On the exact selected successor config revision, use the existing API, web,
 native pipeline or trigger source with:
 
