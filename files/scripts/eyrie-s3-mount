@@ -12,7 +12,7 @@ case ${0##*/} in
   eyrie-s3-production-mount)
     scope=production
     claim=c0f8435d-4cdf-4567-8887-9909c5841760
-    quota=2748779069440
+    quota=3161095929856
     guid=8392997949418325186 ;;
   *) exit 2 ;;
 esac
