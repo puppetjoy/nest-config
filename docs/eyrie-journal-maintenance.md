@@ -81,7 +81,7 @@ of exact bytes. Times are Unix seconds on synchronized clocks. For namespace
   Kestrel, **not** the worker address), and `directory` (basename under
   `/var/tmp`, `joyride-<lowercase letters, digits or hyphens>-N`). TEST requires
   `original_sha256` and the existing private directory containing `original.img`.
-  Production requires a nonexistent directory.
+  Production normally requires a nonexistent directory; see the exception below.
 * Production additionally needs `test_clean_sha256` (hash of `test-clean` in
   the controller proof directory), `test_health_sha256` (operator's independently
   verified service transcript hash), `test_health` (object with `primary`, `wal`,
@@ -179,18 +179,19 @@ processes and locks without intervention, and preserve all images, markers and
 proofs. Do not clear a marker, change directory to retry, signal a child, force
 an unmount, restore, or progress to another volume.
 
-### One approved TEST summary exception
+### One approved production summary exception
 
-Only with independent approval for the exact pinned TEST generation and after
-review, CI and fresh gates, set `summary` in `test-window` to
-`test-free-blocks-1849488-to-1849484`. Preserve both earlier trials and immutable
-image. Verify the retained `journal-trial.img` against `trial.img` (only replay
-write time and checksum differ), verify no intent or attempt, and use fresh
-private inputs, preserving superseded receipts. Never reuse a summary trial.
+The TEST exception is retired. Only for the independently approved production
+preimage, after clean isolated proof, review, CI and fresh gates, preserve the
+existing private directory, immutable `original.img` and `journal-trial.img`.
+Require no intent, attempt or summary trial. Preserve superseded receipts.
+Set `original_sha256` to the verified immutable image digest and `summary` in
+`joyride-window` to `joyride-free-blocks-1886083-to-1886081-inodes-522710-to-522711`.
+
 The new trial and then original must match the complete read-only checker
 report and retained replay bytes except the independently pinned, checksum-
 validated primary superblock. Write that superblock exclusively once, changing
-only the low free-block count and libext2fs CRC32C. Require exact byte readback,
-unchanged remaining image, exact clean checker transcript and clean header.
-Any deviation stops. There is no production exception. Remove this path after
-the approved generation is recovered.
+only free blocks from 1886083 to 1886081, free inodes from 522710 to 522711
+and libext2fs CRC32C. Require exact byte readback, unchanged remaining image,
+exact clean checker transcript and clean header. Any deviation stops.
+Remove this path after the approved generation is recovered.

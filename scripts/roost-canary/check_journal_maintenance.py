@@ -22,7 +22,7 @@ uid = fixture.uid
 class Summary(unittest.TestCase):
     def test_only_exact_report(self):
         text = j.summary_report('/dev/example', False)
-        for bad in (text.replace('1849484', '1849483'), text + 'extra\n', text.replace('Fix? no', ''),
+        for bad in (text.replace('1886081', '1886082'), text + 'extra\n', text.replace('522711', '522712'), text.replace('Fix? no', ''),
                     text.replace('Pass 4', 'Pass 3'), text.replace('Fix? no', 'Fix? no\nFix? no')):
             with self.assertRaises(RuntimeError):
                 j.check_report('/dev/example', bad, False)
@@ -31,26 +31,28 @@ class Summary(unittest.TestCase):
             j.check_report('/dev/example', text, True)
 
     def test_binding(self):
-        pin = c.Publication('kite', j.TEST_UID, uid(), uid(), j.TEST_GUID, 8192)
-        evidence = dict(summary=j.EXCEPTION, original_sha256=j.ORIGINAL, directory='joyride-2697-test')
-        self.assertTrue(j.exception('test', pin, evidence))
-        for ns, other, data in [('joyride', pin, evidence), ('test', replace(pin, guid='123'), evidence),
-                                ('test', replace(pin, claim_uid=uid()), evidence), ('test', pin, dict(evidence, summary=True)),
-                                ('test', pin, dict(evidence, original_sha256='a'*64)), ('test', pin, dict(evidence, directory='other'))]:
+        pin = c.Publication('kite', j.PROD_UID, uid(), uid(), j.PROD_GUID, 8192)
+        evidence = dict(summary=j.EXCEPTION, original_sha256=j.ORIGINAL, directory='joyride-2697-joyride')
+        self.assertTrue(j.exception('joyride', pin, evidence))
+        for ns, other, data in [('test', pin, evidence), ('joyride', replace(pin, guid='123'), evidence),
+                                ('joyride', replace(pin, claim_uid=uid()), evidence), ('joyride', pin, dict(evidence, summary=True)),
+                                ('joyride', pin, dict(evidence, original_sha256='a'*64)), ('joyride', pin, dict(evidence, directory='other'))]:
             with self.assertRaises(RuntimeError):
                 j.exception(ns, other, data)
-        self.assertFalse(j.exception('joyride', pin, {}))
+        self.assertFalse(j.exception('test', pin, {}))
 
     def test_exact_bytes(self):
         raw = bytearray(1024)
-        raw[12:16] = (1849488).to_bytes(4, 'little')
+        raw[12:16] = (1886083).to_bytes(4, 'little')
+        raw[16:20] = (522710).to_bytes(4, 'little')
         raw[1020:] = j.checksum(bytes(raw))
         with patch.object(j, 'SUPER', j.normalized(raw)):
             after = j.corrected(bytes(raw))
-            self.assertEqual(after[12:16], (1849484).to_bytes(4, 'little'))
+            self.assertEqual(after[12:16], (1886081).to_bytes(4, 'little'))
+            self.assertEqual(after[16:20], (522711).to_bytes(4, 'little'))
             self.assertEqual(after[1020:], j.checksum(after))
-            self.assertEqual(raw[:12] + raw[16:1020], after[:12] + after[16:1020])
-            for pos in (12, 48, 800, 1023):
+            self.assertEqual(raw[:12] + raw[20:1020], after[:12] + after[20:1020])
+            for pos in (12, 16, 48, 800, 1023):
                 bad = raw.copy()
                 bad[pos] ^= 1
                 with self.assertRaises(RuntimeError):
