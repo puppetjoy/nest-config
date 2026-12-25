@@ -1,0 +1,13 @@
+Backport Zsh workers/55380 (Oliver Kiddle), omitting ChangeLog.
+https://github.com/zsh-users/zsh/commit/3702a0ff84f6d1abd48180954445a5be3d0082ff
+
+--- a/Src/Modules/pcre.c
++++ b/Src/Modules/pcre.c
+@@ -36,4 +36,7 @@
+ /**/
+ #if defined(HAVE_PCRE2_COMPILE_8) && defined(HAVE_PCRE2_H)
++
++#undef newline /* may be defined in term.h, used as parameter in pcre2.h */
++
+ #define PCRE2_CODE_UNIT_WIDTH 8
+ #include <pcre2.h>
