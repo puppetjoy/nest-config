@@ -101,32 +101,32 @@ def header(fd, uid, dirty):
 
 
 # One opt-in exception. Retire after this exact immutable generation is recovered.
-TEST_UID = '4a7ca980-7e9a-45d4-b91c-0222849599f1'
-TEST_GUID = '9426965432214633376'
-ORIGINAL = '92703ce1f197567f4ba513842b991f98f483f3dd4ffb6f177f665126f5eaa825'
-SUPER = '5da59a0f91bf8d9997d8298c1c61a43704fe0d985df1d08c66140e0824b63a27'
-EXCEPTION = 'test-free-blocks-1849488-to-1849484'
+PROD_UID = 'b0ea4adb-df64-42d6-9ce7-58dd83d15a1b'
+PROD_GUID = '16769104999310774823'
+ORIGINAL = '58ae549a665d8741eeff65f83f620c8f2122b387cd9082bfa18a3bc0b3574fb4'
+SUPER = 'a92e440949a48327bf51ff0f38e16680a071655096a0f874a65418457d85cc6b'
+EXCEPTION = 'joyride-free-blocks-1886083-to-1886081-inodes-522710-to-522711'
 
 
 def exception(ns, pin, evidence):
     if 'summary' not in evidence:
         return False
-    require(ns == 'test' and pin.claim_uid == TEST_UID and pin.guid == TEST_GUID and pin.size == 8 << 30)
+    require(ns == 'joyride' and pin.claim_uid == PROD_UID and pin.guid == PROD_GUID and pin.size == 8 << 30)
     require(evidence['summary'] == EXCEPTION and evidence['original_sha256'] == ORIGINAL and
-            evidence['directory'] == 'joyride-2697-test')
+            evidence['directory'] == 'joyride-2697-joyride')
     return True
 
 
 def summary_report(path, clean):
-    issue = '' if clean else 'Free blocks count wrong (1849488, counted=1849484).\nFix? no\n\n'
-    used = 247668 if clean else 247664
+    issue = '' if clean else 'Free blocks count wrong (1886083, counted=1886081).\nFix? no\n\nFree inodes count wrong (522710, counted=522711).\nFix? no\n\n'
+    files, used = (1577, 211071) if clean else (1578, 211069)
     return ('e2fsck 1.47.4 (6-Mar-2025)\n'
             'Pass 1: Checking inodes, blocks, and sizes\n'
             'Pass 2: Checking directory structure\n'
             'Pass 3: Checking directory connectivity\n'
             'Pass 4: Checking reference counts\n'
             'Pass 5: Checking group summary information\n'
-            f'{issue}{path}: 1603/524288 files (3.3% non-contiguous), {used}/2097152 blocks\n')
+            f'{issue}{path}: {files}/524288 files (2.8% non-contiguous), {used}/2097152 blocks\n')
 
 
 def check_report(path, text, clean):
@@ -148,8 +148,9 @@ def normalized(sb):
 
 def corrected(sb):
     require(normalized(sb) == SUPER and checksum(sb) == sb[1020:])
-    require(int.from_bytes(sb[12:16], 'little') == 1849488)
-    result = sb[:12] + (1849484).to_bytes(4, 'little') + sb[16:]
+    require(int.from_bytes(sb[12:16], 'little') == 1886083)
+    require(int.from_bytes(sb[16:20], 'little') == 522710)
+    result = sb[:12] + (1886081).to_bytes(4, 'little') + (522711).to_bytes(4, 'little') + sb[20:]
     return result[:1020] + checksum(result)
 
 
@@ -164,7 +165,7 @@ def compare(fd, reference, size):
 
 
 def summary(fd, reference, guard):
-    header(fd, TEST_UID, False)
+    header(fd, PROD_UID, False)
     before = os.pread(fd, 1024, 1024)
     after = corrected(before)
     corrected(os.pread(reference, 1024, 1024))
@@ -180,7 +181,7 @@ def summary(fd, reference, guard):
     require(os.pread(fd, 1024, 1024) == after)
     compare(fd, reference, 8 << 30)
     check(fd, True)
-    header(fd, TEST_UID, False)
+    header(fd, PROD_UID, False)
 
 
 def journal(fd, locks, correction=None):
@@ -473,13 +474,13 @@ def window(ns, pin, directory, proof, evidence, source, locks, guard):
         guard(fd)
         os.fsync(fd)
         start = header(fd, pin.claim_uid, True)
-        if ns == 'joyride':
+        if ns == 'joyride' and not special:
             directory.mkdir(mode=0o700)
             sync_dir(directory.parent)
         info = directory.lstat()
         require(info.st_mode == stat.S_IFDIR | 0o700 and info.st_uid == os.geteuid())
         require(shutil.disk_usage(directory).free > pin.size * (3 if ns == 'joyride' else 2))
-        if ns == 'joyride':
+        if ns == 'joyride' and not special:
             value = copy(fd, base, pin.size)
             base.chmod(0o400)
             run('chattr', '+i', base)
