@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -IB
-"""One offline Joyride journal window. No service, grant or repair operations."""
+"""One offline Joyride journal window. No service or grant operations."""
 import base64
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -99,14 +100,97 @@ def header(fd, uid, dirty):
     return start
 
 
-def journal(fd, locks):
+# One opt-in exception. Retire after this exact immutable generation is recovered.
+TEST_UID = '4a7ca980-7e9a-45d4-b91c-0222849599f1'
+TEST_GUID = '9426965432214633376'
+ORIGINAL = '92703ce1f197567f4ba513842b991f98f483f3dd4ffb6f177f665126f5eaa825'
+SUPER = '5da59a0f91bf8d9997d8298c1c61a43704fe0d985df1d08c66140e0824b63a27'
+EXCEPTION = 'test-free-blocks-1849488-to-1849484'
+
+
+def exception(ns, pin, evidence):
+    if 'summary' not in evidence:
+        return False
+    require(ns == 'test' and pin.claim_uid == TEST_UID and pin.guid == TEST_GUID and pin.size == 8 << 30)
+    require(evidence['summary'] == EXCEPTION and evidence['original_sha256'] == ORIGINAL and
+            evidence['directory'] == 'joyride-2697-test')
+    return True
+
+
+def summary_report(path, clean):
+    issue = '' if clean else 'Free blocks count wrong (1849488, counted=1849484).\nFix? no\n\n'
+    used = 247668 if clean else 247664
+    return ('e2fsck 1.47.4 (6-Mar-2025)\n'
+            'Pass 1: Checking inodes, blocks, and sizes\n'
+            'Pass 2: Checking directory structure\n'
+            'Pass 3: Checking directory connectivity\n'
+            'Pass 4: Checking reference counts\n'
+            'Pass 5: Checking group summary information\n'
+            f'{issue}{path}: 1603/524288 files (3.3% non-contiguous), {used}/2097152 blocks\n')
+
+
+def check_report(path, text, clean):
+    require(text == summary_report(path, clean))
+
+
+def checksum(sb):
+    require(len(sb) == 1024)
+    crc = ctypes.CDLL('libext2fs.so.2').ext2fs_crc32c_le
+    crc.argtypes = (ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t)
+    crc.restype = ctypes.c_uint32
+    return crc(0xffffffff, sb, 1020).to_bytes(4, 'little')
+
+
+def normalized(sb):
+    # Replay time varies. Validate the checksum separately, including that time.
+    return sha(sb[:48] + sb[52:1020])
+
+
+def corrected(sb):
+    require(normalized(sb) == SUPER and checksum(sb) == sb[1020:])
+    require(int.from_bytes(sb[12:16], 'little') == 1849488)
+    result = sb[:12] + (1849484).to_bytes(4, 'little') + sb[16:]
+    return result[:1020] + checksum(result)
+
+
+def compare(fd, reference, size):
+    # Everything outside the independently pinned primary superblock.
+    for start, end in ((0, 1024), (2048, size)):
+        while start < end:
+            count = min(4 << 20, end - start)
+            block = os.pread(reference, count, start)
+            require(len(block) == count and os.pread(fd, count, start) == block)
+            start += count
+
+
+def summary(fd, reference, guard):
+    header(fd, TEST_UID, False)
+    before = os.pread(fd, 1024, 1024)
+    after = corrected(before)
+    corrected(os.pread(reference, 1024, 1024))
+    compare(fd, reference, 8 << 30)
+    guard()
+    # Reopen only the pinned inode. No interactive repair or writable full check.
+    with closing(os.fdopen(os.open(f'/proc/self/fd/{fd}', os.O_RDWR | os.O_EXCL), 'r+b', buffering=0)) as out:
+        target = out.fileno()
+        require(os.path.samestat(os.fstat(fd), os.fstat(target)) and os.fstat(fd).st_rdev == os.fstat(target).st_rdev)
+        require(os.pread(target, 1024, 1024) == before)
+        require(os.pwrite(target, after, 1024) == 1024)
+        os.fsync(target)
+    require(os.pread(fd, 1024, 1024) == after)
+    compare(fd, reference, 8 << 30)
+    check(fd, True)
+    header(fd, TEST_UID, False)
+
+
+def journal(fd, locks, correction=None):
     # e2fsck insists on a terminal. Never write a byte to the master.
     master, slave = pty.openpty()
     path = f'/proc/self/fd/{fd}'
     buf = bytearray()
     with closing(os.fdopen(master, 'rb', buffering=0)) as channel:
         try:
-            job = subprocess.Popen(['e2fsck', '-E', 'journal_only', path], pass_fds=(fd, *locks),
+            job = subprocess.Popen(['e2fsck', '-E', 'journal_only', path], pass_fds=(fd, master, *locks),
                                    stdin=slave, stdout=slave, stderr=slave)
         finally:
             os.close(slave)
@@ -124,13 +208,26 @@ def journal(fd, locks):
                 buf.extend(chunk)
                 require(len(buf) < 65536 and b'?' not in buf)
         finally:
-            channel.close()
+            # EOF can accept a default. Keep the master alive through exit,
+            # including in the child if supervision is lost. A prompt stalls
+            # under the retained leases for manual investigation, never EOF.
             status = job.wait()
     lines = buf.decode().splitlines()
     require(status == 0 and lines[0].startswith('e2fsck 1.') and lines[1:] == [path + ': recovering journal'])
     os.fsync(fd)
+    check(fd, False if correction else None)
+    if correction:
+        summary(fd, *correction)
+
+
+def check(fd, clean):
+    path = f'/proc/self/fd/{fd}'
     text = subprocess.check_output(['e2fsck', '-fn', path], stdin=subprocess.DEVNULL, pass_fds=(fd,), text=True,
                                    stderr=subprocess.STDOUT)
+    if clean is not None:
+        check_report(path, text, clean)
+        print(text, flush=True)
+        return
     require(re.findall(r'^Pass (\d+):', text, re.M) == list('12345'))
     require(not re.search(r'warning|error|skip|ignore|\?', text, re.I))
 
@@ -355,7 +452,20 @@ def gate(ns, spec, pins, evidence, proof):
 
 def window(ns, pin, directory, proof, evidence, source, locks, guard):
     base = directory / 'original.img'
-    trial = directory / 'journal-trial.img'
+    special = exception(ns, pin, evidence)
+    trial = directory / ('summary-trial.img' if special else 'journal-trial.img')
+
+    def replay(fd, original):
+        if not special:
+            journal(fd, locks)
+            return
+        prior = directory / 'journal-trial.img'
+        with closing_fd(prior) as ref:
+            check_path(ref, prior, 0o600)
+            require(os.fstat(ref).st_size == pin.size and not os.path.samestat(os.fstat(ref), os.fstat(fd)))
+            journal(fd, locks, (ref, lambda: guard(fd) if original else check_path(fd, trial, 0o600)))
+            check_path(ref, prior, 0o600)
+
     require(not os.path.lexists(directory / 'attempt') and not os.path.lexists(trial))
     require(not os.path.lexists(proof / (ns + '-intent')))
     guard(None)
@@ -388,7 +498,7 @@ def window(ns, pin, directory, proof, evidence, source, locks, guard):
                 check_path(scratch, trial, 0o600)
                 require(header(scratch, pin.claim_uid, True) == start)
                 require(digest(scratch, pin.size) == value)
-                journal(scratch, locks)
+                replay(scratch, False)
                 header(scratch, pin.claim_uid, False)
                 check_path(scratch, trial, 0o600)
             immutable()
@@ -402,7 +512,7 @@ def window(ns, pin, directory, proof, evidence, source, locks, guard):
                 os.fsync(marker)
             sync_dir(directory)
             c.put(proof / (ns + '-intent'), value.encode())
-            journal(fd, locks)
+            replay(fd, True)
             header(fd, pin.claim_uid, False)
             immutable()
             guard(fd)
