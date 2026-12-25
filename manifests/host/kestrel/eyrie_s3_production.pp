@@ -14,7 +14,8 @@ class nest::host::kestrel::eyrie_s3_production {
     owner  => 'root',
     group  => 'root',
     mode   => '0700',
-    source => 'puppet:///modules/nest/scripts/eyrie-s3-mount',
+    source => 'puppet:///modules/nest/scripts/eyrie-s3-production-mount',
+    tag    => 'eyrie_object_runtime_production',
   }
 
   file { '/usr/local/sbin/eyrie-s3-production.py':
@@ -22,7 +23,8 @@ class nest::host::kestrel::eyrie_s3_production {
     owner  => 'root',
     group  => 'root',
     mode   => '0755',
-    source => 'puppet:///modules/nest/scripts/eyrie-s3.py',
+    source => 'puppet:///modules/nest/scripts/eyrie-s3-production.py',
+    tag    => 'eyrie_object_runtime_production',
   }
 
   systemd::manage_unit { 'eyrie-s3-production.service':

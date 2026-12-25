@@ -7,7 +7,8 @@ class nest::host::kestrel::eyrie_cosi_production {
     owner  => 'root',
     group  => 'root',
     mode   => '0700',
-    source => 'puppet:///modules/nest/scripts/eyrie-cosi.py',
+    source => 'puppet:///modules/nest/scripts/eyrie-cosi-production.py',
+    tag    => 'eyrie_object_runtime_production',
   }
 
   systemd::manage_unit { 'eyrie-cosi-production.service':
