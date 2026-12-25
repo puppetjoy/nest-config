@@ -166,7 +166,10 @@ exclusion depends on the independent worker fence, trusted local writer freeze,
 inhibited admission and same-inode GUID lease through postchecks. No untrusted
 root or alternate ingress is supported.
 
-Only `e2fsck -E journal_only` runs writable. The PTY receives no answers. Require
+Only `e2fsck -E journal_only` runs writable by default. The PTY receives no
+answers. Keep its master open through child exit (including an inherited copy);
+EOF can select the default answer. Investigate a stalled process without closing
+its terminal, killing it or retrying. Require
 exit zero, expected journal recovery output, fsync, `e2fsck -fn` with all five
 passes and clean UUID/superblock, zero journal start and cleared recovery and
 orphan flags. No automatic repair or repeat. The durable `attempt` file and `N-intent` in the proof directory precede
@@ -175,3 +178,19 @@ transport loss or uncertain write means stop, keep admission closed, inspect
 processes and locks without intervention, and preserve all images, markers and
 proofs. Do not clear a marker, change directory to retry, signal a child, force
 an unmount, restore, or progress to another volume.
+
+### One approved TEST summary exception
+
+Only with independent approval for the exact pinned TEST generation and after
+review, CI and fresh gates, set `summary` in `test-window` to
+`test-free-blocks-1849488-to-1849484`. Preserve both earlier trials and immutable
+image. Verify the retained `journal-trial.img` against `trial.img` (only replay
+write time and checksum differ), verify no intent or attempt, and use fresh
+private inputs, preserving superseded receipts. Never reuse a summary trial.
+The new trial and then original must match the complete read-only checker
+report and retained replay bytes except the independently pinned, checksum-
+validated primary superblock. Write that superblock exclusively once, changing
+only the low free-block count and libext2fs CRC32C. Require exact byte readback,
+unchanged remaining image, exact clean checker transcript and clean header.
+Any deviation stops. There is no production exception. Remove this path after
+the approved generation is recovered.
