@@ -133,10 +133,12 @@ class nest::firmware::sophgo {
       content => $linuxboot_bundle,
       require => [File[$uroot_image_path, $uroot_initrd_path], Class['nest::base::firmware']],
     }
-    # Retain the serial-selectable direct runtime bypass for development
-    file { '/boot/riscv64/test-bundle.conf':
-      content => $runtime_bundle,
-      require => [Class['nest::base::firmware'], Exec['kernel-install']],
+    # The direct runtime bundle needs the kernel installed on a mounted ESP
+    if $facts['mountpoints']['/boot'] {
+      file { '/boot/riscv64/test-bundle.conf':
+        content => $runtime_bundle,
+        require => [Class['nest::base::firmware'], Exec['kernel-install']],
+      }
     }
     File['/boot/riscv64/conf.ini'] {
       require => File['/boot/zsbl.bin', '/boot/riscv64/boot-bundle.conf'],
