@@ -50,6 +50,26 @@ class nest::firmware::uboot {
 
   case $facts['profile']['platform'] {
     'milkv-mars': {
+      # Retire both files and this gate when the Mars tag includes upstream
+      # 6841b5986a35 and its host tools pass the OpenSSL 4 signing checks.
+      if $facts['build'] and $nest::uboot_tag =~ /\Au-boot\/v2025\.10\z/ {
+        ['mars-openssl.sh', 'mars-openssl.patch'].each |$asset| {
+          file { "/usr/src/${asset}":
+            mode   => '0644',
+            source => "puppet:///modules/nest/firmware/${asset}",
+            before => Exec['uboot-mars-openssl'],
+          }
+        }
+
+        exec { 'uboot-mars-openssl':
+          command => '/bin/bash /usr/src/mars-openssl.sh',
+          unless  => '/bin/bash /usr/src/mars-openssl.sh --check',
+          cwd     => '/usr/src/u-boot',
+          require => Nest::Lib::Src_repo['/usr/src/u-boot'],
+          notify  => Nest::Lib::Build['uboot'],
+        }
+      }
+
       # See: https://docs.u-boot.org/en/latest/board/starfive/milk-v_mars.html
       $build_options = 'OPENSBI=../opensbi/build/platform/generic/firmware/fw_dynamic.bin'
     }
