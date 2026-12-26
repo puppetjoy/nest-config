@@ -182,7 +182,37 @@ plan nest::build::stage0 (
     if $from_image =~ /gentoo/ {
       run_command('emerge --emptytree --verbose --usepkg-exclude=dev-perl/* @world', $target, 'Rebuild all packages', _env_vars => { 'RUBY_TARGETS' => $ruby_target })
     } else {
-      run_command('emerge --deep --newuse --update --verbose --with-bdeps=y --usepkg-exclude=dev-perl/* @world', $target, 'Update packages', _env_vars => { 'RUBY_TARGETS' => $ruby_target })
+      $world = 'emerge --deep --newuse --update --verbose --with-bdeps=y --usepkg-exclude=dev-perl/* @world'
+      if $candidate != undef and $repo_revisions != undef and $cpu =~ /\Asifive-u74\z/ {
+        # Retire this GCC and LLVM trial after one frozen graph. Exclusive
+        # creation preserves existing files; any unlink failure stops publication.
+        $update = @("TRIAL")
+          python3 -c '
+          from contextlib import ExitStack
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          portage = Path("/etc/portage")
+          name = "nest-stage0-sifive-distcc-timeout"
+          with ExitStack() as cleanup:
+              env = portage / "env" / name
+              mapping = portage / "package.env" / name
+              with env.open("x") as fragment:
+                  cleanup.callback(env.unlink)
+                  print("DISTCC_IO_TIMEOUT=900", file=fragment)
+              with mapping.open("x") as fragment:
+                  cleanup.callback(mapping.unlink)
+                  print("sys-devel/gcc", name, file=fragment)
+                  print("llvm-core/llvm", name, file=fragment)
+              result = subprocess.run(sys.argv[1:])
+          sys.exit(result.returncode)
+          ' ${world}
+          |- TRIAL
+      } else {
+        $update = $world
+      }
+      run_command($update, $target, 'Update packages', _env_vars => { 'RUBY_TARGETS' => $ruby_target })
     }
     # Require OpenVox to retain its providers before removing unused packages.
     run_script('nest/build/stage0-runtime.rb', $target, 'Check OpenVox provider dependencies', arguments => ['--provider-dependencies'], _timeout => 120)
