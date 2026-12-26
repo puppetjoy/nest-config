@@ -1,11 +1,13 @@
 #!/usr/bin/python3 -I
 """Supervise the COSI processes outside the worker network."""
 import base64
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess as sp
 import tempfile
@@ -72,10 +74,10 @@ def storage():
     if (info['Image'] != IMAGE or info['HostConfig']['NetworkMode'] != 'none' or
             not info['State']['Running'] or info['State']['Pid'] <= 1):
         raise RuntimeError('S3 service not available')
-    return info['Id'], info['State']['Pid']
+    return info['Id'], info['State']['Pid'], info['State']['StartedAt']
 
 
-def start(root, role, pid, instance):
+def start(root, role, network, instance):
     args = ['podman', 'run', '--rm', '--pull=never', f'--name={PREFIX}{role}-{instance}',
             '--cidfile=' + str(root / (role + '.cid')), '--read-only', '--read-only-tmpfs=false',
             '--user=65534:65534', '--cap-drop=all', '--security-opt=no-new-privileges',
@@ -84,7 +86,7 @@ def start(root, role, pid, instance):
     flags = []
     if role == 'driver':
         # Share only the isolated loopback, without blocking storage container removal.
-        args += [f'--network=ns:/proc/{pid}/ns/net', '-v', f'{root}/socket:/socket:rw',
+        args += [f'--network=ns:{network}', '-v', f'{root}/socket:/socket:rw',
                  '-e', 'COSI_ENDPOINT=' + SOCKET, '-e', f'DRIVERNAME=roost-{SCOPE}.objectstorage.k8s.io',
                  '-e', 'SEAWEEDFS_FILER=127.0.0.1:18888', '-e', f'ENDPOINT=https://172.22.4.3:{PORT}',
                  '-e', 'REGION=us-east-1']
@@ -114,25 +116,44 @@ def main():
 
 def supervise():
     instance = uuid.uuid4().hex
-    with tempfile.TemporaryDirectory(dir=RUN, prefix=PREFIX) as work:
+    with tempfile.TemporaryDirectory(dir=RUN, prefix=PREFIX) as work, ExitStack() as pins:
         root = Path(work)
         (root / 'socket').mkdir()
         os.chown(root / 'socket', 65534, 65534)
         refresh(root)
         renew = time.monotonic() + 1800
         generation = storage()
+        # The S3 entrypoint waits for weed. Pin that process, not just its
+        # numeric PID, and retain the namespace even during asynchronous run.
+        pid = generation[1]
+        pidfd = os.pidfd_open(pid)
+        pins.callback(os.close, pidfd)
+        death = select.poll()
+        death.register(pidfd, select.POLLIN)
+        current = f'/proc/{pid}/ns/net'
+        netfd = os.open(current, os.O_RDONLY)
+        pins.callback(os.close, netfd)
+        network = f'/proc/{os.getpid()}/fd/{netfd}'
+
+        def check_storage():
+            # Poll last so a recycled PID cannot validate even in the same netns.
+            if not os.path.samefile(current, netfd) or death.poll(0):
+                raise RuntimeError('S3 process exited or network namespace changed')
+
         procs = {}
         try:
             for role in ('driver', *ROLES):
                 if STOP.is_set() or generation != storage():
                     return
-                procs[role] = start(root, role, generation[1], instance)
+                check_storage()
+                if STOP.is_set():
+                    return
+                procs[role] = start(root, role, network, instance)
             while not STOP.wait(10):
                 for role, proc in procs.items():
                     if proc.poll() is not None:
                         raise RuntimeError(f'{role} exited: {proc.returncode}')
-                if generation != storage():
-                    return
+                check_storage()
                 if time.monotonic() >= renew:
                     refresh(root)
                     renew = time.monotonic() + 1800
