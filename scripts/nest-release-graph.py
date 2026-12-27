@@ -4,6 +4,7 @@
 import argparse
 import copy
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -433,8 +434,34 @@ def freeze_node(env, api):
     return I['publish'](submitted, route_env, discovery=discovery is not None, api=api, before_publication=guard)
 
 
-def accept_graph(env, api):
+class AcceptanceCheck:
+    """Only local literals identify the current check; never render exception data."""
+    phase = 'selection'
+    reason = 'authentication'
+
+    def compiler_bridge(self, api, graph_pipeline, root_id, source):
+        self.reason = 'inventory'
+        compiler = D['listing'](api, 'nest/config', graph_pipeline, 'bridges')
+        routes = [b for b in compiler if b['name'] == 'Run release graph']
+        self.reason = 'bridge_count'
+        require(len(routes) == 1, 'missing or ambiguous graph bridge')
+        bridge = routes[0]
+        self.reason = 'bridge_status'
+        require(bridge['status'] == 'running', 'graph bridge not running')
+        self.reason = 'bridge_requiredness'
+        require(bridge.get('allow_failure') is False, 'graph bridge not required')
+        self.reason = 'bridge_identity'
+        require(bridge['pipeline']['id'] == graph_pipeline and bridge['pipeline']['sha'] == source
+                and bridge['downstream_pipeline']['id'] == root_id
+                and bridge['downstream_pipeline']['sha'] == source
+                and bridge['downstream_pipeline']['project_id'] == 3, 'unbound graph acceptance')
+        return bridge
+
+
+def accept_graph(env, api, check=None):
     """Verify leaf outputs too; a green bridge alone is not a release receipt."""
+    check = check or AcceptanceCheck()
+    check.reason = 'inputs'
     require(env.get('CI_PIPELINE_SOURCE') == 'parent_pipeline' and env.get('CI_JOB_NAME') == 'Accept release graph'
             and not any(env.get(k) for k in CONFLICTS + KEYS[:4]), 'invalid graph acceptance selection')
     source = I['identity'](env, Path(env.get('CI_PROJECT_DIR', '')))
@@ -444,7 +471,9 @@ def accept_graph(env, api):
     graph_pipeline, graph_job = int(env['RELEASE_GRAPH_INPUT_PIPELINE']), int(env['RELEASE_GRAPH_INPUT_JOB'])
     root_id = int(env['RELEASE_GRAPH_ROOT_PIPELINE'])
     require(root_id == int(env['CI_PIPELINE_ID']) and root_id != graph_pipeline, 'wrong acceptance pipeline')
+    check.reason = 'active_job'
     active = active_job(api, root_id, ('Accept release graph',), env, source)
+    check.reason = 'publication'
     producer = B['job'](api, 'nest/config', graph_pipeline, graph_job, source)
     require(producer['name'] == 'Compile release graph', 'wrong graph publication')
     path = B['prefix']('nest/config') + '/jobs/' + str(graph_job) + '/artifacts/release-graph/request.json'
@@ -453,25 +482,25 @@ def accept_graph(env, api):
     request = B['decode'](raw)
     indexed, nodes, _, order = selection(request)
     require(request['expectations']['sources']['nest/config'] == source, 'wrong acceptance source')
-    compiler = D['listing'](api, 'nest/config', graph_pipeline, 'bridges')
-    routes = [b for b in compiler if b['name'] == 'Run release graph']
-    require(len(routes) == 1 and routes[0]['status'] == 'running' and routes[0].get('allow_failure') is False
-            and routes[0]['pipeline']['id'] == graph_pipeline and routes[0]['pipeline']['sha'] == source
-            and routes[0]['downstream_pipeline']['id'] == root_id
-            and routes[0]['downstream_pipeline']['sha'] == source
-            and routes[0]['downstream_pipeline']['project_id'] == 3, 'unbound graph acceptance')
+    check.phase = 'compiler'
+    bridge = check.compiler_bridge(api, graph_pipeline, root_id, source)
+    check.reason = 'graph_child'
     expected = copy.deepcopy(request['expectations'])
-    require(graph_child(api, request, graph_pipeline, root_id, routes[0]) == (env.get('CI_COMMIT_TAG') or 'main'),
+    require(graph_child(api, request, graph_pipeline, root_id, bridge) == (env.get('CI_COMMIT_TAG') or 'main'),
             'wrong acceptance ref')
     outputs: dict[str, Any] = {}
     acquired = {}
     producers, observations = {}, {}
+    check.phase = 'downstream'
     for name in order:
+        check.reason = 'native_node'
         resolved, observations[name] = native_node(api, request, root_id, name)
         selector = dict(project=indexed[name]['project'], member=name, job_name=nodes[name]['job_name'], **resolved)
         producers[name] = selector
+        check.reason = 'edge'
         actual, native = D['edge'](api, source, expected['sources'][selector['project']], selector)
         acquired[name] = dict(selector=actual, native=native)
+        check.reason = 'result'
         original = B['artifact'](api, 'nest/config', actual['input_job'], 'release-inputs/expectations.json', actual['input_sha256'])
         result = B['decode'](B['result_bytes'](api, selector['project'], actual['job'], name, actual['result_sha256']))
         output = B['check_result'](original, result, actual)
@@ -491,6 +520,8 @@ def accept_graph(env, api):
         consumer['members'] = [m for m in consumer['members'] if m in nodes]
         if not consumer['members'] and consumer['decision'] == 'reuse':
             consumer['decision'] = 'defer'
+    check.phase = 'revalidation'
+    check.reason = 'assembly'
     assembled = A['assemble'](dict(schema=1, kind='nest_release_assembly', expectations=expected,
                                  executor_job=request['executor_job'], producers=producers), api)
     # Assembly independently reacquires each leaf, but must not silently replace
@@ -500,21 +531,27 @@ def accept_graph(env, api):
     require(assembled['members'] == acquired and assembled_outputs == outputs,
             'graph member changed before assembly')
     for name in order:
+        check.reason = 'native_node'
         _, observation = native_node(api, request, root_id, name)
         require(observation == observations[name], 'graph lineage changed during acceptance')
+    check.reason = 'publication'
     require(B['job'](api, 'nest/config', graph_pipeline, graph_job, source) == producer and api.get(path) == raw,
             'graph publication changed during acceptance')
-    fresh = [b for b in D['listing'](api, 'nest/config', graph_pipeline, 'bridges') if b['name'] == 'Run release graph']
-    require(len(fresh) == 1, 'graph compiler bridge disappeared')
-    graph_child(api, request, graph_pipeline, root_id, fresh[0])
+    fresh = check.compiler_bridge(api, graph_pipeline, root_id, source)
+    check.reason = 'graph_child'
+    graph_child(api, request, graph_pipeline, root_id, fresh)
+    check.reason = 'bridge_identity'
     for key in ('id', 'status', 'allow_failure'):
-        require(fresh[0][key] == routes[0][key], 'graph compiler bridge changed')
+        require(fresh[key] == bridge[key], 'graph compiler bridge changed')
     for key in ('id', 'sha', 'project_id'):
-        require(fresh[0]['pipeline'][key] == routes[0]['pipeline'][key]
-                and fresh[0]['downstream_pipeline'][key] == routes[0]['downstream_pipeline'][key],
+        require(fresh['pipeline'][key] == bridge['pipeline'][key]
+                and fresh['downstream_pipeline'][key] == bridge['downstream_pipeline'][key],
                 'graph compiler lineage changed')
+    check.reason = 'active_job'
     require(active_job(api, root_id, ('Accept release graph',), env, source) == active,
             'active graph acceptance job changed')
+    check.phase = 'publication'
+    check.reason = 'receipt'
     receipt = dict(schema=1, kind='nest_release_graph_acceptance', graph_sha256=hashlib.sha256(raw).hexdigest(),
                    graph_pipeline=root_id, acceptance_job=active['id'], inputs=request, rebuilt=assembled,
                    unbuilt_decisions=[c for c in request['expectations']['consumers'] if c['decision'] != 'rebuild'],
@@ -533,6 +570,7 @@ def main():
     choice.add_argument('--freeze-node', action='store_true')
     choice.add_argument('--accept', action='store_true')
     args = parser.parse_args()
+    check = AcceptanceCheck()
     try:
         api = GitLab()
         if args.ci and not args.compile:
@@ -543,12 +581,18 @@ def main():
             compile_graph(R['load'](os.environ['RELEASE_GRAPH_FILE']), os.environ, api if args.ci else None)
             print('Release graph retained; native CI executes only the explicitly selected build path')
         elif args.accept:
-            accept_graph(os.environ, GitLab())
+            accept_graph(os.environ, GitLab(), check)
         else:
             freeze_node(os.environ, GitLab())
         print('Release graph selection or artifact readback passed; no host operation performed')
         return 0
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, StopIteration, subprocess.SubprocessError):
+    except Exception as error:
+        if args.accept:
+            print(json.dumps(dict(schema=1, kind='nest_release_graph_acceptance_failure',
+                                  phase=check.phase, reason=check.reason), sort_keys=True), file=sys.stderr)
+            return 1
+        if not isinstance(error, (OSError, ValueError, KeyError, TypeError, RecursionError, StopIteration, subprocess.SubprocessError)):
+            raise
         print('Release graph refused or failed', file=sys.stderr)
         return 1
 
