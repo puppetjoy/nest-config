@@ -19,7 +19,7 @@ class nest::star_lab::gpu (
   }
 
   $assets = $host ? {
-    'owl'   => { 'kernel.py' => '0644', 'replay.py' => '0644', 'star-gpu' => '0755' },
+    'owl'   => { 'kernel.py' => '0644', 'replay.py' => '0644', 'star-gpu' => '0755', 'star-place' => '0755', 'pattern-run.sh' => '0755' },
     default => { 'kernel.py' => '0644', 'star-gpu' => '0755' },
   }
   $assets.each |String $asset, String $mode| {
@@ -56,6 +56,11 @@ class nest::star_lab::gpu (
       backup    => false,
       show_diff => false,
       before    => $programs,
+    }
+    file { '/usr/local/bin/star-place':
+      ensure  => link,
+      target  => '/usr/local/share/star-gpu/star-place',
+      require => $programs + [File['/usr/local/share/star-gpu/star-place']],
     }
     file { '/usr/local/bin/star-gpu':
       ensure  => link,

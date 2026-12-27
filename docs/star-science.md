@@ -28,6 +28,10 @@ and FFmpeg 8.1.2 as applicable. On mismatch requalify the profile in source;
 do not install replacement packages into a worker. No Warp, IPC Toolkit or
 OpenCV bindings are provided.
 
+For Pattern Kit module budgets, the retained single-core wrapper and automatic
+placement of compatible work, see [lab placement](star-placement.md). The
+Falcon transport does not accept arbitrary Python, mesh sources or video.
+
 ## Retention and cleanup
 
 The persistent directory is mode 0700. Other ordinary users are excluded,

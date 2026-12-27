@@ -50,7 +50,9 @@ checks unit exit and exercises modes, selective expiry and removal. Also check
 * 1–65,536 pairs, JSON up to 1 MiB, finite coordinates within ±1e12. Two
   device buffers total at most 1 MiB. Driver context and JIT overhead are
   additional; cgroups do not enforce a VRAM quota. Minimum free device memory
-  2 GiB and available system RAM 10 GiB. RAM is rechecked before launch.
+  2 GiB and available system RAM 10 GiB plus the 512 MiB service budget.
+  RAM is rechecked before launch. For automatic selection and safe retry use
+  [star-place](star-placement.md) instead of pinning a backend.
   Falcon requires utilization below 70% at admission and again before launch.
   Owl shares its Radeon even at 100% utilization. Submit immediately; do not
   poll or wait for idle. HIP `gpu_busy_pct` is telemetry only (`null` if
