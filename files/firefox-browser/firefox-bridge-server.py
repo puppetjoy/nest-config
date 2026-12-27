@@ -27,7 +27,7 @@ TOKEN_PATH = Path(os.environ.get("FIREFOX_BRIDGE_TOKEN_FILE", "/run/nest-firefox
 LOCK_PATH = Path(os.environ.get("FIREFOX_BRIDGE_LOCK", "/tmp/nest-firefox/endpoint.lock"))
 FIELDS = {
     "status": set(), "diagnostics": set(), "snapshot": set(), "screenshot": set(),
-    "download": {"selector"},
+    "download": {"selector", "mode", "action_key", "expected_generation", "expected_url"},
     "query": {"expression", "cursor"}, "wait": {"max_wait_seconds"},
     "checkout_readback": {"safe_item_nickname", "max_wait_seconds"},
     "tabs": {"action", "workflow_id", "lease_seconds"},
@@ -215,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(json.dumps(result).encode()) > MAX_RESPONSE:
                     raise ValueError("bounded window response exceeded")
             except Exception as exc:
-                if getattr(exc, "code", None) in {"FIREFOX_SCOPE_TERMINAL", "FIREFOX_BUSY", "FIREFOX_IDENTITY_LOST", "FIREFOX_NATIVE_OUTCOME_UNCERTAIN", "FIREFOX_CREATION_UNCERTAIN", "FIREFOX_CREATE_REJECTED", "FIREFOX_BINDING_RETIRED", "FIREFOX_TARGET_UNAVAILABLE", "FIREFOX_OBSERVATION_UNAVAILABLE", "FIREFOX_TEXT_CURSOR_STALE", "FIREFOX_WINDOW_BUDGET"}:
+                if getattr(exc, "code", None) in {"FIREFOX_SCOPE_TERMINAL", "FIREFOX_BUSY", "FIREFOX_IDENTITY_LOST", "FIREFOX_NATIVE_OUTCOME_UNCERTAIN", "FIREFOX_CREATION_UNCERTAIN", "FIREFOX_CREATE_REJECTED", "FIREFOX_BINDING_RETIRED", "FIREFOX_TARGET_UNAVAILABLE", "FIREFOX_OBSERVATION_UNAVAILABLE", "FIREFOX_TEXT_CURSOR_STALE", "FIREFOX_WINDOW_BUDGET", "FIREFOX_DOWNLOAD_UNSUPPORTED", "FIREFOX_DOWNLOAD_INTERRUPTED", "FIREFOX_DOWNLOAD_AMBIGUOUS", "FIREFOX_DOWNLOAD_OVERSIZE"}:
                     result = {"status": "error", "error": getattr(exc, "code"), "outcome": getattr(exc, "outcome"), "message": str(exc)}
                 else:
                     result = {"status": "error", "error": "FIREFOX_OUTCOME_UNCERTAIN", "outcome": "uncertain", "message": "bounded Firefox operation failed or timed out; read back; retain the action key; do not replay"}

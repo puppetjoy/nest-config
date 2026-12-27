@@ -60,8 +60,50 @@ accepts local paths, reads profile files, exports cookies or accepts caller
 JavaScript. The bounded stream is cancelled above 1 MiB or after seven seconds.
 The adapter verifies size and SHA256 before saving a private local artifact;
 responses contain its path and checksum, not binary data or authenticated URLs.
-This is bounded browser link retrieval, not a general download-manager API;
-links requiring native chrome or files above the limit remain explicit gaps.
+
+### Native button or attachment
+
+Use a fresh snapshot of the authorized download control. The default mode
+never clicks, even if the selector points to a button. For a button containing
+a label, for example, call `secure_browser_download` with:
+
+```json
+{"mode":"native","selector":"button#export span","action_key":"export-once"}
+```
+
+This is a real, journaled click. On pending, wait about seven seconds, then
+call the same tool with `{"mode":"collect","action_key":"export-once"}`.
+Collect also reconciles a transport timeout without clicking. Stop on error;
+never switch keys to retry an uncertain click. Keep the window unchanged.
+
+The bridge observes Firefox BiDi before input. A trusted click on the exact
+control in an isolated script realm, a single start in that context within
+five seconds, and matching download ID and completed path are required.
+Multiple starts, other trusted input during observation, missing witnesses,
+expired bindings and observer replacement fail closed. Timing alone never selects a file.
+A temporary page trace must also see the exact Navigation API destination
+from the click, a timer it scheduled, or an object URL created from its
+fetch response blob. It wraps fetch, Response.blob, URL.createObjectURL
+and setTimeout for 6.5 seconds in this document only, tracking identities
+without reading response bodies. An unrelated timer is insufficient.
+This is supplemental attribution on a trusted export page, not a defense
+against a page deliberately substituting its own file. Other async chains,
+cached API references and background export queues may be refused. Popups, frames, save dialogs and redirected documents are
+not supported. A completion must be a regular file directly in Firefox's
+standard Downloads location. The bridge never enumerates or deletes it.
+
+Collection is capped at 4 MiB per transfer, eight in-memory receipts and
+60 seconds, with periodic expiry. Firefox's own network and disk behavior
+remains that of an ordinary manual click; the cap limits collection, not
+what a site can send Firefox. The private profile cache admits 32 files,
+pruning files older than a day on the next save. Copy needed files out
+before expiry. Repeated collection uses captured bytes, not a new read.
+
+For a harmless test, run `python3 spec/app/hermes/firefox_download_fixture.py`
+on a test address reachable by Firefox. Compare the printed length and
+SHA256 with `#direct` in link mode and `#export span` and `#attachment`
+in native mode using distinct keys. The delayed button increments a counter
+once; collecting twice must leave it at one. No caller needs cluster access.
 
 ## Executed source qualification
 

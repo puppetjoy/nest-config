@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 import ssl
 import urllib.error
@@ -41,7 +42,7 @@ CONTROLLER_STATE_DIR = Path(os.environ.get("SECURE_BROWSER_CONTROLLER_STATE_DIR"
 WORKFLOW_RE = re.compile(r"[^A-Za-z0-9_.:@/-]+")
 CONTROL_ERRORS = {"FIREFOX_SCOPE_TERMINAL", "FIREFOX_BUSY", "FIREFOX_IDENTITY_LOST", "FIREFOX_NATIVE_OUTCOME_UNCERTAIN",
                   "FIREFOX_CREATION_UNCERTAIN", "FIREFOX_OUTCOME_UNCERTAIN", "FIREFOX_CREATE_REJECTED", "FIREFOX_BINDING_RETIRED",
-                  "FIREFOX_TARGET_UNAVAILABLE", "FIREFOX_OBSERVATION_UNAVAILABLE", "FIREFOX_TEXT_CURSOR_STALE", "FIREFOX_WINDOW_BUDGET"}
+                  "FIREFOX_TARGET_UNAVAILABLE", "FIREFOX_OBSERVATION_UNAVAILABLE", "FIREFOX_TEXT_CURSOR_STALE", "FIREFOX_WINDOW_BUDGET", "FIREFOX_DOWNLOAD_UNSUPPORTED", "FIREFOX_DOWNLOAD_INTERRUPTED", "FIREFOX_DOWNLOAD_AMBIGUOUS", "FIREFOX_DOWNLOAD_OVERSIZE"}
 
 
 class FirefoxControlError(RuntimeError):
@@ -401,24 +402,77 @@ def secure_browser_query_tool(args: dict[str, Any], **_kw: Any) -> str:
     })
 
 
+def _store_download(name, raw, digest):
+    # A private per-profile cache, with no caller-controlled path components.
+    root = get_hermes_home() / "cache" / "browser-downloads-v3"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.geteuid():
+        raise ValueError("unsafe download cache")
+    root.chmod(0o700)
+    now = time.time()
+    entries = []
+    for entry in root.iterdir():
+        if not entry.is_symlink() and entry.is_file():
+            info = entry.stat()
+            if now - info.st_mtime > 86400:
+                entry.unlink()
+            else:
+                entries.append((info.st_mtime, entry))
+    path = root / (digest + "-" + name)
+    if path.is_symlink():
+        raise ValueError("unsafe download destination")
+    if path.exists() and path.stat().st_size == len(raw) and path.read_bytes() == raw:
+        return path
+    if len(entries) >= 32:
+        raise ValueError("private download cache full; move retained downloads before collecting")
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as stream:
+        try:
+            stream.write(raw)
+            stream.flush()
+            os.replace(stream.name, path)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+    return path
+
+
 def secure_browser_download_tool(args: dict[str, Any], **_kw: Any) -> str:
     def run() -> dict[str, Any]:
         if _control_mode() != "firefox-windows-v3":
             raise ValueError("file retrieval requires the resident Firefox window")
-        result = _bridge("download", {"selector": args.get("selector")})
-        raw = base64.b64decode(result.pop("data"), validate=True)
+        mode = args.get("mode", "link")
+        if mode == "link":
+            payload = {"selector": args.get("selector")}
+        elif mode in {"native", "collect"}:
+            key = args.get("action_key")
+            if not isinstance(key, str) or not 1 <= len(key.strip()) <= 200:
+                raise ValueError("native and collect require a stable action_key")
+            payload = {"mode": mode, "action_key": key.strip()}
+            if mode == "native":
+                if not args.get("selector"):
+                    raise ValueError("native requires a visible button or link selector")
+                observed = _bridge("snapshot", {})
+                payload.update(selector=args["selector"], expected_url=observed.get("url"),
+                               expected_generation=observed["browser_generation"])
+            elif "selector" in args:
+                raise ValueError("collect takes the original action_key only, not a selector")
+        else:
+            raise ValueError("use link, native or collect")
+        result = _bridge("download", payload)
+        if mode != "link" and result.get("status") == "pending":
+            return {"operation": "download", "status": "pending", "message": "Use mode=collect with the same action_key within 60 seconds. Do not click again."}
+        raw = base64.b64decode(result.get("data", ""), validate=True)
         digest = hashlib.sha256(raw).hexdigest()
-        if len(raw) > 1048576 or result.get("size_bytes") != len(raw) or result.get("sha256") != digest:
+        limit = 1048576 if mode == "link" else 4194304
+        if result.get("status") != "ok" or len(raw) > limit or result.get("size_bytes") != len(raw) or result.get("sha256") != digest:
             raise ValueError("download checksum or size mismatch")
-        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(result.get("filename") or "download"))[:160]
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(result.get("filename") or "download").split("?")[0].split("#")[0])[:160]
         name = name.strip(".") or "download"
-        directory = get_hermes_home() / "cache" / "browser-downloads" / digest
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        path = directory / name
-        with path.open("wb") as stream:
-            os.chmod(path, 0o600)
-            stream.write(raw)
-        return {**result, "filename": name, "file_path": str(path), "operation": "download"}
+        try:
+            path = _store_download(name, raw, digest)
+        except OSError:
+            raise ValueError("private download cache unavailable; do not re-click") from None
+        return {"status": "ok", "filename": name, "file_path": str(path), "operation": "download",
+                "size_bytes": len(raw), "sha256": digest}
     return _safe_call("download", run)
 
 
@@ -580,7 +634,11 @@ def secure_browser_execute_final_purchase_tool(args: dict[str, Any], **_kw: Any)
 
 
 SCHEMAS: list[tuple[dict[str, Any], Any]] = [
-    ({"name": "secure_browser_download", "description": "Retrieve exact file bytes from one rendered download link in the current persistent Firefox window. Supply a grounded CSS selector. Uses Firefox authentication and normal same-origin/CORS rules; supports HTTP(S) and blob links up to 1 MiB. Saves a private local file and returns its path, size and SHA256, not cookies or profile data. GET only; no automatic retries.", "parameters": {"type": "object", "properties": {"selector": {"type": "string", "minLength": 1, "maxLength": 512}}, "required": ["selector"], "additionalProperties": False}}, secure_browser_download_tool),
+    ({"name": "secure_browser_download", "description": "Save a private file from the bound Firefox window. Default link: GET one rendered HTTP(S)/blob anchor by CSS selector (1 MiB, normal CORS). Native: click one visible download button/link once, including click timers, fetch-to-blob and attachments (4 MiB; temporary page tracing, untraceable chains refused); requires selector and fresh stable action_key. This is real input: use only for authorized downloads. On pending or timeout use collect with that same action_key only within 60 seconds; never click again. Returns local path, size and SHA256, not contents.",
+      "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["link", "native", "collect"]},
+                      "selector": {"type": "string", "minLength": 1, "maxLength": 512},
+                      "action_key": {"type": "string", "minLength": 1, "maxLength": 200}},
+                      "additionalProperties": False}}, secure_browser_download_tool),
     ({"name": "secure_browser_status", "description": "Show Firefox status and v3 window-scope/binding state. Status is observational, nonallocating, and does not prove an action succeeded.", "parameters": {"type": "object", "properties": {}}}, secure_browser_status_tool),
     ({"name": "secure_browser_navigate", "description": "Navigate the bound v3 Firefox window using authoritative dispatcher task scope; workflow_id does not override scope. The owner window is preserved. If native outcome is uncertain, do not replay; status/readback on this transport is not independent confirmation.", "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "workflow_id": {"type": "string"}, "lease_seconds": {"type": "integer"}, "max_wait_seconds": {"type": "number", "minimum": 0, "maximum": 15}}, "required": ["url"]}}, secure_browser_navigate_tool),
     ({"name": "secure_browser_page_snapshot", "description": "Observe bounded visible page content and controls in the v3 bound window. This call may allocate/initialize its binding before observation; lifecycle status/recover are nonallocating. No arbitrary JavaScript or profile/secret access.", "parameters": {"type": "object", "properties": {}}}, secure_browser_page_snapshot_tool),

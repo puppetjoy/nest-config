@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import threading
 import time
 from urllib.parse import urlsplit
@@ -30,6 +31,158 @@ class ControlError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.outcome = outcome
+
+NATIVE_LIMIT = 4 * 1024 * 1024
+# BiDi has no asynchronous initiator field. Supplement (never replace) the
+# isolated trusted-input witness with a short-lived, document-local trace.
+# Never pass the observed download URL, file data or bridge state to the page.
+TRACE = """(node, key) => {
+ const el=node.closest('button,a[href],[role=button],input[type=button],input[type=submit]');
+ if(!el || !window.navigation || key in window)return false;
+ const stop=new AbortController(), options={capture:true,signal:stop.signal};
+ const responses=new WeakSet(), blobs=new WeakSet(), urls=new Set(), undo=[];
+ let event=null, timer=false, destination='', ambiguous=false;
+ const active=()=>!stop.signal.aborted && (timer || !!event?.eventPhase);
+ const wrap=(obj,name,make)=>{
+   const orig=obj[name], replacement=make(orig);
+   obj[name]=replacement;
+   undo.push(()=>{if(obj[name]===replacement)obj[name]=orig});
+   if(obj[name]!==replacement)throw Error();
+ };
+ const later=window.setTimeout.bind(window);
+ const finish=()=>{stop.abort();for(const restore of undo.splice(0))restore()};
+ later(finish,6500);
+ later(()=>{delete window[key]},65000);
+ window.addEventListener('click',e=>{
+   if(e.isTrusted && e.composedPath().includes(el))event=e;
+ },options);
+ navigation.addEventListener('navigate',e=>{
+   if(!e.isTrusted)return;
+   const url=e.destination.url;
+   if(!(active() || urls.has(url)))return;
+   if(destination && destination!==url)ambiguous=true;
+   if(url.length<=16384)destination=url;
+ },options);
+ // Preserve the original promise and body. Track object identity only.
+ const track=(promise,set)=>{promise.then(value=>set.add(value),()=>{});return promise};
+ try {
+   wrap(window,'fetch',orig=>function(...args){
+     const own=active(), result=Reflect.apply(orig,this,args);
+     return own ? track(result,responses) : result;
+   });
+   wrap(Response.prototype,'blob',orig=>function(...args){
+     const result=Reflect.apply(orig,this,args);
+     return responses.has(this) ? track(result,blobs) : result;
+   });
+   wrap(URL,'createObjectURL',orig=>function(...args){
+     const url=Reflect.apply(orig,this,args);
+     if(!stop.signal.aborted && (active() || blobs.has(args[0]))) {
+       if(urls.size>=32)ambiguous=true; else urls.add(url);
+     }
+     return url;
+   });
+   wrap(window,'setTimeout',orig=>function(fn,...args){
+     if(!active() || typeof fn!=='function')return Reflect.apply(orig,this,[fn,...args]);
+     return Reflect.apply(orig,this,[function(...values){
+       timer=true;try{return Reflect.apply(fn,this,values)}finally{timer=false}
+     },...args]);
+   });
+   Object.defineProperty(window,key,{configurable:true,value:()=>{finish();return ambiguous?'':destination}});
+   return true;
+ } catch {finish();return false}
+}"""
+
+
+# An isolated realm witnesses the actual trusted click, not just a successful
+# performActions reply. A document change destroys the witness.
+ARM = """(node, token) => {
+ const el=node.closest('button,a[href],[role=button],input[type=button],input[type=submit]');
+ if(!el || el.matches(':disabled,[aria-disabled=true]') || el.closest('[inert]') ||
+    !el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+ const previous=globalThis.capture;
+ if(previous) previous.stop.abort();
+ const stop=new AbortController(), state={token,stop,click:null,bad:false};
+ globalThis.capture=state;
+ for(const name of ['click','keydown','pointerdown']) window.addEventListener(name,e=>{
+   if(!e.isTrusted)return;
+   if(state.click!==null || name==='keydown' || !e.composedPath().includes(el))state.bad=true;
+   if(name==='click')state.click=Math.floor(performance.timeOrigin+e.timeStamp);
+ },{capture:true,signal:stop.signal});
+ setTimeout(()=>stop.abort(),65000);
+ return true;
+}"""
+WITNESS = """token => {
+ const s=globalThis.capture;
+ return s && s.token===token && !s.bad && s.click!==null ? s.click : -1;
+}"""
+
+
+def interrupted():
+    return ControlError("FIREFOX_DOWNLOAD_INTERRUPTED", "native download interrupted, expired or unbound; no bytes returned; do not re-click", "uncertain")
+
+
+def completed_bytes(filepath):
+    # Only a Firefox completion event supplies this path. Open one direct child
+    # of the fixed downloads directory, never enumerate it or follow symlinks.
+    root = Path.home() / "Downloads"
+    path = Path(filepath)
+    if path.parent != root or path.name.endswith(".part"):
+        raise interrupted()
+    directory = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_uid != os.geteuid():
+            raise interrupted()
+        if before.st_size > NATIVE_LIMIT:
+            raise ControlError("FIREFOX_DOWNLOAD_OVERSIZE", "Firefox file exceeds the 4 MiB collection limit", "uncertain")
+        raw = stream.read(NATIVE_LIMIT + 1)
+        after = os.fstat(fd)
+        if len(raw) != before.st_size or before.st_ctime_ns != after.st_ctime_ns:
+            raise interrupted()
+        return raw
+
+
+class Transfer:
+    def __init__(self, scope, record, observer):
+        self.binding = (scope, record["epoch"], record["window"], record["context"])
+        self.observer = observer
+        self.token = secrets.token_hex(16)
+        self.trace = secrets.token_hex(16)
+        self.destination = None
+        self.armed = time.monotonic()
+        self.expires = self.armed + 60
+        self.started = self.identity = self.error = self.raw = None
+        self.ready = False
+
+    def event(self, method, params):
+        if self.error or self.ready or time.monotonic() >= self.expires or params.get("context") != self.binding[-1]:
+            return
+        try:
+            identity = params.get("download")
+            if not identity:
+                raise interrupted()
+            if method == "browsingContext.downloadWillBegin":
+                if self.identity or urlsplit(params["url"]).scheme not in {"blob", "https", "http"}:
+                    raise ControlError("FIREFOX_DOWNLOAD_AMBIGUOUS", "multiple or unsupported native transfers; no file selected", "uncertain")
+                self.identity, self.started = identity, params["timestamp"]
+                self.destination = hashlib.sha256(params["url"].encode()).digest()
+            elif method == "browsingContext.downloadEnd":
+                if identity != self.identity or params.get("status") != "complete" or self.raw is not None:
+                    raise interrupted()
+                self.raw = completed_bytes(params["filepath"])
+                self.finished = time.monotonic()
+                # Never echo a signed path, query, page-provided name or URL.
+                suffix = Path(params["filepath"]).suffix.lower()
+                self.filename = "download" + (suffix if suffix in {".gz", ".zip", ".json", ".gpx", ".pdf", ".csv", ".txt"} else ".bin")
+        except ControlError as exc:
+            self.error = exc
+        except Exception:
+            self.error = interrupted()
+
 
 # Fixed source only. Selectors and text are JSON arguments, never source.
 ELEMENT = """(selector, inputX, inputY) => {
@@ -119,6 +272,7 @@ class Windows:
         self.lock = threading.RLock()
         self.connect = connect or self._connect
         self.browser = None
+        self.downloads = {}
         self.broken = False
         self.epoch = secrets.token_hex(24)
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {"windows": {}, "actions": {}}
@@ -838,6 +992,7 @@ class Windows:
 
     def cleanup_pending(self):
         with self.operation():
+            self._expire_downloads()
             now = time.time()
             return any(scope != "owner" and r.get("state") not in {"closed", "retired", "recovery_ready"}
                        and r.get("cleanup_failures", 0) < 3 and r.get("cleanup_next_at", 0) <= now
@@ -922,6 +1077,86 @@ class Windows:
         else:
             self._keys(context, character)
 
+    def _expire_downloads(self):
+        self.downloads = {k: t for k, t in self.downloads.items() if t.expires > time.monotonic()}
+
+    def _download_event(self, event):
+        if event.get("method") in {"browsingContext.downloadWillBegin", "browsingContext.downloadEnd"}:
+            for transfer in self.downloads.values():
+                transfer.event(event["method"], event["params"])
+
+    def _witness(self, transfer, element=None):
+        args = [{"type": "string", "value": transfer.token}]
+        if element:
+            args.insert(0, element)
+        reply = self._call("script.callFunction", {"functionDeclaration": ARM if element else WITNESS,
+                           "target": {"context": transfer.binding[-1], "sandbox": "nest-native-download"},
+                           "awaitPromise": False, "arguments": args})
+        return reply.get("result", {}).get("value")
+
+    def _trace(self, transfer, element=None):
+        args = [{"type": "string", "value": transfer.trace}]
+        if element:
+            args.insert(0, element)
+        reply = self._call("script.callFunction", {
+            "functionDeclaration": TRACE if element else "key => window[key]?.()",
+            "target": {"context": transfer.binding[-1]}, "awaitPromise": False, "arguments": args})
+        return reply.get("result", {}).get("value")
+
+    def _arm_download(self, payload, record, element):
+        if len(self.downloads) >= 8 or any(t.binding[-1] == record["context"] and not t.ready for t in self.downloads.values()):
+            raise ControlError("FIREFOX_BUSY", "download observation occupied; collect the existing key or wait for expiry")
+        if self.browser is None:
+            raise interrupted()
+        if not getattr(self.browser, "download_event", None):
+            self._call("session.subscribe", {"events": ["browsingContext.downloadWillBegin", "browsingContext.downloadEnd"]})
+            self.browser.download_event = self._download_event
+        transfer = Transfer(payload["scope"], record, self.browser)
+        if self._witness(transfer, element) is not True:
+            raise ControlError("FIREFOX_DOWNLOAD_UNSUPPORTED", "select a visible enabled button or link; no click sent")
+        if self._trace(transfer, element) is not True:
+            raise ControlError("FIREFOX_DOWNLOAD_UNSUPPORTED", "cannot trace this control; no click sent")
+        return transfer
+
+    def _native_download(self, payload, record):
+        key = payload.get("action_key")
+        if not isinstance(key, str) or not key.strip() or len(key) > 200:
+            raise ControlError("FIREFOX_TARGET_UNAVAILABLE", "native and collect require a stable action_key")
+        self._expire_downloads()
+        if payload["mode"] == "native":
+            if not payload.get("selector"):
+                raise ControlError("FIREFOX_TARGET_UNAVAILABLE", "native requires one visible control selector")
+            self._input("click", payload, record, {}, download=True)
+        elif payload["mode"] != "collect" or set(payload) - {"action_key", "scope", "mode"}:
+            raise ControlError("FIREFOX_DOWNLOAD_UNSUPPORTED", "use link, native with selector, or collect with action_key only")
+        t = self.downloads.get(key)
+        if (not t or t.binding != (payload["scope"], self.epoch, record["window"], record["context"]) or
+                t.observer is not self.browser or self.state["actions"].get(key, {}).get("state") != "delivered"):
+            raise interrupted()
+        if not t.ready:
+            click = self._witness(t)
+            if t.error:
+                raise t.error
+            if (type(click) is not int or click < 0 or time.monotonic() >= t.expires or
+                    (t.identity and (type(t.started) is not int or not click <= t.started <= click + 5000))):
+                t.error = interrupted()
+                raise t.error
+            # Drain the entire start interval, not just the first completion.
+            if not t.identity and time.monotonic() - t.armed >= 6:
+                t.error = ControlError("FIREFOX_DOWNLOAD_UNSUPPORTED", "click delivered but no native download started within 5 seconds; do not re-click", "uncertain")
+                raise t.error
+            if t.raw is None or time.monotonic() - t.armed < 6 or time.monotonic() - t.finished < .5:
+                return {"status": "pending", "message": "collect with the same action_key within 60 seconds; do not click again"}
+            url = self._trace(t)
+            if t.error:
+                raise t.error
+            if not isinstance(url, str) or not url or hashlib.sha256(url.encode()).digest() != t.destination:
+                t.error = ControlError("FIREFOX_DOWNLOAD_AMBIGUOUS", "cannot attribute transfer to click; no file returned; do not re-click", "uncertain")
+                raise t.error
+            t.ready = True
+        return {"status": "ok", "filename": t.filename, "data": base64.b64encode(t.raw).decode(),
+                "size_bytes": len(t.raw), "sha256": hashlib.sha256(t.raw).hexdigest()}
+
     def dispatch(self, command, payload):
         scope = valid_scope(payload.get("scope"))
         with self.lock:
@@ -956,6 +1191,14 @@ class Windows:
             lease = payload.get("lease_seconds")
             if lease is not None:
                 self._lease_seconds(lease)
+            if command == "download" and payload.get("mode", "link") != "link":
+                record = self.state["windows"].get(scope)
+                if not record or record.get("terminal") or record.get("close_reason") or record.get("state") != "open":
+                    raise interrupted()
+                self._resolve(record)
+                if record.get("lease_expires_at", float("inf")) <= time.time():
+                    raise interrupted()
+                return self._native_download(payload, record)
             record = self.acquire(scope)
             context = self._resolve(record)
             if scope != "owner":
@@ -1137,7 +1380,7 @@ class Windows:
         raw = self._evaluate(cid, "({title:document.title,url:location.origin+location.pathname})")
         return observation._safe_result(raw)
 
-    def _input(self, command, payload, record, common):
+    def _input(self, command, payload, record, common, *, download=False):
         operation = payload.get("operation") if command == "selector_action" else command
         key = payload.get("action_key")
         if operation not in {"click", "type"} or not isinstance(key, str) or not 1 <= len(key) <= 200:
@@ -1186,7 +1429,7 @@ class Windows:
         if details.get("protected"):
             raise ValueError("protected field requires owner interaction through the window URL")
         text = payload.get("text", "")
-        mode = payload.get("mode", "insert")
+        mode = "insert" if download else payload.get("mode", "insert")
         if mode not in {"insert", "replace"} or (operation == "type" and (not isinstance(text, str) or not 1 <= len(text) <= 4096 or not details.get("editable"))):
             raise ValueError("bounded public editable text and valid mode required")
         if operation == "type" and any((ord(c) < 32 and c != "\n") or 0xe000 <= ord(c) <= 0xf8ff for c in text):
@@ -1195,6 +1438,18 @@ class Windows:
             raise ValueError("multiline public text requires a multiline editable target")
         focused = CdpSession._bidi_value(self._function(cid, FIELD, [element], preflight=True)) if operation == "type" else {}
         self._resolve(record)
+        if download:
+            transfer = self._arm_download(payload, record, element)
+            # Subscription and witness installation can take time. Recheck the
+            # exact node, visibility, hit point and binding before journaling.
+            again = self._function(cid, ELEMENT, args, preflight=True)
+            repeated = CdpSession._bidi_value(again)
+            if (dict(again.get("value", [])).get("node", {}).get("sharedId") != element["sharedId"] or
+                    repeated.get("protected") or any(repeated.get(k) != details[k] for k in ("x", "y"))):
+                raise ControlError("FIREFOX_TARGET_UNAVAILABLE", "download target changed; no click sent")
+            if self._resolve(record)["context"] != cid:
+                raise interrupted()
+            self.downloads[key] = transfer
         self.state["actions"][key] = {"scope": payload["scope"], "digest": digest, "state": "started"}
         self._save()
         # A click in an already active textarea moves its caret/selection.
@@ -1225,6 +1480,8 @@ class Windows:
         self._resolve(record)
         self.state["actions"][key]["state"] = "delivered" if confirmed else "uncertain"
         self._save()
+        if download:
+            return
         return {**common, "status": "input_readback_confirmed" if confirmed and operation == "type" else "delivered" if confirmed else "delivery_uncertain",
                 "action_key": key, "delivery": {"input_sent": True, "state": "delivered" if confirmed else "uncertain",
                 "dom_value_confirmed": bool(confirmed) if operation == "type" else None, "visible_value_confirmed": None,

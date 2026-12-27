@@ -26,6 +26,7 @@ class CdpSession:
     def __init__(self, *, websocket_url: str | None = None):
         if websocket_url is None and os.environ.get('FIREFOX_CONTROL_PROTOCOL') == 'firefox-windows-v3':
             raise RuntimeError('FIREFOX_RESIDENT_SESSION_REQUIRED: attach the bridge-owned session; session.new is disabled')
+        self.download_event = None
         self.next_id = 0
         self.pending = None
         self.lock = threading.RLock()
@@ -85,6 +86,8 @@ class CdpSession:
                 if on_reply is not None:
                     raise NativeReplyPending(command_id) from None
                 raise
+            if reply.get("type") == "event" and self.download_event is not None:
+                self.download_event(reply)
             if reply.get("id") == command_id:
                 # The resident owner fsyncs creation receipts before returning
                 # to its caller. HTTP disconnects do not cancel this commit.
