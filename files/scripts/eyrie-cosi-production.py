@@ -134,6 +134,12 @@ def supervise():
         netfd = os.open(current, os.O_RDONLY)
         pins.callback(os.close, netfd)
         network = f'/proc/{os.getpid()}/fd/{netfd}'
+        # A stale inspect can already refer to a recycled PID before pidfd_open.
+        # Require the inspected container's own unified cgroup at admission.
+        scope = f'libpod-{generation[0]}.scope'
+        groups = Path(f'/proc/{pid}/cgroup').read_text().splitlines()
+        if not any(line.startswith('0::/') and scope in Path(line[3:]).parts for line in groups):
+            raise RuntimeError('unexpected S3 cgroup')
 
         def check_storage():
             # Poll last so a recycled PID cannot validate even in the same netns.
@@ -149,6 +155,7 @@ def supervise():
                 if STOP.is_set():
                     return
                 procs[role] = start(root, role, network, instance)
+                check_storage()
             while not STOP.wait(10):
                 for role, proc in procs.items():
                     if proc.poll() is not None:
