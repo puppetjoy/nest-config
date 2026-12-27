@@ -189,7 +189,45 @@ plan nest::build::stage1 (
     }
 
     # Make the system consistent with the profile
-    run_command('emerge --deep --newuse --update --verbose --with-bdeps=y @world', $target, 'Install packages')
+    $world = 'emerge --deep --newuse --update --verbose --with-bdeps=y @world'
+    # Temporary memory trial: remove after frozen Zen 5 mobile qualification.
+    if $repo_revisions != undef and $cpu =~ /\Azen5\z/ and $variant =~ /\Amobile\z/ {
+      $trial = @(TRIAL)
+        bash -eC -c '
+          opts=$(portageq envvar MAKEOPTS)
+          if [[ $opts != "-j80 -l33" ]]; then
+            echo "Unexpected Telegram trial MAKEOPTS: $opts" >&2
+            exit 1
+          fi
+          envfile=/etc/portage/env/telegram-trial.conf
+          mapping=/etc/portage/package.env/telegram-trial
+          for path in "$envfile" "$mapping"; do
+            if [[ -e $path || -L $path ]]; then
+              echo "Refusing to overwrite $path" >&2
+              exit 1
+            fi
+          done
+          cleanup() {
+            status=$?
+            rm -f -- "${owned[@]}" || exit 1
+            exit "$status"
+          }
+          owned=()
+          trap cleanup EXIT
+          exec 3> "$envfile"
+          owned+=("$envfile")
+          echo "MAKEOPTS=\"${opts/-j80/-j32}\"" >&3
+          exec 3> "$mapping"
+          owned+=("$mapping")
+          echo "=net-im/telegram-desktop-7.1.2-r1 telegram-trial.conf" >&3
+          exec 3>&-
+          "$@"
+        ' trial
+        |- TRIAL
+      run_command("${trial} ${world}", $target, 'Install packages')
+    } else {
+      run_command($world, $target, 'Install packages')
+    }
     run_command('emerge --depclean', $target, 'Remove unused packages')
 
     # Apply the main configuration
