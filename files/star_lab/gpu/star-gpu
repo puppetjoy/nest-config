@@ -84,13 +84,19 @@ def inputs():
     return raw, [[float(a), float(b)] for a, b in rows]
 
 
-def run(backend, delay, expected):
-    data, pairs = inputs()
+def run(backend, delay, expected, payload=None, reserve=None):
+    data, pairs = payload or inputs()
     expected = expected or ('sm_89' if backend == 'cuda' else 'gfx1151')
-    slot = (JOBS / (backend + '.lock')).open('a')
+    with (JOBS / (backend + '.lock')).open('a') as slot:
+        return submit(slot, backend, delay, expected, data, pairs, reserve)
+
+
+def submit(slot, backend, delay, expected, data, pairs, reserve):
     try:
         fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        if reserve:
+            return None
         raise SystemExit('GPU job already active')
     with (JOBS / 'admission.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -100,7 +106,10 @@ def run(backend, delay, expected):
         job = backend + '-' + secrets.token_hex(16)
         part = JOBS / (job + '.part')
         part.touch(exist_ok=False)
-    print(job, flush=True)
+    if reserve:
+        reserve(job)
+    else:
+        print(job, flush=True)
     args = (remote(f'run {job} {delay} {expected}') if backend == 'cuda'
             else service(job) + [backend, str(delay), expected])
     try:
@@ -109,10 +118,19 @@ def run(backend, delay, expected):
         if not proc.stdout:
             raise SystemExit('job stopped without a result')
         result = json.loads(proc.stdout)
+        if result == {'phase': 'not_started'}:
+            if reserve:
+                part.unlink()
+                return None
+            raise SystemExit('GPU admission refused')
         if result['backend'] != backend or result['arch'] != expected or len(result['squared_residuals']) != len(pairs):
             raise SystemExit('invalid device response')
+        if not all(math.isclose(v, (x-y)*(x-y), rel_tol=1e-12, abs_tol=1e-24)
+                   for v, (x, y) in zip(result['squared_residuals'], pairs)):
+            raise SystemExit('client verification failed')
         part.write_bytes(proc.stdout)
         part.replace(JOBS / (job + '.json'))
+        return job if reserve else None
     finally:
         if part.exists():
             part.write_bytes(b'')
@@ -128,8 +146,12 @@ def main():
         os.execv(args[0], args)
     if sys.argv[1:2] == ['--compute']:
         backend, delay, expected = sys.argv[2:]
-        compute = runpy.run_path(str(Path(__file__).resolve().with_name('kernel.py')))['compute']
-        return compute(backend, inputs, int(delay), expected)
+        kernel = runpy.run_path(str(Path(__file__).resolve().with_name('kernel.py')))
+        try:
+            return kernel['compute'](backend, inputs, int(delay), expected)
+        except kernel['Deferred'] as error:
+            print(error, file=sys.stderr)
+            return print(json.dumps({'phase': 'not_started'}))
     if host != 'owl':
         raise SystemExit('run as unprivileged Owl user')
     os.umask(0o077)

@@ -74,10 +74,14 @@ def compile_hip():
     return code
 
 
+class Deferred(SystemExit):
+    """Only raised before a device launch."""
+
+
 def admit(hip):
     available = int(Path('/proc/meminfo').read_text().split('MemAvailable:')[1].split()[0])
-    if available < 10 * 1024**2:
-        raise SystemExit('insufficient RAM headroom')
+    if available < (10 * 1024 + 512) * 1024:
+        raise Deferred('insufficient RAM headroom')
     if hip:
         # Owl shares the Radeon. Missing or ambiguous telemetry is not a veto.
         try:
@@ -89,7 +93,7 @@ def admit(hip):
     busy = int(subprocess.check_output(['/usr/sbin/nvidia-smi', '-i', '0',
                '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits']))
     if not 0 <= busy < 70:
-        raise SystemExit(f'GPU busy: {busy}%')
+        raise Deferred(f'GPU busy: {busy}%')
     return available, busy
 
 
@@ -104,10 +108,10 @@ def compute(backend, inputs, delay, expected):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise SystemExit('GPU job already active')
+        raise Deferred('GPU job already active')
     _, pairs = inputs()
     time.sleep(delay)
-    admit(hip)
+    initial, _ = admit(hip)
     name = c.create_string_buffer(256)
     dev = c.c_int()
     context = c.c_void_p()
@@ -145,7 +149,7 @@ def compute(backend, inputs, delay, expected):
     free, total = c.c_size_t(), c.c_size_t()
     call('MemGetInfo' if hip else 'MemGetInfo_v2', c.byref(free), c.byref(total))
     if free.value < 2 << 30:
-        raise SystemExit('insufficient device memory')
+        raise Deferred('insufficient device memory')
     module, kernel, stream = c.c_void_p(), c.c_void_p(), c.c_void_p()
     call('ModuleLoadData', c.byref(module), code)
     call('ModuleGetFunction', c.byref(kernel), module, b'residual')
@@ -181,6 +185,7 @@ def compute(backend, inputs, delay, expected):
     if not all(math.isclose(actual, expected, rel_tol=1e-12, abs_tol=1e-24) for actual, expected in zip(x, reference)):
         raise SystemExit('device result mismatch')
     print(json.dumps(dict(device=name.value.decode(), arch=arch, backend=backend, gpu_busy_pct=busy,
+                          initial_kib=initial, tree_peak_bytes=int((group / 'memory.peak').read_text()),
                           available_kib=ram, free_device_bytes=free.value, buffer_bytes=2*size.value,
                           priority=least.value, max_error=max(abs(u-v) for u,v in zip(x, reference)),
                           squared_residuals=list(x)), allow_nan=False))
