@@ -634,7 +634,7 @@ def secure_browser_execute_final_purchase_tool(args: dict[str, Any], **_kw: Any)
 
 
 SCHEMAS: list[tuple[dict[str, Any], Any]] = [
-    ({"name": "secure_browser_download", "description": "Save a private file from the bound Firefox window. Default link: GET one rendered HTTP(S)/blob anchor by CSS selector (1 MiB, normal CORS). Native: click one visible download button/link once, including delayed JS blobs and attachments (4 MiB); requires selector and fresh stable action_key. This is real input: use only for authorized downloads. On pending or timeout use collect with that same action_key only within 60 seconds; never click again. Returns local path, size and SHA256, not contents.",
+    ({"name": "secure_browser_download", "description": "Save a private file from the bound Firefox window. Default link: GET one rendered HTTP(S)/blob anchor by CSS selector (1 MiB, normal CORS). Native: click one visible download button/link once, including click timers, fetch-to-blob and attachments (4 MiB; temporary page tracing, untraceable chains refused); requires selector and fresh stable action_key. This is real input: use only for authorized downloads. On pending or timeout use collect with that same action_key only within 60 seconds; never click again. Returns local path, size and SHA256, not contents.",
       "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["link", "native", "collect"]},
                       "selector": {"type": "string", "minLength": 1, "maxLength": 512},
                       "action_key": {"type": "string", "minLength": 1, "maxLength": 200}},

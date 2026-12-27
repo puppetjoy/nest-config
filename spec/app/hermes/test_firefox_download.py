@@ -41,7 +41,7 @@ def test_download_custody_and_refusals(tmp_path, monkeypatch, mutation):
         assert result['status'] == 'error'
         assert not list(tmp_path.rglob('*.gpx'))
 
-@pytest.mark.parametrize('fault', ['other_window', 'multiple', 'wrong_id', 'partial', 'failed', 'outside', 'symlink', 'oversize', 'stale', 'expired', 'changed', 'early'])
+@pytest.mark.parametrize('fault', ['other_window', 'multiple', 'wrong_id', 'partial', 'failed', 'outside', 'symlink', 'oversize', 'stale', 'expired', 'changed', 'early', 'independent_timer', 'wrong_destination'])
 def test_native_event_custody(tmp_path, monkeypatch, fault):
     from test_firefox_windows import windows as w, A
     monkeypatch.setenv('HOME', str(tmp_path))
@@ -84,6 +84,7 @@ def test_native_event_custody(tmp_path, monkeypatch, fault):
     if fault == 'expired':
         transfer.expires = 0
     engine._witness = lambda t: {'changed': -1, 'early': 130}.get(fault, 100)
+    engine._trace = lambda t: {'independent_timer': '', 'wrong_destination': 'https://example.test/other'}.get(fault, 'blob:https://example.test/uuid')
     def collect():
         return engine._native_download(dict(scope=A, mode='collect', action_key='key'), record)
     if fault == 'other_window':
@@ -95,7 +96,10 @@ def test_native_event_custody(tmp_path, monkeypatch, fault):
     else:
         with pytest.raises(w.ControlError) as exc:
             collect()
-        assert exc.value.code == {'multiple': 'FIREFOX_DOWNLOAD_AMBIGUOUS', 'oversize': 'FIREFOX_DOWNLOAD_OVERSIZE'}.get(fault, 'FIREFOX_DOWNLOAD_INTERRUPTED')
+        if fault in {'multiple', 'independent_timer', 'wrong_destination'}:
+            assert exc.value.code == 'FIREFOX_DOWNLOAD_AMBIGUOUS'
+        else:
+            assert exc.value.code == ('FIREFOX_DOWNLOAD_OVERSIZE' if fault == 'oversize' else 'FIREFOX_DOWNLOAD_INTERRUPTED')
 
 
 def test_native_adapter_collect_never_clicks(tmp_path, monkeypatch):

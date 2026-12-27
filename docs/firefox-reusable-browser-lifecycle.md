@@ -80,11 +80,15 @@ The bridge observes Firefox BiDi before input. A trusted click on the exact
 control in an isolated script realm, a single start in that context within
 five seconds, and matching download ID and completed path are required.
 Multiple starts, other trusted input during observation, missing witnesses,
-expired bindings and observer replacement fail closed. Firefox does not
-provide a JS initiator chain: a page independently scheduling a single
-same-context download during the click interval is indistinguishable from
-its handler. Use only a trusted, quiescent export page, not background
-export queues. Popups, frames, save dialogs and redirected documents are
+expired bindings and observer replacement fail closed. Timing alone never selects a file.
+A temporary page trace must also see the exact Navigation API destination
+from the click, a timer it scheduled, or an object URL created from its
+fetch response blob. It wraps fetch, Response.blob, URL.createObjectURL
+and setTimeout for 6.5 seconds in this document only, tracking identities
+without reading response bodies. An unrelated timer is insufficient.
+This is supplemental attribution on a trusted export page, not a defense
+against a page deliberately substituting its own file. Other async chains,
+cached API references and background export queues may be refused. Popups, frames, save dialogs and redirected documents are
 not supported. A completion must be a regular file directly in Firefox's
 standard Downloads location. The bridge never enumerates or deletes it.
 

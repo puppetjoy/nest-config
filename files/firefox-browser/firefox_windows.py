@@ -33,8 +33,68 @@ class ControlError(RuntimeError):
         self.outcome = outcome
 
 NATIVE_LIMIT = 4 * 1024 * 1024
+# BiDi has no asynchronous initiator field. Supplement (never replace) the
+# isolated trusted-input witness with a short-lived, document-local trace.
+# Never pass the observed download URL, file data or bridge state to the page.
+TRACE = """(node, key) => {
+ const el=node.closest('button,a[href],[role=button],input[type=button],input[type=submit]');
+ if(!el || !window.navigation || key in window)return false;
+ const stop=new AbortController(), options={capture:true,signal:stop.signal};
+ const responses=new WeakSet(), blobs=new WeakSet(), urls=new Set(), undo=[];
+ let event=null, timer=false, destination='', ambiguous=false;
+ const active=()=>!stop.signal.aborted && (timer || !!event?.eventPhase);
+ const wrap=(obj,name,make)=>{
+   const orig=obj[name], replacement=make(orig);
+   obj[name]=replacement;
+   undo.push(()=>{if(obj[name]===replacement)obj[name]=orig});
+   if(obj[name]!==replacement)throw Error();
+ };
+ const later=window.setTimeout.bind(window);
+ const finish=()=>{stop.abort();for(const restore of undo.splice(0))restore()};
+ later(finish,6500);
+ later(()=>{delete window[key]},65000);
+ window.addEventListener('click',e=>{
+   if(e.isTrusted && e.composedPath().includes(el))event=e;
+ },options);
+ navigation.addEventListener('navigate',e=>{
+   if(!e.isTrusted)return;
+   const url=e.destination.url;
+   if(!(active() || urls.has(url)))return;
+   if(destination && destination!==url)ambiguous=true;
+   if(url.length<=16384)destination=url;
+ },options);
+ // Preserve the original promise and body. Track object identity only.
+ const track=(promise,set)=>{promise.then(value=>set.add(value),()=>{});return promise};
+ try {
+   wrap(window,'fetch',orig=>function(...args){
+     const own=active(), result=Reflect.apply(orig,this,args);
+     return own ? track(result,responses) : result;
+   });
+   wrap(Response.prototype,'blob',orig=>function(...args){
+     const result=Reflect.apply(orig,this,args);
+     return responses.has(this) ? track(result,blobs) : result;
+   });
+   wrap(URL,'createObjectURL',orig=>function(...args){
+     const url=Reflect.apply(orig,this,args);
+     if(!stop.signal.aborted && (active() || blobs.has(args[0]))) {
+       if(urls.size>=32)ambiguous=true; else urls.add(url);
+     }
+     return url;
+   });
+   wrap(window,'setTimeout',orig=>function(fn,...args){
+     if(!active() || typeof fn!=='function')return Reflect.apply(orig,this,[fn,...args]);
+     return Reflect.apply(orig,this,[function(...values){
+       timer=true;try{return Reflect.apply(fn,this,values)}finally{timer=false}
+     },...args]);
+   });
+   Object.defineProperty(window,key,{configurable:true,value:()=>{finish();return ambiguous?'':destination}});
+   return true;
+ } catch {finish();return false}
+}"""
+
+
 # An isolated realm witnesses the actual trusted click, not just a successful
-# performActions reply. A document change destroys the witness. No page hooks.
+# performActions reply. A document change destroys the witness.
 ARM = """(node, token) => {
  const el=node.closest('button,a[href],[role=button],input[type=button],input[type=submit]');
  if(!el || el.matches(':disabled,[aria-disabled=true]') || el.closest('[inert]') ||
@@ -91,6 +151,8 @@ class Transfer:
         self.binding = (scope, record["epoch"], record["window"], record["context"])
         self.observer = observer
         self.token = secrets.token_hex(16)
+        self.trace = secrets.token_hex(16)
+        self.destination = None
         self.armed = time.monotonic()
         self.expires = self.armed + 60
         self.started = self.identity = self.error = self.raw = None
@@ -107,6 +169,7 @@ class Transfer:
                 if self.identity or urlsplit(params["url"]).scheme not in {"blob", "https", "http"}:
                     raise ControlError("FIREFOX_DOWNLOAD_AMBIGUOUS", "multiple or unsupported native transfers; no file selected", "uncertain")
                 self.identity, self.started = identity, params["timestamp"]
+                self.destination = hashlib.sha256(params["url"].encode()).digest()
             elif method == "browsingContext.downloadEnd":
                 if identity != self.identity or params.get("status") != "complete" or self.raw is not None:
                     raise interrupted()
@@ -1031,6 +1094,15 @@ class Windows:
                            "awaitPromise": False, "arguments": args})
         return reply.get("result", {}).get("value")
 
+    def _trace(self, transfer, element=None):
+        args = [{"type": "string", "value": transfer.trace}]
+        if element:
+            args.insert(0, element)
+        reply = self._call("script.callFunction", {
+            "functionDeclaration": TRACE if element else "key => window[key]?.()",
+            "target": {"context": transfer.binding[-1]}, "awaitPromise": False, "arguments": args})
+        return reply.get("result", {}).get("value")
+
     def _arm_download(self, payload, record, element):
         if len(self.downloads) >= 8 or any(t.binding[-1] == record["context"] and not t.ready for t in self.downloads.values()):
             raise ControlError("FIREFOX_BUSY", "download observation occupied; collect the existing key or wait for expiry")
@@ -1042,6 +1114,8 @@ class Windows:
         transfer = Transfer(payload["scope"], record, self.browser)
         if self._witness(transfer, element) is not True:
             raise ControlError("FIREFOX_DOWNLOAD_UNSUPPORTED", "select a visible enabled button or link; no click sent")
+        if self._trace(transfer, element) is not True:
+            raise ControlError("FIREFOX_DOWNLOAD_UNSUPPORTED", "cannot trace this control; no click sent")
         return transfer
 
     def _native_download(self, payload, record):
@@ -1073,6 +1147,12 @@ class Windows:
                 raise t.error
             if t.raw is None or time.monotonic() - t.armed < 6 or time.monotonic() - t.finished < .5:
                 return {"status": "pending", "message": "collect with the same action_key within 60 seconds; do not click again"}
+            url = self._trace(t)
+            if t.error:
+                raise t.error
+            if not isinstance(url, str) or not url or hashlib.sha256(url.encode()).digest() != t.destination:
+                t.error = ControlError("FIREFOX_DOWNLOAD_AMBIGUOUS", "cannot attribute transfer to click; no file returned; do not re-click", "uncertain")
+                raise t.error
             t.ready = True
         return {"status": "ok", "filename": t.filename, "data": base64.b64encode(t.raw).decode(),
                 "size_bytes": len(t.raw), "sha256": hashlib.sha256(t.raw).hexdigest()}
