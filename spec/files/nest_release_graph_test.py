@@ -3,6 +3,7 @@
 
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -612,6 +613,71 @@ class GraphTest(unittest.TestCase):
         receipt = G['accept_graph'](env, self.api)
         self.assertEqual(len(receipt['rebuilt']['manifest']['candidate']['outputs']), 2)
 
+    def test_ci_acceptance_reports_only_fixed_checks_and_preserves_receipt(self):
+        env = dict(self.completed(), CI_COMMIT_BRANCH='main', CI_COMMIT_REF_NAME='main')
+        job = dict(self.api.pipeline_jobs[650][-1], ref='main', tag=False, pipeline=self.api.pipelines[650])
+        private = 'PRIVATE\nphase=forged ' * 500
+        directory = self.f.checkout / 'release-graph-acceptance'
+        original = self.api.get
+
+        def invoke(change=None, final=False):
+            inventories = leaves = 0
+
+            def get(path):
+                nonlocal inventories, leaves
+                if path == 'job':
+                    return R['canonical'](job)
+                if '/pipelines/600/bridges?' in path:
+                    inventories += 1
+                    if change and inventories == (2 if final else 1):
+                        rows = copy.deepcopy(self.api.bridges[600])
+                        change(rows)
+                        return R['canonical'](rows)
+                if path.endswith('/artifacts') and '/jobs/101/' in path:
+                    leaves += 1
+                return original(path)
+
+            with patch.dict(os.environ, env, clear=True), patch.object(sys, 'argv', ['graph', '--ci', '--accept']), \
+                    patch.dict(G['main'].__globals__, GitLab=lambda: self.api), patch.object(self.api, 'get', get), \
+                    patch.object(sys, 'stderr', io.StringIO()) as err, patch.object(sys, 'stdout', io.StringIO()) as out:
+                status = G['main']()
+            return status, inventories, leaves, err.getvalue(), out.getvalue()
+
+        def fail_read(rows):
+            raise ValueError(private)
+
+        cases = [
+            ('inventory', fail_read),
+            ('inventory', lambda rows: rows[0].update(retried=True)),
+            ('bridge_count', lambda rows: rows.clear()),
+            ('bridge_count', lambda rows: rows.append(dict(rows[0], id=611))),
+            ('bridge_status', lambda rows: rows[0].update(status=private)),
+            ('bridge_requiredness', lambda rows: rows[0].update(allow_failure=True)),
+            ('bridge_requiredness', lambda rows: rows[0].pop('allow_failure')),
+            ('bridge_identity', lambda rows: rows[0]['downstream_pipeline'].update(sha=private)),
+            ('graph_child', lambda rows: rows[0]['pipeline'].update(ref=private)),
+        ]
+        for phase in ('compiler', 'revalidation'):
+            final = phase == 'revalidation'
+            for reason, change in cases:
+                with self.subTest(phase=phase, reason=reason):
+                    status, reads, leaves, err, out = invoke(change, final)
+                    self.assertEqual((status, reads, leaves > 0, out), (1, 2 if final else 1, final, ''))
+                    self.assertFalse(directory.exists())
+                    self.assertEqual(json.loads(err), dict(schema=1, kind='nest_release_graph_acceptance_failure',
+                                                           phase=phase, reason=reason))
+        with patch.dict(self.leaf, expectations_digest=private):
+            status, reads, leaves, err, out = invoke()
+            self.assertEqual((status, reads, leaves > 0, out), (1, 1, True, ''))
+            self.assertFalse(directory.exists())
+            self.assertEqual(json.loads(err), dict(schema=1, kind='nest_release_graph_acceptance_failure',
+                                                   phase='downstream', reason='result'))
+        status, reads, leaves, err, _ = invoke()
+        self.assertEqual((status, reads, leaves > 0, err), (0, 2, True, ''))
+        receipt = R['load'](directory / 'receipt.json')
+        self.assertFalse(receipt['promotion_authorized'])
+        self.assertEqual(receipt['rebuilt']['manifest']['candidate']['outputs'][1], self.leaf['output'])
+
     def test_real_acceptance_cli_requires_the_bound_native_writer(self):
         env = self.completed()
         replies = {}
@@ -620,7 +686,7 @@ class GraphTest(unittest.TestCase):
             result = original(path)
             replies[path] = result
             return result
-        with patch.object(self.api, 'get', get): G['accept_graph'](env, self.api)
+        with patch.object(self.api, 'get', get): expected = G['accept_graph'](env, self.api)
         import shutil
         directory = self.f.checkout / 'release-graph-acceptance'
         shutil.rmtree(directory)
@@ -636,6 +702,7 @@ class GraphTest(unittest.TestCase):
             if expected_exit:
                 self.assertFalse(directory.exists())
             else:
+                self.assertEqual((directory / 'receipt.json').read_bytes(), R['canonical'](expected))
                 self.assertEqual(R['load'](directory / 'receipt.json')['acceptance_job'], 699)
 
     def test_self_consistent_leaf_cannot_change_projection_policy_sources_or_dependency_bases(self):
