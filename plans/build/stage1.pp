@@ -188,6 +188,11 @@ plan nest::build::stage1 (
       }
     }
 
+    # Temporary single-trial ordering: leave WebKitGTK slot 6 to @world.
+    if $repo_revisions != undef and $cpu == 'zen5' and $variant == 'mobile' {
+      run_command('emerge --oneshot --usepkg --verbose --exclude=net-libs/webkit-gtk:6 =net-libs/webkit-gtk-2.54.3-r410', $target, 'Install WebKitGTK slot 4.1 before world')
+    }
+
     # Make the system consistent with the profile
     run_command('emerge --deep --newuse --update --verbose --with-bdeps=y @world', $target, 'Install packages')
     run_command('emerge --depclean', $target, 'Remove unused packages')
