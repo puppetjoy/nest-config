@@ -1374,6 +1374,33 @@ resources:
                 name: '%{nest::kubernetes::service}-internal-web'
                 port:
                   number: 8003
+  routing_reviews_ingress:
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: '%{nest::kubernetes::service}-routing-reviews'
+      namespace: '%{nest::kubernetes::namespace}'
+      annotations:
+        ingress.kubernetes.io/force-ssl-redirect: 'true'
+        # Allow Route Watch to return after its 45s processing budget.
+        projectcontour.io/response-timeout: 60s
+    spec:
+      ingressClassName: '%{lookup(''ingress_class'')}'
+      tls:
+      - hosts:
+        - '%{lookup(''fqdn'')}'
+        secretName: '%{nest::kubernetes::service}-tls'
+      rules:
+      - host: '%{lookup(''fqdn'')}'
+        http:
+          paths:
+          - path: /admin/routing/reviews
+            pathType: Prefix
+            backend:
+              service:
+                name: '%{nest::kubernetes::service}-internal-web'
+                port:
+                  number: 8003
   policy:
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
