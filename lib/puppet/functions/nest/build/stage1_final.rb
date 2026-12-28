@@ -47,7 +47,7 @@ Puppet::Functions.create_function(:'nest::build::stage1_final') do
 
   def location(resource)
     type = resource['resource_type']
-    type = 'Other' unless %w[File Package Service Exec User Group Notify Mount File_line Augeas Vcsrepo Cron Symlink].include?(type)
+    type = 'Other' unless ['File', 'Package', 'Service', 'Exec', 'User', 'Group', 'Notify', 'Mount', 'File_line', 'Augeas', 'Vcsrepo', 'Cron', 'Symlink'].include?(type)
     line = resource['line']
     path = resource['file'].to_s[%r{(?:\A|/)(manifests/(?:[a-z0-9_]+/)*[a-z0-9_]+\.pp)\z}, 1]
     return type unless path && path.size <= 120 && line.is_a?(Integer) && line.between?(1, 999_999)
