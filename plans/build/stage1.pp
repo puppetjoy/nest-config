@@ -155,6 +155,10 @@ plan nest::build::stage1 (
       run_command('eix-sync -aq', $target, 'Sync Portage repos')
     }
     run_command("eselect profile set nest:${cpu}/${variant}", $target, 'Set profile')
+    if $repo_revisions != undef {
+      # Frozen builds skip eix-sync, so the inherited index may describe older repositories.
+      run_command('eix-update -q', $target, 'Rebuild the eix index from frozen repositories')
+    }
 
     # Set up the build environment
     $target.apply_prep
