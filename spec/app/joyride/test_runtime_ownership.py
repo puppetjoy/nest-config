@@ -98,29 +98,34 @@ class RuntimeOwnership(unittest.TestCase):
         self.assertIn('$production_smtp_password.unwrap', production_branch)
         self.assertNotIn('$test_smtp_password', production_branch)
 
-    def test_routing_propose_response_window_is_exact_and_private(self):
+    def test_routing_response_windows_are_scoped_and_private(self):
         data = yaml.safe_load((ROOT / 'data/kubernetes/app/joyride/test.yaml').read_text())
         resources = data['resources']
         ordinary = resources['ingress']
-        propose = resources['routing_propose_ingress']
         timeout = 'projectcontour.io/response-timeout'
-        self.assertNotIn(timeout, ordinary['metadata']['annotations'])
-        self.assertEqual(propose['metadata']['annotations'], {
-            'ingress.kubernetes.io/force-ssl-redirect': 'true', timeout: '45s',
-        })
-        self.assertEqual(propose['spec']['ingressClassName'], ordinary['spec']['ingressClassName'])
-        self.assertEqual(propose['spec']['tls'], ordinary['spec']['tls'])
-        self.assertEqual(propose['spec']['rules'], [{
-            'host': ordinary['spec']['rules'][0]['host'],
-            'http': {'paths': [{
-                'path': '/admin/routing/propose', 'pathType': 'Exact',
-                'backend': {'service': {
-                    'name': '%{nest::kubernetes::service}-internal-web', 'port': {'number': 8003},
-                }},
-            }]},
-        }])
+        windows = {
+            'routing_propose_ingress': ('/admin/routing/propose', 'Exact', '45s'),
+            'routing_reviews_ingress': ('/admin/routing/reviews', 'Prefix', '60s'),
+        }
+        for name, (path, path_type, duration) in windows.items():
+            ingress = resources[name]
+            self.assertEqual(ingress['kind'], 'Ingress')
+            self.assertEqual(ingress['metadata']['annotations'], {
+                'ingress.kubernetes.io/force-ssl-redirect': 'true', timeout: duration,
+            })
+            self.assertEqual(ingress['spec']['ingressClassName'], ordinary['spec']['ingressClassName'])
+            self.assertEqual(ingress['spec']['tls'], ordinary['spec']['tls'])
+            self.assertEqual(ingress['spec']['rules'], [{
+                'host': ordinary['spec']['rules'][0]['host'],
+                'http': {'paths': [{
+                    'path': path, 'pathType': path_type,
+                    'backend': {'service': {
+                        'name': '%{nest::kubernetes::service}-internal-web', 'port': {'number': 8003},
+                    }},
+                }]},
+            }])
         for name, resource in resources.items():
-            if resource.get('kind') == 'Ingress' and name != 'routing_propose_ingress':
+            if resource.get('kind') == 'Ingress' and name not in windows:
                 self.assertNotIn(timeout, resource['metadata'].get('annotations', {}))
         containers = resources['app']['spec']['template']['spec']['containers']
         for container in containers:
