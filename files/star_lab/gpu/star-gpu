@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Owl client for synthetic squared residuals."""
+"""Owl client for synthetic residuals and reviewed sheet solvers."""
 import argparse
 import fcntl
 import json
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+SOLVER = runpy.run_path(str(Path(__file__).resolve().with_name('solver.py')))
 ROOT = Path.home() / '.local/share/star-pattern-lab'
 JOBS = ROOT / 'gpu'
 ID = r'(hip|cuda)-[0-9a-f]{32}'
@@ -54,6 +55,9 @@ def service(job):
 def dispatch(request):
     # Never interpret SSH_ORIGINAL_COMMAND as shell syntax or accept a unit/path.
     job = r'(cuda-[0-9a-f]{32})'
+    match = re.fullmatch(r'solve ' + job + r' ([0-9]|10) (sm_89|gfx1151) (sheet1|sheet2)', request)
+    if match:
+        return service(match[1]) + ['cuda', match[2], match[3], match[4]]
     match = re.fullmatch(r'run ' + job + r' ([0-9]|10) (sm_89|gfx1151)', request)
     if match:
         return service(match[1]) + ['cuda', match[2], match[3]]
@@ -70,10 +74,12 @@ def prune():
             path.unlink(missing_ok=True)
 
 
-def inputs():
+def inputs(revision=None):
     raw = sys.stdin.buffer.read(1048577)
     if len(raw) > 1048576:
         raise SystemExit('input exceeds 1 MiB')
+    if revision:
+        return raw, SOLVER['decode'](raw, revision)
     rows = json.loads(raw)
     if not isinstance(rows, list) or not 1 <= len(rows) <= 65536:
         raise SystemExit('expected 1 to 65536 pairs')
@@ -84,14 +90,16 @@ def inputs():
     return raw, [[float(a), float(b)] for a, b in rows]
 
 
-def run(backend, delay, expected, payload=None, reserve=None):
-    data, pairs = payload or inputs()
+def run(backend, delay, expected, payload=None, reserve=None, revision=None):
+    started = time.monotonic()
+    cpu = SOLVER['cpu']()
+    data, pairs = payload or inputs(revision)
     expected = expected or ('sm_89' if backend == 'cuda' else 'gfx1151')
     with (JOBS / (backend + '.lock')).open('a') as slot:
-        return submit(slot, backend, delay, expected, data, pairs, reserve)
+        return submit(slot, backend, delay, expected, data, pairs, reserve, revision, started, cpu)
 
 
-def submit(slot, backend, delay, expected, data, pairs, reserve):
+def submit(slot, backend, delay, expected, data, pairs, reserve, revision, started, cpu):
     try:
         fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -112,6 +120,8 @@ def submit(slot, backend, delay, expected, data, pairs, reserve):
         print(job, flush=True)
     args = (remote(f'run {job} {delay} {expected}') if backend == 'cuda'
             else service(job) + [backend, str(delay), expected])
+    if revision:
+        args = (remote(f'solve {job} {delay} {expected} {revision}') if backend == 'cuda' else args + [revision])
     try:
         proc = subprocess.run(args, input=data, stdout=subprocess.PIPE,
                               timeout=65, check=True)
@@ -123,12 +133,17 @@ def submit(slot, backend, delay, expected, data, pairs, reserve):
                 part.unlink()
                 return None
             raise SystemExit('GPU admission refused')
-        if result['backend'] != backend or result['arch'] != expected or len(result['squared_residuals']) != len(pairs):
+        if result['backend'] != backend or result['arch'] != expected:
             raise SystemExit('invalid device response')
-        if not all(math.isclose(v, (x-y)*(x-y), rel_tol=1e-12, abs_tol=1e-24)
+        if revision:
+            SOLVER['verify'](pairs, revision, result)
+            result.update(client_tree_cpu_s=SOLVER['cpu']()-cpu, submit_to_verified_s=time.monotonic()-started)
+            part.write_text(json.dumps(result, allow_nan=False)+'\n')
+        elif len(result['squared_residuals']) != len(pairs) or not all(math.isclose(v, (x-y)*(x-y), rel_tol=1e-12, abs_tol=1e-24)
                    for v, (x, y) in zip(result['squared_residuals'], pairs)):
             raise SystemExit('client verification failed')
-        part.write_bytes(proc.stdout)
+        else:
+            part.write_bytes(proc.stdout)
         part.replace(JOBS / (job + '.json'))
         return job if reserve else None
     finally:
@@ -145,10 +160,11 @@ def main():
         args = dispatch(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
         os.execv(args[0], args)
     if sys.argv[1:2] == ['--compute']:
-        backend, delay, expected = sys.argv[2:]
+        backend, delay, expected, *extra = sys.argv[2:]
+        revision = extra[0] if extra else None
         kernel = runpy.run_path(str(Path(__file__).resolve().with_name('kernel.py')))
         try:
-            return kernel['compute'](backend, inputs, int(delay), expected)
+            return kernel['compute'](backend, lambda: inputs(revision), int(delay), expected, revision)
         except kernel['Deferred'] as error:
             print(error, file=sys.stderr)
             return print(json.dumps({'phase': 'not_started'}))
@@ -160,6 +176,7 @@ def main():
     start = sub.add_parser('run', help='read JSON [[x,y],...] on stdin; print ID, wait for completion')
     start.add_argument('--backend', choices=['hip', 'cuda'], default='hip')
     start.add_argument('--expect-arch', choices=['gfx1151', 'sm_89'], help='require this exact device architecture')
+    start.add_argument('--solver', choices=SOLVER['REVISIONS'])
     start.add_argument('--delay', type=int, choices=range(11), default=0, help='seconds before admission')
     sub.add_parser('prune')
     for action in ('status', 'cancel', 'get', 'remove'):
@@ -168,7 +185,7 @@ def main():
     private(ROOT)
     private(JOBS)
     if opts.action == 'run':
-        return run(opts.backend, opts.delay, opts.expect_arch)
+        return run(opts.backend, opts.delay, opts.expect_arch, revision=opts.solver)
     if opts.action == 'prune':
         return prune()
     job = opts.job
@@ -200,5 +217,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
