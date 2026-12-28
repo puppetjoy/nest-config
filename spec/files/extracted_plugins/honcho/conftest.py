@@ -24,7 +24,7 @@ assert Path(package.__file__).resolve() == plugins / 'honcho/__init__.py'
 # A stable test-only name replaces the old bundled import and patch targets. Every module
 # comes from the package selected by real discovery; production needs no compatibility alias.
 sys.modules['nest_honcho'] = package
-for name in ('client', 'client_cache', 'config_schema', 'session', 'session_context', 'session_peers', 'session_auth',
+for name in ('client', 'client_cache', 'session', 'session_context', 'session_peers', 'session_auth',
              'session_migration', 'recall_sync', 'dialectic', 'cli', 'evaluation', 'identity_audit'):
     sys.modules['nest_honcho.' + name] = importlib.import_module(package.__name__ + '.' + name)
 
