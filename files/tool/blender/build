@@ -13,7 +13,7 @@ case $mode in
 esac
 awk -v floor="$floor" '$1 == "MemAvailable:" { exit !($2 >= floor) }' /proc/meminfo || { echo 'Insufficient available memory' >&2; exit 75; }
 base=registry.gitlab.joyfullee.me/nest/stage1/server:latest
-name=star-blender-$(sha256sum compile package.use build | sha256sum | cut -c1-16)-$mode
+name=blender-headless-$(sha256sum compile package.use build | sha256sum | cut -c1-16)-$mode
 if podman container exists "$name"; then
   podman start -a "$name"
 else
@@ -24,6 +24,6 @@ else
 fi
 [[ $(podman inspect --format '{{.State.ExitCode}}' "$name") == 0 ]]
 if [[ $mode == build ]]; then
-  podman commit "$name" "${BLENDER_IMAGE:-localhost/star-blender:4.5}"
+  podman commit "$name" "${BLENDER_IMAGE:-localhost/blender-headless:4.5}"
 fi
 podman rm "$name"
