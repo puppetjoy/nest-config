@@ -15,7 +15,7 @@ class nest::host::kestrel::eyrie_s3_production {
     group  => 'root',
     mode   => '0700',
     source => 'puppet:///modules/nest/scripts/eyrie-s3-production-mount',
-    tag    => 'eyrie_object_runtime_production',
+    tag    => ['eyrie_object_runtime_production', 'eyrie_quota_guards'],
   }
 
   file { '/usr/local/sbin/eyrie-s3-production.py':

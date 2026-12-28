@@ -8,6 +8,7 @@ class nest::host::kestrel::eyrie_storage {
     group  => 'root',
     mode   => '0755',
     source => 'puppet:///modules/nest/scripts/eyrie-storage',
+    tag    => 'eyrie_quota_guards',
   }
 
   file { '/usr/local/sbin/eyrie-allocate':
@@ -16,6 +17,7 @@ class nest::host::kestrel::eyrie_storage {
     group  => 'root',
     mode   => '0700',
     source => 'puppet:///modules/nest/scripts/eyrie-allocate',
+    tag    => 'eyrie_quota_guards',
   }
 
   ['eyrie-nfs', 'eyrie-nfs-fence'].each |String $program| {
