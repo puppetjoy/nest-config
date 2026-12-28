@@ -57,6 +57,7 @@ describe 'nest::app::hermes' do
               'soul_content' => 'test soul',
               'gitlab_enabled' => true,
               'gitlab_token' => 'fixture-token',
+              'ssh_auth_sock' => '/run/user/1000/ssh-agent.socket',
               'terminal' => { 'backend' => 'local', 'env_passthrough' => ['EXAMPLE_TOOLCHAIN'] },
             },
           },
@@ -180,6 +181,12 @@ describe 'nest::app::hermes' do
         expect(catalogue.resource('Exec', 'install_hermes_agent_browser')).to be_nil
         expect(catalogue.resource('Nest::Lib::Package', 'www-client/google-chrome')[:ensure]).to eq('absent')
       end
+      it 'renders the configured SSH agent once in the private worker environment' do
+        env = catalogue.resource('File', '/home/joy/.hermes/profiles/talon/systemd.env')
+        expect(env[:mode]).to eq('0600')
+        expect(env[:content].lines.map(&:strip).grep(%r{^SSH_AUTH_SOCK=})).to eq(['SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket'])
+      end
+
       it 'carries external ownership from managed entry points to engineering terminal children' do
         policy = ['HERMES_INSTALL_ROOT=/opt/hermes-agent/src', 'UV_PYTHON_DOWNLOADS=never', 'UV_PYTHON_PREFERENCE=only-system']
         env = catalogue.resource('File', '/home/joy/.hermes/profiles/talon/systemd.env')[:content]
