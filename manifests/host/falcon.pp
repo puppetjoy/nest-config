@@ -3,6 +3,13 @@ class nest::host::falcon {
 
   include nest::lib::toolchains
 
+  nest::lib::package { 'dev-util/nvidia-cuda-toolkit':
+    binpkg   => false,
+    unstable => true,
+    use      => ['debugger', 'profiler', 'sanitizer'],
+    tag      => 'cuda_development',
+  }
+
   # A boolean applies to every NVIDIA output without replacing the monitor layout.
   file { '/etc/X11/xorg.conf.d/20-falcon-nvidia-composition.conf':
     ensure  => file,
