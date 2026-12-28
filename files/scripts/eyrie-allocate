@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 ROOT = 'roost/eyrie'
-LIMIT = 4 << 40
+PARENT_QUOTAS = (4 << 40, 8 << 40)  # Temporary until production growth is verified.
 HEADROOM = 64 << 30
 PARENTS = {f'{ROOT}/{env}/{kind}' for env in ('test', 'production') for kind in ('block', 'files', 'objects')}
 CONTAINERS = PARENTS | {ROOT, ROOT + '/test', ROOT + '/production'}
@@ -81,7 +81,7 @@ def inventory():
         else:
             require(row['type'] == 'filesystem' and values[10:14] == ['-', '0', '0', '0'] and values[18:23] == ['off'] * 5, 'unexpected layout')
         if name in CONTAINERS:
-            require(not volume and values[6:10] == ['-', 'off', 'none', 'no'] and int(row['quota']) == (LIMIT if name == ROOT else 0), 'container drift')
+            require(not volume and values[6:10] == ['-', 'off', 'none', 'no'] and int(row['quota']) in (PARENT_QUOTAS if name == ROOT else (0,)), 'container drift')
         else:
             parent, leaf = name.rsplit('/', 1)
             require(parent in PARENTS and re.fullmatch('pvc-' + UID, leaf) and leaf not in claims, 'invalid or duplicate claim')
@@ -95,7 +95,7 @@ def inventory():
             claims.add(leaf)
         rows[name] = row
     require(CONTAINERS <= rows.keys() and rows[ROOT]['guid'] == '4257408400822016031', 'wrong storage root')
-    return rows, committed
+    return rows, committed, int(rows[ROOT]['quota'])
 
 
 def ext4(name, uid, guid, size, fresh):
@@ -172,7 +172,7 @@ def main(args):
     op, env, kind, uid, size, *guid = args
     require((op == 'create' and not guid) or (op in ('grow', 'verify') and len(guid) == 1), 'invalid operation or GUID')
     require(env in ('test', 'production') and kind in ('files', 'block', 'objects', 'zvol', 'ext4') and re.fullmatch(UID, uid), 'invalid claim')
-    require(re.fullmatch('[1-9][0-9]{0,12}', size) and (16 << 20) <= int(size) <= LIMIT and not int(size) % (1 << 20), 'invalid quota')
+    require(re.fullmatch('[1-9][0-9]{0,12}', size) and (16 << 20) <= int(size) and not int(size) % (1 << 20), 'invalid quota')
     leaf = 'pvc-' + uid
     volume = kind in ('zvol', 'ext4')
     require(kind != 'ext4' or op != 'grow', 'ext4 resize unsupported')
@@ -181,7 +181,8 @@ def main(args):
     name = f'{ROOT}/{env}/{parent}/{leaf}'
     with open('/run/eyrie-storage.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        rows, committed = inventory()
+        rows, committed, limit = inventory()
+        require(int(size) <= limit, 'invalid quota')
         old = rows.get(name)
         if old:
             require((old['type'] == 'volume') == volume, 'storage type conflict')
@@ -197,7 +198,7 @@ def main(args):
             if volume:
                 expected = reservation(name, size)
                 delta = max(delta, expected - (int(old['refreservation']) if old else 0))
-            require(committed + delta <= LIMIT - HEADROOM and int(rows[ROOT]['available']) >= delta + HEADROOM, 'insufficient capacity')
+            require(committed + delta <= limit - HEADROOM and int(rows[ROOT]['available']) >= delta + HEADROOM, 'insufficient capacity')
             if old:
                 if volume:
                     # Never resize a published or orphaned writer's device.
@@ -224,11 +225,11 @@ def main(args):
                 run('zfs', 'create', '-o', 'org.eyrie:claim=' + leaf, *options, *volume_args(name, size))
             else:
                 run('zfs', 'create', '-o', 'mountpoint=legacy', '-o', 'canmount=noauto', '-o', 'quota=' + size, '-o', 'org.eyrie:claim=' + leaf, name)
-            rows, committed = inventory()
+            rows, committed, limit = inventory()
         result = rows[name]
         if volume:
             require(result['type'] == 'volume' and int(result['refreservation']) == reservation(name, size), 'reservation mismatch')
-        require(committed <= LIMIT - HEADROOM and result[field] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
+        require(committed <= limit - HEADROOM and result[field] == size and (not old or result['guid'] == old['guid']), 'readback mismatch')
         receipt = {'dataset': name, 'guid': result['guid'], 'quota': int(size), 'committed': committed}
         if kind == 'files' and op == 'create':
             share_root(name, result['guid'], old is None)
