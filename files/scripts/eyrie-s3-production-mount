@@ -7,17 +7,13 @@ case ${0##*/} in
   eyrie-s3-production-mount)
     scope=production
     claim=c0f8435d-4cdf-4567-8887-9909c5841760
+    quota=6597069766656
     guid=8392997949418325186 ;;
   *) exit 2 ;;
 esac
 dataset=roost/eyrie/$scope/objects/pvc-$claim
 mountpoint=/srv/eyrie/s3-$scope
 verify() {
-  # The allocator checks the live parent under lock: 6 TiB cannot fit
-  # under the old 4 TiB quota. Never infer identity from the live dataset.
-  local quota
-  quota=$(zfs get -Hp -o value quota "$dataset")
-  [[ $quota == 3161095929856 || $quota == 6597069766656 ]]
   /usr/local/sbin/eyrie-allocate verify "$scope" objects "$claim" "$quota" "$guid"
 }
 [[ $# == 0 || ( $# == 1 && $1 == initialize ) ]]

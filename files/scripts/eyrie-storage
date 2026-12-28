@@ -25,10 +25,7 @@ fi
 [[ $(zpool status -x roost) == "pool 'roost' is healthy" ]]
 [[ $(< /sys/module/zfs/parameters/zfs_nocacheflush) == 0 ]]
 root=roost/eyrie
-[[ $(zfs get -Hp -o value encryption,keyformat,keylocation "$root") == $'aes-256-gcm\nhex\nfile://'"$key" ]]
-# During parent-first growth only: 4 or 8 TiB, never a range.
-quota=$(zfs get -Hp -o value quota "$root")
-[[ $quota == 4398046511104 || $quota == 8796093022208 ]]
+[[ $(zfs get -Hp -o value encryption,keyformat,keylocation,quota "$root") == $'aes-256-gcm\nhex\nfile://'"$key"$'\n8796093022208' ]]
 for ds in "$root" "$root"/{test,production}{,/files,/objects,/block}; do
   [[ $(zfs list -H -o encryptionroot,canmount,mountpoint,mounted,sync,sharenfs,sharesmb,devices,setuid,exec "$ds") == "$root"$'\toff\tnone\tno\tstandard\toff\toff\toff\toff\toff' ]]
 done

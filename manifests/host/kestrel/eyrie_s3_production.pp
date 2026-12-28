@@ -24,7 +24,7 @@ class nest::host::kestrel::eyrie_s3_production {
     group  => 'root',
     mode   => '0755',
     source => 'puppet:///modules/nest/scripts/eyrie-s3-production.py',
-    tag    => 'eyrie_object_runtime_production',
+    tag    => ['eyrie_object_runtime_production', 'eyrie_quota_guards'],
   }
 
   systemd::manage_unit { 'eyrie-s3-production.service':

@@ -11,7 +11,7 @@ import sys
 
 SCRIPT = os.path.basename(__file__)
 if SCRIPT == 'eyrie-s3-production.py':
-    SCOPE, PORT, VOLUME_MB, COUNT = 'production', 19443, 4096, 660
+    SCOPE, PORT, VOLUME_MB, COUNT = 'production', 19443, 4096, 1350
     CLIENTS = {'172.22.4.2', '172.22.4.3', '172.22.4.4', '172.22.4.10', '172.22.4.11'}
 else:
     raise SystemExit(2)
