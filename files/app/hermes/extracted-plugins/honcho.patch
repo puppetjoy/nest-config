@@ -166,13 +166,57 @@ index 6dea11e..20296fb 100644
  ## Example Config
  
 diff --git a/__init__.py b/__init__.py
-index a6442a0..a16f637 100644
+index a6442a0..35ed955 100644
 --- a/__init__.py
 +++ b/__init__.py
-@@ -581,10 +581,10 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+@@ -130,6 +130,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+         self._prefetch_thread: Optional[threading.Thread] = None
+         self._sync_thread: Optional[threading.Thread] = None
+         self._memwrite_thread: Optional[threading.Thread] = None
++        self._request_worker = False
+         self._recall_mode = "hybrid"  # "context", "tools", or "hybrid"
+         self._recall_sync = False
+         self._recall_generation = object()
+@@ -236,8 +237,16 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+                 logger.debug("Honcho not configured — plugin inactive")
+                 return
+
++            # Use the same adopted-run identity as the host's transcript exclusion.
++            # Capture before any session thread can start, not on each later turn.
++            from agent.delegation_context import owns_agent_request_run
++            self._request_worker = owns_agent_request_run()
++            if self._request_worker and cfg.recall_mode == "context":
++                # A context-only profile must not gain tools.
++                self._cron_skipped = True
++                return
+             self._config = cfg
+-            self._recall_mode = cfg.recall_mode
++            self._recall_mode = "tools" if self._request_worker else cfg.recall_mode
+             self._recall_sync = getattr(cfg, "recall_sync", False)
+             look = _HostLookup(_host_block(cfg.raw, cfg.host or ""), cfg.raw)
+             self._injection_log_path = self._resolve_injection_log_path(look)
+@@ -263,7 +272,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+             # init_on_session_start=False stays lazy until the first tool call, True is eager.
+             if self._recall_mode != "tools":
+                 self._start_session_init_background(wait_timeout=0.1)
+-            elif cfg.init_on_session_start:
++            elif cfg.init_on_session_start and not self._request_worker:
+                 self._ensure_session()
+             else:
+                 logger.debug("Honcho tools-only mode — deferring session init until first tool call")
+@@ -372,7 +381,7 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+         if cfg.session_strategy == "per-session":
+             logger.debug("Honcho memory file migration skipped: per-session strategy creates a fresh session per run (%s)",
+                          self._session_key)
+-        elif not session.messages:
++        elif not self._request_worker and not session.messages:
+             try:
+                 from hermes_constants import get_hermes_home
+                 self._manager.migrate_memory_files(self._session_key, str(get_hermes_home() / "memories"))
+@@ -581,10 +590,10 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
                  # A failed init still owes the user its one-time notice.
                  return self._log_injection("session-not-ready", self._pop_auth_notice() or self._pop_peer_notice())
- 
+
 -        # Trivial turns start no work, but may consume a ready pending result.
 +        # Acknowledgements must not consume delayed recall from an older topic.
          if self._is_trivial_prompt(query):
@@ -180,12 +224,12 @@ index a6442a0..a16f637 100644
 -            return self._log_injection("trivial-prompt", self._truncate_to_budget(ready) if ready else "")
 +            self._discard_pending_prefetch()
 +            return self._log_injection("trivial-prompt")
- 
+
          # One-time notice, relayed by the model, that auth is dead and memory is paused.
          parts = [self._pop_auth_notice()]
-@@ -682,18 +682,24 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+@@ -682,18 +691,24 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
          self._spawn_dialectic(query, thread_name="honcho-prefetch", fired_at=self._turn_count, log_label="prefetch")
- 
+
      # Shared with the core prefetch gate so the two classifiers can never drift apart.
 -    _is_trivial_prompt = staticmethod(is_trivial_prompt)
 +    @staticmethod
@@ -194,10 +238,10 @@ index a6442a0..a16f637 100644
 +        # target as well as cores whose shared classifier already includes them.
 +        return is_trivial_prompt(text) or bool(re.fullmatch(
 +            r"(?:yup|exactly|woohoo|woot|yay)(?:[\W_])*", (text or "").strip(), re.IGNORECASE))
- 
+
      def identity_signature(self) -> Dict[str, Any]:
          """Identity-mapping values from honcho.json that bust a cached gateway agent when they change.
- 
+
 -        Memoized on the file's mtime and size, so the per-message call is one stat. ``{}`` when the
 +        Memoized on the file's stat and content identity. ``{}`` when the
          config cannot be read."""
