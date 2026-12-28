@@ -417,6 +417,7 @@ nest::app::hermes::instances:
     honcho_workspace: 'hermes'
     honcho_user_peer: 'joy'
     honcho_ai_peer: 'star'
+    ssh_auth_sock: '/run/user/1000/ssh-agent.socket'
     ssh_config_content: |
       Host gitlab.joyfullee.me
           HostName ssh.gitlab.eyrie
