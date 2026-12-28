@@ -193,9 +193,16 @@ plan nest::build::stage1 (
     run_command('emerge --depclean', $target, 'Remove unused packages')
 
     # Apply the main configuration
-    apply($target, '_description' => 'Configure the stage') { include nest }.nest::print_report
-    if $repo_revisions != undef {
-      run_script('nest/build/freeze-repos.py', $target, arguments => ['check'] + $repo_args)
+    if $candidate != undef and $repo_revisions != undef {
+      # Keep failed ApplyResults available to the guard; it must fail before commit.
+      nest::build::stage1_final($target, $repo_args) || {
+        apply($target, '_description' => 'Configure the stage', '_catch_errors' => true) { include nest }
+      }
+    } else {
+      apply($target, '_description' => 'Configure the stage') { include nest }.nest::print_report
+      if $repo_revisions != undef {
+        run_script('nest/build/freeze-repos.py', $target, arguments => ['check'] + $repo_args)
+      }
     }
 
     run_command("podman stop ${container}", 'localhost', 'Stop build container')
