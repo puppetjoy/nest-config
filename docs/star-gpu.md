@@ -1,7 +1,7 @@
 # Star GPU jobs on Owl
 
 Run as the ordinary worker on Owl, never with sudo. Use only synthetic numeric
-fixtures. The supported operation computes `(x-y)^2` in FP64 per pair, useful
+fixtures. The default operation computes `(x-y)^2` in FP64 per pair, useful
 for comparing two sampled curves or flattened coordinate arrays. It is not an
 arbitrary script runner. The CPU checks every output, never supplies a result
 in place of the device. Only Owl and Falcon participate.
@@ -74,7 +74,7 @@ checks unit exit and exercises modes, selective expiry and removal. Also check
 0400 key from encrypted Hiera, no profile or agent identities, and strict
 verification against `/etc/ssh/ssh_known_hosts`. Falcon's dedicated
 `authorized_keys2` entry accepts only Owl's IPv4 source, disables forwarding,
-PTY and user rc, and forces the installed dispatcher. It accepts only run with
+PTY and user rc, and forces the installed dispatcher. It accepts only run or fixed-revision solve with
 bounded delay and expected architecture, status, cancel and is-active checks
 for `cuda-` plus 32 lowercase hex digits. Input is checked again under the
 service limits and lock. No SSH command, Python source, paths or service
@@ -84,7 +84,79 @@ the Owl UID, not authentication of a particular agent. Do not copy the key.
 Apply `star_gpu_transport` on Falcon before Owl. Check that `authorized_keys2`
 is unused before first installation. No daemon restart is needed. For rollback,
 drain jobs, remove the dedicated authorization first via Puppet, then ensure
-`/etc/star-gpu/key` and Falcon's two program files are absent. Revert the
+`/etc/star-gpu/key` and Falcon's managed GPU files are absent. Revert the
 class and host changes through normal review and reapply Owl's previous files.
 Leave CUDA disabled for Star until a bounded transport is available; do not
 substitute a login key. Preserve results and unrelated SSH files.
+
+## Reviewed synthetic sheet operations
+
+From a writable directory on Owl:
+
+```sh
+set -e
+d=/usr/local/share/star-gpu
+for b in hip cuda; do
+  id=$(star-gpu run --backend "$b" --solver sheet2 < "$d/patch.json")
+  star-gpu get "$id"
+  star-gpu remove "$id"
+  /usr/bin/python3 -I "$d/sheet-replay.py" "$b" --copies 128
+done
+star-science check
+```
+
+`patch.json` combines Pattern Kit `tests/test_signed_shell.py::patch` and
+`tests/test_rise_balance.py::test_cross_owner_fold_signed_work` in SI units,
+with probes for interior, edge, vertex and zero separation. Replay varies
+x stretch (including compression below the constitutive continuation), checks
+both revisions, failed identity, invalid data, contention, cancellation and
+cleanup. For smaller checkpoints use `--copies 1`. Share with builds; never
+wait for or change them. Keep each completed batch receipt, reduce copies
+under pressure and continue independent work if the admission floor refuses.
+
+Use only synthetic geometry, never scans or personal data. The marker is a
+caller assertion, not a provenance detector. UTF-8 JSON up to 1 MiB, exactly:
+
+* `synthetic`: true. `vertices`: 3–8192 XYZ triples in metres.
+* `elements`: 1–4096 rows `[indices, rest, point, overlap]`. Three zero-based
+  vertex indices, four rest chart edge components `[Bx-Ax, By-Ay, Cx-Ax, Cy-Ay]`,
+  one XYZ probe per face and an overlap fraction in [0,1]. Coordinates and
+  rest components within ±10 m; `solver.py` rejects degenerate and poorly
+  conditioned input. Split larger batches at disconnected components or sum
+  boundary forces by global vertex ID. No caller modules, paths or JIT text.
+* `values`: flat FP64 probe-minus-closest XYZ per face (m), then **only for
+  sheet2** squared distances per face (m²), then assembled XYZ membrane force
+  per vertex (N). Atomic scatter can change summation order. Independent
+  edge/plane and matrix CPU checks require absolute 1e-9 or relative 1e-8.
+  Fixed 0.4 mm latex, shear modulus `3e6/(6-6**-2)` Pa, determinant floor
+  0.49 as in `Sheet.membrane_loads`. This is not bending, signed pressure,
+  broad phase, continuous collision, barrier Hessians or equilibrium solving.
+
+These are narrow alternatives, not installations of Warp or IPC Toolkit.
+They provide compiled device operations and discrete closest points without
+an arbitrary kernel API, autodiff or an IPC integrator. Owl's isolated
+`star-science check` demonstrates pinned FFmpeg lossless frames, threshold
+masks and centroid tracking, not OpenCV optical flow or calibration.
+
+Report `gpu_ms` from stream events after synchronization. `setup_s` includes
+admission, context, compilation and allocation; `h2d_s` and `d2h_s` time
+blocking copies. `through_get_s` is replay UX latency. Use user + system CPU
+seconds for comparisons and budgets: `oracle_cpu_s` is included within
+`client_tree_cpu_s` (entry to verification including reaped children); add
+`worker_tree_cpu_s` from the separate service cgroup through device cleanup.
+These samples exclude final JSON publication and teardown. Charge the full
+outer process tree separately for replay overhead, not twice for the client.
+Wall limits are safety watchdogs, not computational cutoffs.
+
+For a new revision, add a named entry to `sheet.cu`, CPU contract and replay,
+update both fixed allowlists (including Falcon `solve`), and regenerate PTX
+on Owl from `files/star_lab/gpu` using Nest Clang 23.1.2:
+
+```sh
+clang++ --no-default-config --cuda-device-only --cuda-gpu-arch=sm_89 -nocudainc -nocudalib -O2 -S sheet.cu -o sheet.ptx
+```
+
+Review source and generated PTX together through Nest config MR and CI.
+Apply the GPU tag on Falcon then Owl and `nest::star_lab::science` on Owl;
+replay both installed backends before advertising the revision. A solver ID
+is never a Git ref, filename or download instruction.

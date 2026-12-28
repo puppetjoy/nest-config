@@ -18,9 +18,17 @@ class nest::star_lab::gpu (
     mode   => '0755',
   }
 
+  $common = { 'kernel.py' => '0644', 'solver.py' => '0644', 'star-gpu' => '0755' }
   $assets = $host ? {
-    'owl'   => { 'kernel.py' => '0644', 'replay.py' => '0644', 'star-gpu' => '0755', 'star-place' => '0755', 'pattern-run.sh' => '0755' },
-    default => { 'kernel.py' => '0644', 'star-gpu' => '0755' },
+    'owl'   => $common + {
+      'sheet.cu'        => '0644',
+      'patch.json'      => '0644',
+      'sheet-replay.py' => '0644',
+      'replay.py'       => '0644',
+      'star-place'      => '0755',
+      'pattern-run.sh'  => '0755',
+    },
+    default => $common + { 'sheet.ptx' => '0644' },
   }
   $assets.each |String $asset, String $mode| {
     file { "/usr/local/share/star-gpu/${asset}":
@@ -30,6 +38,7 @@ class nest::star_lab::gpu (
     }
   }
 
+  File['/usr/local/share/star-gpu/solver.py'] -> File['/usr/local/share/star-gpu/star-gpu']
   $programs = File['/usr/local/share/star-gpu/star-gpu', '/usr/local/share/star-gpu/kernel.py']
   if $host == 'owl' {
     if $key == undef {
