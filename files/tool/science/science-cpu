@@ -1,9 +1,9 @@
 #!/usr/bin/python3.14 -ISB
 """Owl CPU profiles for trusted synthetic experiments, not a security sandbox.
 
-star-science check
-star-science mesh experiment.cpp [args...]   # C++20 with Eigen
-star-science video -i /absolute/input ...    # headless FFmpeg arguments
+science-cpu check
+science-cpu mesh experiment.cpp [args...]   # C++20 with Eigen
+science-cpu video -i /absolute/input ...    # headless FFmpeg arguments
 
 Use absolute data paths or pipes. The private working directory is ephemeral.
 """
@@ -96,7 +96,7 @@ def main(profile=None, *args):
     current, hard = resource.getrlimit(limit)
     cap = 2 * 1024**3
     resource.setrlimit(limit, (cap if current == resource.RLIM_INFINITY else min(cap, current), hard))
-    with tempfile.TemporaryDirectory(prefix='star-science-', dir=os.getenv('TMPDIR', '/var/tmp')) as tmp:
+    with tempfile.TemporaryDirectory(prefix='science-cpu-', dir=os.getenv('TMPDIR', '/var/tmp')) as tmp:
         os.environ.clear()
         os.environ.update(PATH='/usr/bin:/bin', HOME=tmp, TMPDIR=tmp, LC_ALL='C', OMP_NUM_THREADS='1')
         with chdir(tmp):
