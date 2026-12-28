@@ -188,47 +188,6 @@ plan nest::build::stage1 (
       }
     }
 
-    # Temporary frozen Zen 5 mobile trial: isolate each WebKitGTK slot before @world.
-    if $repo_revisions != undef and $cpu =~ /\Azen5\z/ and $variant =~ /\Amobile\z/ {
-      $trial = @(TRIAL)
-        bash -eC -c '
-          opts=$(portageq envvar MAKEOPTS)
-          if [[ $opts != "-j80 -l33" ]]; then
-            echo "Unexpected WebKitGTK trial MAKEOPTS: $opts" >&2
-            exit 1
-          fi
-          envfile=/etc/portage/env/webkit-trial.conf
-          mapping=/etc/portage/package.env/webkit-trial
-          for path in "$envfile" "$mapping"; do
-            if [[ -e $path || -L $path ]]; then
-              echo "Refusing to overwrite $path" >&2
-              exit 1
-            fi
-          done
-          cleanup() {
-            status=$?
-            rm -f -- "${owned[@]}" || exit 1
-            exit "$status"
-          }
-          owned=()
-          trap cleanup EXIT
-          exec 3> "$envfile"
-          owned+=("$envfile")
-          echo "MAKEOPTS=\"-j24 -l33\"" >&3
-          exec 3> "$mapping"
-          owned+=("$mapping")
-          first="=net-libs/webkit-gtk-2.54.3-r410"
-          second="=net-libs/webkit-gtk-2.54.3-r600"
-          echo "$first webkit-trial.conf" >&3
-          echo "$second webkit-trial.conf" >&3
-          exec 3>&-
-          emerge --oneshot --usepkg --verbose --exclude=net-libs/webkit-gtk:6 "$first"
-          emerge --oneshot --usepkg --verbose --exclude=net-libs/webkit-gtk:4.1 "$second"
-        '
-        |- TRIAL
-      run_command($trial, $target, 'Install WebKitGTK slots sequentially before world')
-    }
-
     # Make the system consistent with the profile
     run_command('emerge --deep --newuse --update --verbose --with-bdeps=y @world', $target, 'Install packages')
     run_command('emerge --depclean', $target, 'Remove unused packages')
