@@ -199,6 +199,7 @@ class OwnerPanel:
         self.windows = windows
         self.server, self.client = socket.socketpair()
         self.thread = self.process = None
+        self.stopping = threading.Event()
         self.handles = {}
         self.return_window = None
 
@@ -311,24 +312,49 @@ class OwnerPanel:
             if key == 'DBUS_SESSION_BUS_ADDRESS':
                 env[key] = value
         env.update(DISPLAY=os.environ.get('DISPLAY', ':1'), NO_AT_BRIDGE='0', GTK_MODULES='atk-bridge', ATSPI_DISABLE_P2P='1')
-        self.process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--gtk', '--fd', str(self.client.fileno())],
-                                        pass_fds=(self.client.fileno(),), env=env)
-        self.client.close()
-        self.thread = threading.Thread(target=self.serve, daemon=True)
+        def launch():
+            self.process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--gtk', '--fd', str(self.client.fileno())],
+                                            pass_fds=(self.client.fileno(),), env=env)
+            self.client.close()
+
+        def supervise():
+            try:
+                while True:
+                    # Never overlap dispatch or carry unread bytes into a new panel.
+                    self.serve()
+                    self.server.close()
+                    assert self.process is not None
+                    if self.process.poll() is None:
+                        try:
+                            self.process.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            self.process.terminate()
+                            self.process.wait(timeout=5)
+                    if self.stopping.wait(2):
+                        return
+                    self.server, self.client = socket.socketpair()
+                    launch()
+            finally:
+                self.client.close()
+                self.server.close()
+
+        launch()
+        self.thread = threading.Thread(target=supervise, daemon=True)
         self.thread.start()
 
     def close(self):
-        if self.process is not None and self.process.poll() is None:
-            self.process.terminate()
-            self.process.wait(timeout=10)
-        self.client.close()
+        self.stopping.set()
         try:
             self.server.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        self.server.close()
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
         if self.thread:
-            self.thread.join(timeout=2)
+            self.thread.join(timeout=5)
+        else:
+            self.client.close()
+            self.server.close()
 
 
 def gtk_main(fd):
@@ -339,24 +365,62 @@ def gtk_main(fd):
     from gi.repository import Gtk, Gdk, GdkX11, GLib, Pango
 
     channel = socket.socket(fileno=fd)
-    channel.settimeout(8)
-    stream = channel.makefile('rb')
+    channel.setblocking(False)
+    pending = None
+    slow_timer = None
+    incoming = bytearray()
+
     def request(command, **kwargs):
+        nonlocal pending, slow_timer
+        if pending is not None:
+            return
+        def slow():
+            nonlocal slow_timer
+            slow_timer = None
+            status.set_text('Selection pending' if command == 'select' else 'Waiting for list')
+            return False
+
+        pending = command
+        slow_timer = GLib.timeout_add_seconds(3, slow)
+        payload = json.dumps({'command': command, **kwargs}).encode() + b'\n'
         try:
-            channel.sendall(json.dumps({'command': command, **kwargs}).encode() + b'\n')
-            raw = stream.readline(MAX_LINE + 1)
-        except (BrokenPipeError, ConnectionResetError):
-            GLib.idle_add(Gtk.main_quit)
-            raise
-        if not raw:
-            GLib.idle_add(Gtk.main_quit)
-            raise ValueError('controller channel closed')
-        if len(raw) > MAX_LINE:
-            raise ValueError('invalid response')
-        response = json.loads(raw)
-        if response.get('status') != 'ok':
-            raise ValueError('Window unavailable or selection uncertain. No retry or fallback.')
-        return response
+            # One short nonblocking write. A partial frame is terminal, not a
+            # reason to resend a selection on this or a replacement channel.
+            if len(payload) > MAX_LINE or channel.send(payload) != len(payload):
+                Gtk.main_quit()
+        except OSError:
+            Gtk.main_quit()
+
+    def receive(_source, condition):
+        nonlocal pending, slow_timer
+        try:
+            chunk = channel.recv(65537 - len(incoming))
+            if not chunk or pending is None:
+                raise ValueError('closed or unsolicited')
+            incoming.extend(chunk)
+            if len(incoming) > 65536:
+                raise ValueError('oversized')
+            if b'\n' not in incoming:
+                return True
+            if incoming.index(b'\n') != len(incoming) - 1:
+                raise ValueError('unexpected frame')
+            response = json.loads(incoming)
+            incoming.clear()
+            command, pending = pending, None
+            if slow_timer is not None:
+                GLib.source_remove(slow_timer)
+                slow_timer = None
+            status.set_text('Windows')
+            if command == 'select':
+                if response.get('status') != 'ok':
+                    combo.set_tooltip_text('Selection unavailable or uncertain; no retry')
+                refresh()
+            elif not combo.get_property('popup-shown'):
+                display(response)
+            return True
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, RecursionError):
+            Gtk.main_quit()
+            return False
 
     window = Gtk.Window(title='Firefox windows')
     window.set_type_hint(Gdk.WindowTypeHint.DOCK)
@@ -365,7 +429,8 @@ def gtk_main(fd):
     window.set_resizable(False)
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     box.set_border_width(3)
-    box.pack_start(Gtk.Label(label='Windows'), False, False, 3)
+    status = Gtk.Label(label='Windows')
+    box.pack_start(status, False, False, 3)
     combo = Gtk.ComboBoxText()
     # Grid-style single-column placement anchors the menu below this top-edge
     # dock. GTK's default active-row alignment puts preceding choices above
@@ -385,19 +450,32 @@ def gtk_main(fd):
     def choose(scope):
         if cache['updating'] or not scope:
             return
-        try:
-            request('select', scope=scope, epoch=cache['epoch'])
+        if pending is None:
             combo.set_tooltip_text(None)
-        except Exception:
-            # Do not silently select a different window or replay an uncertain
-            # input. The next list observation only repairs the visible model.
-            combo.set_tooltip_text('Selection unavailable or uncertain; choose again deliberately')
-        refresh()
+            combo.set_sensitive(False)
+            owner.set_sensitive(False)
+            request('select', scope=scope, epoch=cache['epoch'])
+        else:
+            status.set_text('Busy: not sent')
+            cache['updating'] = True
+            try:
+                combo.set_active_id(cache.get('current'))
+            finally:
+                cache['updating'] = False
 
-    def refresh(*_args):
+    def refresh():
+        if pending is None and not combo.get_property('popup-shown'):
+            request('list')
+        return True
+
+    def display(response):
         cache['updating'] = True
         try:
-            response = request('list')
+            if response.get('status') != 'ok':
+                combo.set_sensitive(False)
+                owner.set_sensitive(False)
+                combo.set_tooltip_text('Window list temporarily unavailable')
+                return
             entries = response['windows']
             if entries != cache['entries'] or response['epoch'] != cache['epoch']:
                 combo.remove_all()
@@ -405,6 +483,7 @@ def gtk_main(fd):
                 for item in entries:
                     combo.append(item['scope'], item['label'])
             current = response.get('current')
+            cache['current'] = current
             if current:
                 combo.set_active_id(current)
             elif combo.get_active_id() not in {item['scope'] for item in entries}:
@@ -412,13 +491,12 @@ def gtk_main(fd):
             combo.set_sensitive(bool(entries))
             cache['owner_scope'] = next((item['scope'] for item in entries if item['label'] == 'Owner window'), None)
             owner.set_sensitive(cache['owner_scope'] is not None)
-        except Exception:
-            combo.set_tooltip_text('Window list temporarily unavailable')
-            combo.set_sensitive(False)
         finally:
             cache['updating'] = False
-        return True
 
+    combo.set_sensitive(False)
+    owner.set_sensitive(False)
+    GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, receive)
     combo.connect('changed', lambda *_: choose(combo.get_active_id()))
     owner.connect('clicked', lambda *_: choose(cache['owner_scope']))
     window.connect('destroy', Gtk.main_quit)
@@ -440,7 +518,7 @@ def gtk_main(fd):
     geometry()
     window.show_all()
     geometry()
-    refresh()
+    GLib.idle_add(request, 'list')
     GLib.timeout_add_seconds(2, refresh)
     Gtk.main()
 

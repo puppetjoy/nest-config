@@ -94,7 +94,52 @@ try:
     names = [item.get_name() for item in widgets()]
     assert 'Unlock' not in names and not any('window link' in name for name in names)
     assert 'Return to owner' in names and 'Task canary:t_servicea' in names and 'Task canary:t_serviceb' in names, names
-    initial = current()
+    import signal
+    def process(leaf):
+        matches = [int(path.parent.name) for path in Path('/proc').glob('[0-9]*/cmdline')
+                   if ('/opt/nest/firefox/bin/' + leaf).encode() in path.read_bytes().split(b'\0')]
+        assert len(matches) == 1, matches
+        return matches[0]
+
+    def resize(width, height):
+        subprocess.run(['xrandr', '--fb', f'{width}x{height}'], capture_output=True)
+        time.sleep(.6)
+        assert subprocess.check_output(['xdotool', 'getdisplaygeometry'], text=True).strip() == f'{width} {height}'
+        frame = next(item for item in widgets() if item.get_name() == 'Firefox windows')
+        rect = frame.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+        assert rect.width == width, rect.width
+
+    bridge = process('firefox-bridge-server.py')
+    panel = process('owner-desktop.py')
+    for action in ('list', 'select'):
+        if action == 'select':
+            click(role='combo box')
+            time.sleep(.2)
+        os.kill(bridge, signal.SIGSTOP)
+        try:
+            if action == 'select':
+                click(role='menu item', name='Task canary:t_serviceb')
+            time.sleep(9)
+            expected = 'Waiting for list' if action == 'list' else 'Selection pending'
+            assert expected in [item.get_name() for item in widgets()], expected
+            resize(900, 650)
+            if action == 'list':
+                click(role='combo box')
+                time.sleep(.3)
+                assert any(item.get_role_name() == 'menu item' and item.get_state_set().contains(Atspi.StateType.SHOWING)
+                           for item in widgets())
+                subprocess.run(['xdotool', 'key', 'Escape'], check=True)
+            resize(1365, 768)
+        finally:
+            os.kill(bridge, signal.SIGCONT)
+        time.sleep(2.5)
+    assert current() == 'Task canary:t_serviceb', current()
+    before = subprocess.check_output(['xdotool', 'getwindowfocus'])
+    os.kill(panel, signal.SIGTERM)
+    time.sleep(5)
+    assert process('owner-desktop.py') != panel and process('firefox-bridge-server.py') == bridge
+    assert current() == 'Task canary:t_serviceb' and subprocess.check_output(['xdotool', 'getwindowfocus']) == before
+    print(json.dumps({'stage': 'slow-list-select-resize-panel-recovery'}), flush=True)
     focus = lambda: subprocess.check_output(['xdotool', 'getwindowfocus'], text=True).strip()
     for label in ['Task canary:t_servicea', 'Task canary:t_serviceb']:
         click(role='combo box')

@@ -67,6 +67,30 @@ refreshes are not input retries. Lost selection acknowledgements are never
 replayed. The child exits on controller-channel closure; normal controller
 shutdown also closes its child and private channel.
 
+## Slow controllers and panel-only recovery
+
+GTK watches the inherited descriptor for readable bytes. At most one request
+is outstanding, including while a reply is fragmented. A slow reply changes
+the dock label, not the stream framing. Polls are skipped while busy or while
+the menu is open. An attempted choice during a pending list is refused, not
+queued for later execution. A pending selection disables further input until
+its reply and a fresh observation. Never infer a failed selection from delay.
+
+On EOF, invalid framing or a failed write the child exits. The resident
+controller finishes any dispatch, discards the socketpair, reaps the child and
+starts a fresh GTK child after a short delay. Only the new list observation
+crosses the new pair. The controller retains its native identity cache and
+owner return binding. Shutdown suppresses respawn.
+
+For an unresponsive panel on a **supervising** controller, verify the exact
+`owner-desktop.py --gtk --fd` child of the resident bridge, no current owner
+interaction, the native generation and focus. Terminate only that GTK child
+with SIGTERM. Check its replacement, full-width dock, populated controls,
+unchanged controller, generation, custody and focus. Do not repeat a selection
+whose outcome is unknown. If dispatch is still blocked, wait for it to return;
+never launch a second controller. Older controllers do not respawn the child:
+terminating it loses their private endpoint. Do not use this procedure there.
+
 ## Engineering qualification
 
 The permanent native journey is `spec/app/hermes/firefox_owner_desktop_checks.py`,
