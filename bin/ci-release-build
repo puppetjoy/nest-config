@@ -168,6 +168,60 @@ def image_environment(member, output):
         yield env
 
 
+class Stage1Failure(Exception):
+    pass
+
+
+def reject_number(_):
+    raise ValueError("Unexpected number in Bolt error")
+
+
+def stage1_phase(output):
+    # OpenBolt JSON errors are single stdout objects. Never search stderr,
+    # messages, command strings or nested errors for diagnostic markers.
+    limit = 256 * 1024
+    try:
+        output.seek(0)
+        raw = output.read(limit + 1)
+        require(len(raw) <= limit)
+        error = json.loads(raw.decode("utf-8"), object_pairs_hook=release.unique_object,
+                           parse_int=release.json_integer, parse_constant=reject_number, parse_float=reject_number)
+        require(type(error) is dict and set(error) == {"kind", "msg", "details"})
+        kind, details = error["kind"], error["details"]
+        require(type(error["msg"]) is str and type(details) is dict)
+        if kind == "bolt/file-error" and details == {"path": str(PROJECT / "inventory.yaml")}:
+            return "inventory"
+        if kind == "bolt/pal-error" and not details:
+            return "pal"
+        require(details["file"] == str(PROJECT / "plans/build/stage1.pp"))
+        line, column = details["line"], details["column"]
+        require(type(line) is int and type(column) is int)
+        if kind == "bolt/pal-error":
+            require(set(details) == {"file", "line", "column"})
+            return "lookup" if line in (37, 39, 40, 41) and column == 46 else "pal"
+        require(kind == "bolt/run-failure" and details["action"] in ("run_command", "run_script"))
+        require(set(details) == {"file", "line", "column", "action", "object", "result_set"})
+        results = details["result_set"]
+        require(type(results) is list and len(results) == 1 and type(results[0]) is dict)
+        result = results[0]
+        require(result["status"] == "failure" and result["action"] == details["action"][4:])
+        require(type(details["object"]) is str and result["object"] == details["object"])
+        if line in (109, 110, 112, 126):
+            require(details["action"] == "run_command" and result["target"] == "localhost")
+            require(column == (7 if line == 112 else 5))
+            return {109: "remove", 110: "volume", 112: "volume", 126: "run"}[line]
+        if details["action"] == "run_script":
+            require((line, column) in ((153, 7), (176, 7), (208, 9), (230, 21), (231, 20)))
+        else:
+            require((line, column) in ((145, 5), (149, 5), (155, 7), (157, 5), (160, 7), (172, 5),
+                                       (174, 5), (178, 5), (183, 9), (189, 9), (196, 5), (197, 5),
+                                       (212, 5), (221, 5), (225, 5), (226, 5), (227, 5), (239, 7), (240, 7)))
+        return "later"
+    except (OSError, ValueError, KeyError, RecursionError):
+        pass
+    return "unknown"
+
+
 def execute(expected, member_id, receipt, directory, placement=None):
     member, params, producer = prepare(expected, member_id, receipt, placement)
     directory = Path(directory)
@@ -188,9 +242,16 @@ def execute(expected, member_id, receipt, directory, placement=None):
     with environment as env, tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
         env["BOLT_CLEANUP_CMD"] = "podman stop " + params["container"] + " >&/dev/null"
         plan = member["project"].rsplit("/", 1)[1] if member["stage"] == "tool" and member["project"] != "nest/tools/llama.cpp" else member["stage"]
-        result = subprocess.run([str(PROJECT / "bin" / "bolt-wrapper"), "plan", "run", "nest::build::" + plan,
-                                 "--project", str(PROJECT), "--params", "-", "--format", "json"],
-                                cwd=PROJECT, env=env, input=release.canonical(params), stdout=output, stderr=error, check=False)
+        try:
+            result = subprocess.run([str(PROJECT / "bin" / "bolt-wrapper"), "plan", "run", "nest::build::" + plan,
+                                     "--project", str(PROJECT), "--params", "-", "--format", "json"],
+                                    cwd=PROJECT, env=env, input=release.canonical(params), stdout=output, stderr=error, check=False)
+        except OSError:
+            if member["stage"] == "stage1":
+                raise Stage1Failure("wrapper") from None
+            raise
+        if result.returncode and member["stage"] == "stage1":
+            raise Stage1Failure(stage1_phase(output))
         require(result.returncode == 0)
         output.seek(0)
         raw = output.read(release.LIMIT + 1)
@@ -265,6 +326,9 @@ def main():
                                  release.load(args.executor_receipt), args.output_dir,
                                  release.load(args.stage3_placement) if args.stage3_placement else None), sort_keys=True))
         return 0
+    except Stage1Failure as failure:
+        sys.stderr.buffer.write(f"NEST_STAGE1_V1 phase={failure}\n".encode("ascii"))
+        return 1
     except (OSError, ValueError, TypeError, KeyError, StopIteration, RecursionError, subprocess.SubprocessError):
         print("Candidate build failed; no accepted release member emitted", file=sys.stderr)
         return 1

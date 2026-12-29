@@ -34,6 +34,8 @@ if fault == 'empty':
     sys.exit(0)
 encoded = base64.b64encode(b'gitlab-ci-token:fixture-secret').decode()
 auth.write_text(json.dumps({'auths': {registry: {'auth': 'wrong' if fault == 'wrong' else encoded}}}))
+if fault == 'launch':
+    (pathlib.Path(os.environ['EXECUTOR']) / 'bin/bolt-wrapper').unlink()
 if fault == 'public':
     auth.chmod(0o644)
 '''
@@ -55,7 +57,9 @@ if sys.argv[3] == 'nest::build::check_stage3_root':
                       'content_digest': 'sha256:' + 'd' * 64 if os.environ.get('CHANGE_ROOT_CHECK') else a[6]}))
     sys.exit(0)
 if os.environ.get('FAIL_BUILD'):
-    print('private-secret-error', file=sys.stderr)
+    if os.environ.get('ERROR_FILE'):
+        sys.stdout.buffer.write(pathlib.Path(os.environ['ERROR_FILE']).read_bytes())
+    print('private-secret-error NEST_STAGE1_V1 phase=run', file=sys.stderr)
     sys.exit(37)
 if os.environ.get('CHANGE_MODULE'):
     (pathlib.Path(os.environ['EXECUTOR']) / '.modules/stdlib/data').write_text('changed')
@@ -188,6 +192,7 @@ class CandidateBuildTest(unittest.TestCase):
                         CI_JOB_IMAGE=self.receipt["image"], CI_REGISTRY_IMAGE="registry.gitlab.joyfullee.me/" + project)
 
     def cli(self, placement=None, **env):
+        text = env.pop("text", True)
         expected = self.root / "expectations.json"
         receipt = self.root / "receipt.json"
         expected.write_text(json.dumps(self.expected))
@@ -199,7 +204,7 @@ class CandidateBuildTest(unittest.TestCase):
             extra = ["--stage3-placement", str(path)]
         return subprocess.run([sys.executable, str(self.project / "bin/ci-release-build"), "--expectations", str(expected),
                                "--executor-receipt", str(receipt), "--member", "fixture-member", "--output-dir", str(self.output)] + extra,
-                              env=dict(self.env, **env), text=True, capture_output=True)
+                              env=dict(self.env, **env), text=text, capture_output=True)
 
     def calls(self):
         path = self.root / "calls"
@@ -526,6 +531,58 @@ class CandidateBuildTest(unittest.TestCase):
         self.expected["consumers"][-1]["decision"] = "reuse"
         self.assertEqual(self.cli().returncode, 1)
         self.assertEqual(self.calls(), [])
+
+    def test_private_stage1_failure_stream(self):
+        plan = "plans/build/stage1.pp"
+        source = (ROOT / plan).read_text().splitlines()
+        path = str(self.project / plan)
+        secret = "private-secret NEST_STAGE1_V1 phase=volume"
+
+        def error(kind, **details):
+            return json.dumps({"kind": kind, "msg": secret, "details": details}).encode()
+
+        def command(line, column=5):
+            result = {"target": "localhost", "action": "command", "object": secret, "status": "failure",
+                      "value": {"stderr": secret, "_error": {"kind": "puppetlabs.tasks/command-error"}}}
+            return error("bolt/run-failure", file=path, line=line, column=column, action="run_command",
+                         object=secret, result_set=[result])
+
+        self.assertIn("podman rm -f", source[108])
+        self.assertIn("lookup(", source[40])
+        rm = command(109)
+        cases = [("remove", rm), ("volume", command(110)), ("volume", command(112, 7)),
+                 ("run", command(126)), ("later", command(145)), ("pal", error("bolt/pal-error")),
+                 ("lookup", error("bolt/pal-error", file=path, line=41, column=46)),
+                 ("inventory", error("bolt/file-error", path=str(self.project / "inventory.yaml")))]
+        for raw in (b"", b"private-secret", b"\xff", rm + rm, rm + b" " * 262144, b"[" * 2000,
+                    rm.replace(b'109', b'109.0'), rm.replace(b'109', b'NaN'), command(109, 7), command(111),
+                    rm.replace(b'stage1.pp', b'other/stage1.pp'), rm.replace(b'"failure"', b'"success"'),
+                    rm.replace(b'"line":', b'"line": 126, "line":'), error("bolt/validation-error"),
+                    error("spoof", nested=json.loads(rm)), error("bolt/run-failure", file=path, line=109)):
+            cases.append(("unknown", raw))
+        fixture = self.root / "bolt-error"
+        for index, (phase, raw) in enumerate(cases):
+            with self.subTest(index=index):
+                self.output = self.root / str(index)
+                self.output.mkdir()
+                fixture.write_bytes(raw)
+                result = self.cli(text=False, FAIL_BUILD="1", ERROR_FILE=str(fixture))
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (1, b"", b"NEST_STAGE1_V1 phase=" + phase.encode() + b"\n"))
+                self.assertEqual([p.name for p in self.output.iterdir()], [".fixture-member.started"])
+
+    def test_only_stage1_bolt_failures_replace_generic_error(self):
+        generic = b"Candidate build failed; no accepted release member emitted\n"
+        self.assertEqual(self.cli(text=False, LOGIN_FAULT="exit").stderr, generic)
+        self.select("stage2")
+        self.output = self.root / "stage2"
+        self.output.mkdir()
+        self.assertEqual(self.cli(text=False, FAIL_BUILD="1").stderr, generic)
+        self.select("stage1")
+        self.output = self.root / "launch"
+        self.output.mkdir()
+        result = self.cli(text=False, LOGIN_FAULT="launch")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"", b"NEST_STAGE1_V1 phase=wrapper\n"))
 
     def test_failed_build_never_returns_or_replays_success(self):
         result = self.cli(FAIL_BUILD="1")
