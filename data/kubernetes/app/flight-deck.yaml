@@ -187,6 +187,11 @@ resources:
                     --port "$FLIGHT_DECK_PORT" \
                     --board "$FLIGHT_DECK_BOARD"
               env:
+                # Limit glibc heap retention across short-lived HTTP threads
+                - name: MALLOC_ARENA_MAX
+                  value: "2"
+                - name: MALLOC_TRIM_THRESHOLD_
+                  value: "131072"
                 - name: FLIGHT_DECK_HOST
                   value: "0.0.0.0"
                 - name: FLIGHT_DECK_PORT
