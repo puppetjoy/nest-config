@@ -30,9 +30,9 @@ nest::package_keywords:
   gui-apps/waybar: {}
   gui-libs/greetd: {}
   gui-libs/wlroots: {}
+  gui-terms/alacritty: {}
   gui-wm/sway: {}
   www-client/firefox: {}
-  x11-terms/alacritty: {}
 
   # For firefox
   dev-libs/nspr: {}

@@ -37,9 +37,26 @@ class nest::gui::terminals {
           env    => { 'EXTRA_ECONF' => '--enable-double-buffer' },
         }
 
+        # Stage 1 refreshes inherit world. Drop this once all supported
+        # workstation bases contain the Gentoo category moves.
+        if $facts['build'] == 'stage1' and $facts['profile']['variant'] == 'workstation' {
+          file_line { 'deselect-legacy-foot':
+            ensure => absent,
+            path   => '/var/lib/portage/world',
+            line   => 'gui-apps/foot',
+            tag    => 'profile',
+          }
+          file_line { 'deselect-legacy-alacritty':
+            ensure => absent,
+            path   => '/var/lib/portage/world',
+            line   => 'x11-terms/alacritty',
+            tag    => 'profile',
+          }
+        }
+
         nest::lib::package { [
-          'gui-apps/foot',
-          'x11-terms/alacritty',
+          'gui-terms/foot',
+          'gui-terms/alacritty',
         ]:
           ensure => installed,
         }
