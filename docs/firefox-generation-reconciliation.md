@@ -38,6 +38,30 @@ crash between the grant commit and native connection. It cannot retire the new
 generation a second time. Another generation loss requires a new decision and
 implementation, not reuse of the old grant.
 
+## Native input before pod replacement
+
+From a verified Nest Config checkout on the supervisor, run
+`bin/firefox-controller-refresh --check-native-maintenance` **alone** immediately
+before separately authorized maintenance. This mode streams only the read-only
+Python checker into the existing container. It does not install an overlay,
+contact Firefox, signal a process, issue a grant or change a journal.
+
+`historical_uncertain_fenced` reconciles only the native input prerequisite:
+there is one uncertain owner key, not an outstanding send by this browser.
+The same key, scope, input digest and uncertainty survived a proven prior
+process exit in content-addressed generation history. The current journal
+still fences it. Delivery remains unknown; never repeat the input, even
+with a different key. Neither an open owner window nor a matching page
+proves delivery. A current-only uncertainty or a started action must stop.
+
+The checker requires an exclusive endpoint lock, a live leased controller,
+matching process and owner generations, and two consistent reads within ten
+seconds. It accepts no saved evidence. A failure, delay or intervening activity
+requires a new check; do not edit records or permissions. This observation
+is not a lock across deployment, a check for human desktop activity, or a
+substitute for the separate session, interruption and rollout gates. Ordinary
+controller refresh and generation recovery still refuse uncertain native input.
+
 ## Historical retirement
 
 The [original retirement record](https://gitlab.joyfullee.me/nest/config/-/blob/854951e97095837cabc80446a01ee309e9b155db/docs/firefox-generation-reconciliation.md#approved-exact-historical-retirement)
