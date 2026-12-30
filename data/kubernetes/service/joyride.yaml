@@ -1,7 +1,7 @@
 # Production service resources; TEST has independent service and namespace scope
 # Private proxy budget covers 16 buffered 192 MiB uploads plus process overhead
-# Route v4 and winter sign-in mail; TEST-qualified main pipeline 16587.
-joyride_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:31c24d72ecf43ef496790444c06e06e333b005d24df7ba32b62c5ee804569ef4
+# Production baseline c7c69b3 plus public asset HEAD support; isolated TEST pipeline 16726.
+joyride_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:21afbcb363f2ccdeb94d589888365887a090f3b98927eba8655cb9463f2eb6c3
 joyride_operations_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:de6190b0f3c81c1133a0f25ac9119d2f3e8124788b4e9e14c579bf452312f263
 resources:
   config:
