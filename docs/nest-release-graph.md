@@ -333,6 +333,32 @@ explicit unbuilt consumer decisions. It is not an accepted complete release
 including reused artifacts, an image existence/ISA/ABI certificate, an alias
 promotion receipt or a host acceptance record.
 
+### Check the same-release OS inventory offline
+
+Freeze `selection.json` independently of the results. Use schema `1`, kind
+`nest_os_selection`, one `release` and `sources` map shared by every graph,
+and a `graphs` array. Each entry pairs the original native graph `request`
+(including pinned external bases) with its complete `executor_receipt`.
+Authenticate that selection and the executor receipts independently. Verify
+in GitLab that each acceptance job succeeded for the intended pipeline and
+revision, then retain its exact JSON artifact. Do not reconstruct the selection
+from those artifacts or trust success fields in a supplied file.
+
+```sh
+python3 scripts/nest-release-os-inventory.py selection.json acceptances/*.json > inventory.json
+```
+
+Supply exactly one acceptance per graph, in any order. Use the output only
+on exit zero. The validator checks the complete Stage 0–2 rebuild matrix,
+including normal and debug predecessor bindings across graphs. It excludes
+Cortex-A53 OS members but permits the shared ARM executor. A mixed release,
+changed source map or missing acceptance fails the check.
+
+`nest_os_inventory` records offline consistency only. It does not authenticate
+jobs, inspect registry bytes, establish image compatibility or bootability,
+or admit Stage 3, tools or a complete release manifest. It neither moves
+aliases nor authorizes promotion or deployment.
+
 ## Source, access and rollback boundaries
 
 Opt-in [expectations schema 2](nest-release-source-contract.md) separates the
