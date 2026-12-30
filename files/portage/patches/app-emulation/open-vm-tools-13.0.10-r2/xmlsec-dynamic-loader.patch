@@ -1,0 +1,8 @@
+--- a/vgauth/serviceImpl/saml-xmlsec1.c
++++ b/vgauth/serviceImpl/saml-xmlsec1.c
+@@ -40,2 +40,5 @@
+ #include <xmlsec/crypto.h>
++#ifdef XMLSEC_CRYPTO_DYNAMIC_LOADING
++#include <xmlsec/dl.h>
++#endif
+ #include <xmlsec/errors.h>
