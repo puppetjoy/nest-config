@@ -235,17 +235,6 @@
           }
         },
         {
-          "refId": "C",
-          "expr": "sum(increase(alertmanager_notifications_failed_total{job=\"monitoring/backup-notifier\",integration=\"email\"}[15m])) or vector(-1)",
-          "legendFormat": "Email errors",
-          "instant": true,
-          "range": false,
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
           "refId": "D",
           "expr": "sum(increase(prometheus_notifications_errors_total{namespace=\"monitoring\"}[15m])) or vector(-1)",
           "legendFormat": "Send errors",
@@ -964,17 +953,6 @@
         }
       },
       "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(alertmanager_notifications_total{job=\"monitoring/backup-notifier\",integration=\"email\"})",
-          "legendFormat": "Email",
-          "instant": false,
-          "range": true,
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
         {
           "refId": "B",
           "expr": "sum(prometheus_notifications_sent_total{namespace=\"monitoring\"})",

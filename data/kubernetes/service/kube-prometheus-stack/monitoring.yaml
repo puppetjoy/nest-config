@@ -442,7 +442,6 @@ resources:
         - alert: NestBackupNotifierUnavailable
           expr: |
             absent(up{job="monitoring/backup-notifier"}) or max(up{job="monitoring/backup-notifier"}) != 1
-              or absent(alertmanager_notifications_failed_total{job="monitoring/backup-notifier",integration="email"})
               or min(alertmanager_config_last_reload_successful{job="monitoring/backup-notifier"}) != 1
               or absent(prometheus_notifications_alertmanagers_discovered{namespace="monitoring"})
               or max(prometheus_notifications_alertmanagers_discovered{namespace="monitoring"}) != 1
@@ -455,14 +454,13 @@ resources:
             runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
         - alert: NestBackupDeliveryFailed
           expr: |
-            sum(increase(alertmanager_notifications_failed_total{job="monitoring/backup-notifier",integration="email"}[15m])) > 0
-              or sum(increase(prometheus_notifications_errors_total{namespace="monitoring"}[15m])) > 0
+            sum(increase(prometheus_notifications_errors_total{namespace="monitoring"}[15m])) > 0
               or sum(increase(prometheus_notifications_dropped_total{namespace="monitoring"}[15m])) > 0
           for: 2m
           labels: {severity: critical, route: nest-backup}
           annotations:
             summary: Backup notification transport reported failures
-            description: Inspect Prometheus delivery errors and SMTP relay acceptance. Check the dashboard directly until recovery.
+            description: Inspect Prometheus delivery errors and Alertmanager readiness. Check the dashboard directly until recovery.
             dashboard_url: https://grafana.eyrie/d/nest-backup/backup-health
             runbook_url: https://gitlab.joyfullee.me/nest/config/-/blob/main/docs/backup-health.md
 
@@ -512,27 +510,13 @@ resources:
   backup_routes:
     apiVersion: v1
     kind: ConfigMap
-    metadata: {name: backup-routes-v2, namespace: monitoring}
+    metadata: {name: backup-routes-v3, namespace: monitoring}
     data:
       alertmanager.yml: |
         route:
           receiver: 'null'
-          group_by: [route]
-          group_wait: 1m
-          group_interval: 10m
-          repeat_interval: 24h
-          routes:
-          - receiver: nest-admin
-            matchers: ['route="nest-backup"', 'alertname=~"NestBackup.*"']
         receivers:
         - name: 'null'
-        - name: nest-admin
-          email_configs:
-          - to: nest@falcon.nest
-            from: nest@joyfullee.me
-            smarthost: smtp.nest:25
-            require_tls: false
-            send_resolved: true
   backup_notifier:
     apiVersion: apps/v1
     kind: Deployment
@@ -576,7 +560,7 @@ resources:
             - {name: notifier-state, mountPath: /state}
           volumes:
           - name: config
-            configMap: {name: backup-routes-v2}
+            configMap: {name: backup-routes-v3}
           - name: notifier-state
             persistentVolumeClaim: {claimName: backup-notifier-state}
   backup_endpoint:

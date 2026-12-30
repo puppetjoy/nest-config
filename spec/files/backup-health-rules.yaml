@@ -38,7 +38,7 @@ tests:
         values: '_ _ _ _ 60 300x14 0x10'
       - series: 'nest_backup_failure_seconds{namespace="test",producer="fixture"}'
         values: '1000x30'
-      - series: 'alertmanager_notifications_failed_total{job="monitoring/backup-notifier",integration="email"}'
+      - series: 'prometheus_notifications_errors_total{namespace="monitoring"}'
         values: '0x2 1x27'
     promql_expr_test:
       - expr: nest_backup:status
