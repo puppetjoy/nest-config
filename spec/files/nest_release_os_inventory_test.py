@@ -157,6 +157,28 @@ class InventoryTest(unittest.TestCase):
         self.freeze['graphs'][0]['executor_receipt']['inputs']['modules'][1]['content_digest'] = 'sha256:' + 'e'*64
         self.reject('executor substitution')
 
+    def test_shared_arm_executor_provenance(self):
+        # Keep both ARM64 partitions consistent with each other, but not ARM32.
+        for change in ('job and pipeline', 'module digest'):
+            with self.subTest(change=change):
+                self.freeze, self.receipts = fixture()
+                for part, receipt in zip(self.freeze['graphs'], self.receipts):
+                    graph = part['request']
+                    if graph['expectations']['members'][0]['cpu'] != 'cortex-a72':
+                        continue
+                    executor = part['executor_receipt']
+                    observed = receipt['rebuilt']['executor']
+                    if change == 'job and pipeline':
+                        graph['executor_job'].update(job=950, pipeline=850)
+                        executor.update(graph['executor_job'])
+                        observed['job'].update(graph['executor_job'])
+                        receipt.update(inputs=graph, graph_sha256=R['digest'](graph)[7:])
+                    else:
+                        executor['inputs']['modules'][1]['content_digest'] = 'sha256:' + 'e'*64
+                    observed['receipt_digest'] = R['digest'](executor)
+                    self.assertEqual(self.inventory['check_graph'](part, receipt)[0], 'cortex-a53')
+                self.reject('conflicting executor receipts for cortex-a53')
+
     def test_missing_member_even_if_omitted_from_selection(self):
         self.freeze['graphs'].pop()
         self.receipts.pop()
