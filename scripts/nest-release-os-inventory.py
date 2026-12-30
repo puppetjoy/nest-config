@@ -145,6 +145,7 @@ def join(selection, receipts):
         pipelines.add(receipt['graph_pipeline'])
         accepted[key] = receipt
     graphs, outputs, producers = [], {}, set()
+    executor_digests: dict[str, str] = {}
     for part in parts:
         fields(part, 'request executor_receipt', 'partition')
         request = part['request']
@@ -155,6 +156,9 @@ def join(selection, receipts):
         require(key in accepted, 'missing graph acceptance')
         receipt = accepted.pop(key)
         arch, rows = check_graph(part, receipt)
+        executor_digest = receipt['rebuilt']['executor']['receipt_digest']
+        require(executor_digests.setdefault(arch, executor_digest) == executor_digest,
+                f'conflicting executor receipts for {arch}')
         for name, output in rows.items():
             member, producer = output['member'], output['producer']
             identity = tuple(member[k] for k in ('stage', 'cpu', 'platform', 'variant'))

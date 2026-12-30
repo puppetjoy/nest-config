@@ -351,8 +351,11 @@ python3 scripts/nest-release-os-inventory.py selection.json acceptances/*.json >
 Supply exactly one acceptance per graph, in any order. Use the output only
 on exit zero. The validator checks the complete Stage 0–2 rebuild matrix,
 including normal and debug predecessor bindings across graphs. It excludes
-Cortex-A53 OS members but permits the shared ARM executor. A mixed release,
-changed source map or missing acceptance fails the check.
+Cortex-A53 OS members but requires ARM32 and ARM64 graphs to share the same
+`cortex-a53` executor receipt. Each executor architecture has its own canonical
+receipt digest across all graphs. Matching images alone are insufficient:
+the job, pipeline and build inputs must also match. A mixed release, changed
+source map or missing acceptance fails the check.
 
 `nest_os_inventory` records offline consistency only. It does not authenticate
 jobs, inspect registry bytes, establish image compatibility or bootability,
