@@ -67,9 +67,8 @@ health of `backup-health`, `joyride` and `joyride-test` before and after
 replacement. If the volume is unavailable, inspect firing alerts directly;
 recreating an empty claim loses suppression state and is not a restore.
 
-No other alert family goes
-to the Nest administrator. Check `nest_backup_scan_seconds`, `nest_backup_state`
-and the Alertmanager notification error counter before relying on a green view.
+Backup alerts are dashboard-only. Keep the silent receiver and verify
+`nest_backup_scan_seconds`, `nest_backup_state` and Prometheus delivery health.
 The observer reads metadata from the nine existing read-only destination
 mounts. Missing mounts prevent startup and trigger observer loss. Receipts and
 sizes, including referenced Joyride objects, are not a periodic content scrub.
@@ -132,8 +131,8 @@ sweep to clear a normal cadence overlap. Exercise the policy with
 
 Run `python3 -B spec/files/test_backup_health.py` for scheduler and destination
 controls. For a routing drill use one short-lived, clearly labeled NestBackup
-canary with `route=nest-backup`, verify delivery and resolution, and check
-relay acceptance. Do not simulate failure by moving backups or stopping jobs.
+canary with `route=nest-backup`, verify it appears and resolves in
+Alertmanager without sending mail. Do not simulate failure by moving backups or stopping jobs.
 
 ## Standalone Eyrie registry
 
@@ -161,8 +160,8 @@ verified media or re-stage separately; don't edit checksums to clear alerts.
    polls every five minutes, independent of the allocation walk. A stale
    scan invalidates a green status. An unavailable measurement is not zero.
    Falcon hosts the destinations, reader and notification workload. This
-   is a single cluster, not HA: loss of Falcon, Prometheus or SMTP can also
-   prevent the alert about that loss from arriving. Look directly at
+   is a single cluster, not HA: loss of Falcon or Prometheus can also
+   interrupt monitoring. Look directly at
    Prometheus targets, rule health and delivery counters during an incident.
 2. Compare scheduler success with destination age and the freshness budget.
    A recent success with no valid publication is **missing**, not healthy.
@@ -183,10 +182,8 @@ verified media or re-stage separately; don't edit checksums to clear alerts.
    not a restore receipt either. No uniform current drill evidence is
    available here. Consult the producer's independently verified drill.
 5. Compare Prometheus discovered endpoints (exactly one), errors and drops
-   with notifier readiness, reload success, email attempts and failures.
-   Inspect relay acceptance separately. After repair check the original
-   alert resolves, including grouped resolution delivery. Do not restart
-   the ephemeral sender to clear an alert.
+   with notifier readiness, reload success and active alerts. After repair
+   check that the original alert resolves in Alertmanager.
 
 ## Reusing the pattern
 
@@ -204,9 +201,7 @@ verified media or re-stage separately; don't edit checksums to clear alerts.
 * Aggregate away pod identity in PrometheusRule before alerting. Use warning
   for sustained producer or capacity issues, critical for broken notification
   transport. Explain the first check and link a runbook and dashboard.
-  Keep the default receiver silent. Only production `NestBackup.*` with
-  `route=nest-backup` goes to email, grouped by route with a one-minute wait,
-  ten-minute group interval, daily repeat and resolutions. Production still
+  Keep only the silent receiver. Review backup status in Dash. Production still
   observes the managed TEST backups. Never give trial rules this route or
   production discovery labels. Use a distinct trial dashboard selector and UID:
   existing Grafana sidecars can search across namespaces.
@@ -238,8 +233,5 @@ with `wget -qO-` and the following paths:
   check the Service selector and Prometheus alerting endpoints before
   changing any replicas.
 
-Check the notifier's `/metrics` for a successful reload and changes in
-email attempts and failures. A successful attempt is not inbox confirmation.
-For a sender replacement, preserve the state described above, check relay
-acceptance and resolution, and investigate unexpected repeats before
-retiring the previous recovery copy.
+Check the notifier’s `/metrics` for a successful reload and `/api/v2/status`
+for a single `null` receiver without integrations.
