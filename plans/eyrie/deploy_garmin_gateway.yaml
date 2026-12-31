@@ -1,0 +1,14 @@
+---
+description: 'Deploy the private Garmin gateway and restricted provider proxy'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: garmin-gateway
+      app: scratch
+      namespace: joyride-garmin
+      wait: true
+      render_to: $render_to
