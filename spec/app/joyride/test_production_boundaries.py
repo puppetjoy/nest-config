@@ -429,5 +429,23 @@ class GarminCandidate(unittest.TestCase):
         self.assertNotIn('8101', internal)
 
 
+    def test_garmin_relay_has_no_member_transport(self):
+        source = ROOT / 'data/kubernetes/service/garmin-relay.yaml'
+        relay = yaml.safe_load(source.read_text())['resources']
+        policy = relay['policy']['spec']
+        self.assertEqual(policy['ingress'][0]['from'], [{'ipBlock': {'cidr': '172.22.0.3/32'}}])
+        self.assertEqual(policy['egress'][0], {
+            'to': [{'podSelector': {'matchLabels': {'app': 'garmin-gateway'}}}],
+            'ports': [{'protocol': 'TCP', 'port': 8443}],
+        })
+        config = relay['config']['data']['nginx.conf']
+        for directive in ('ssl_verify_client on;', 'proxy_ssl_verify on;', 'proxy_next_upstream off;',
+                          'proxy_pass_request_headers off;', 'access_log off;'):
+            self.assertIn(directive, config)
+        self.assertEqual([line.strip() for line in config.splitlines() if line.strip().startswith('proxy_pass ')],
+                         ['proxy_pass https://garmin-public.joyride-garmin.svc.cluster.local;'] * 2)
+        self.assertNotIn('PRIVATE KEY', source.read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

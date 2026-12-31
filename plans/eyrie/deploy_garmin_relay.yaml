@@ -1,0 +1,14 @@
+---
+description: 'Deploy the mutually authenticated public Garmin relay'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: garmin-relay
+      app: scratch
+      namespace: joyride-garmin
+      wait: true
+      render_to: $render_to
