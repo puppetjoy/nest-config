@@ -15,6 +15,7 @@ resources:
       template:
         metadata:
           labels: *labels
+          annotations: {joyride.nest/ingress-revision: '2'}
         spec:
           automountServiceAccountToken: false
           enableServiceLinks: false
@@ -289,3 +290,4 @@ resources:
             }
             location / { return 404; }
           }
+        }
