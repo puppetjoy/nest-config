@@ -39,6 +39,19 @@ class nest::app::hermes::service {
     owner  => $nest::user,
     group  => $nest::user,
   }
+
+  # Links in both Service and Config depend on these directories. Keep them
+  # outside individual units and realize only targets enabled in the image.
+  if $facts['is_container'] {
+    @file { ["${systemd_user_dir}/default.target.wants", "${systemd_user_dir}/timers.target.wants"]:
+      ensure  => directory,
+      mode    => '0755',
+      owner   => $nest::user,
+      group   => $nest::user,
+      require => File[$systemd_user_dir],
+    }
+  }
+
   file { "${install_dir}/bin/manage-hermes-config":
     ensure  => file,
     mode    => '0755',

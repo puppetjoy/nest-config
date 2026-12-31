@@ -14,6 +14,14 @@ describe 'nest::lib::user_service' do
   let(:facts) { { is_container: true } }
 
   context 'in an offline image' do
+    let(:pre_condition) do
+      <<~PUPPET
+        @file { ['/home/joy/.config/systemd/user/timers.target.wants', '/home/joy/.config/systemd/user/default.target.wants']:
+          ensure => directory,
+        }
+      PUPPET
+    end
+
     it { is_expected.to compile.with_all_deps }
     it { is_expected.not_to contain_systemd__user_service('timer') }
     it do
@@ -35,6 +43,7 @@ describe 'nest::lib::user_service' do
     context 'when disabled' do
       let(:params) { super().merge(enable: false, ensure: 'stopped') }
 
+      it { is_expected.not_to contain_file('/home/joy/.config/systemd/user/timers.target.wants') }
       it { is_expected.to contain_file('/home/joy/.config/systemd/user/timers.target.wants/example.timer').with_ensure('absent') }
     end
   end

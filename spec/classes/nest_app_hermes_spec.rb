@@ -127,6 +127,24 @@ describe 'nest::app::hermes' do
       context 'on Owl' do
         let(:node) { 'owl' }
 
+        context 'in an offline image' do
+          let(:facts) { super().merge(is_container: true) }
+          let(:pre_condition) { super() + "file { '/var/lib/systemd/linger/joy': ensure => file }" }
+          let(:params) { super().merge(pm_enabled: true, instances: super()[:instances].merge('star' => { 'soul_content' => 'test star' })) }
+          let(:wants) { '/home/joy/.config/systemd/user/default.target.wants' }
+
+          it { is_expected.to compile.with_all_deps }
+          it { is_expected.to contain_file("#{wants}/hermes-gateway@talon.service").with_ensure('absent') }
+          it { is_expected.to contain_file("#{wants}/hermes-gateway.service").with_target('../hermes-gateway.service').that_requires("File[#{wants}]") }
+
+          it 'keeps shared directories in the service class, outside individual gateway and timer resources' do
+            [wants, '/home/joy/.config/systemd/user/timers.target.wants'].each do |path|
+              expect(catalogue).to contain_file(path).with(ensure: 'directory', owner: 'joy', group: 'joy', mode: '0755')
+              expect(catalogue.adjacent(catalogue.resource('Class', 'Nest::App::Hermes::Service')).map(&:ref)).to include("File[#{path}]")
+            end
+          end
+        end
+
         [true, false].each do |pm|
           context "with pm_enabled set to #{pm}" do
             let(:params) { super().merge(pm_enabled: pm, instances: super()[:instances].merge('star' => { 'soul_content' => 'test star' })) }
