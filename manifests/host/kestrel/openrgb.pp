@@ -12,18 +12,21 @@ class nest::host::kestrel::openrgb {
     mode    => '0644',
     source  => 'puppet:///modules/nest/host/kestrel/openrgb/60-openrgb.rules',
     require => Group['airgoo'],
-    notify  => Exec['reload-airgoo-rule'],
   }
 
-  exec { 'reload-airgoo-rule':
-    command     => '/usr/sbin/udevadm control --reload-rules',
-    refreshonly => true,
-    notify      => Exec['trigger-airgoo-rule'],
-  }
+  unless $facts['is_container'] {
+    exec { 'reload-airgoo-rule':
+      command     => '/usr/sbin/udevadm control --reload-rules',
+      refreshonly => true,
+      subscribe   => File['/etc/udev/rules.d/60-openrgb.rules'],
+      notify      => Exec['trigger-airgoo-rule'],
+    }
 
-  exec { 'trigger-airgoo-rule':
-    command     => '/usr/sbin/udevadm trigger --action=change --subsystem-match=usb --attr-match=idVendor=2486 --attr-match=idProduct=3f16 --settle',
-    refreshonly => true,
+    exec { 'trigger-airgoo-rule':
+      command     => '/usr/sbin/udevadm trigger --action=change --subsystem-match=usb --attr-match=idVendor=2486 --attr-match=idProduct=3f16 --settle',
+      refreshonly => true,
+      before      => Systemd::Manage_unit['openrgb-airgoo.service'],
+    }
   }
 
   file { '/usr/local/bin/airgoo':
@@ -53,7 +56,7 @@ class nest::host::kestrel::openrgb {
       'Restart'             => 'on-failure',
       'RestartSec'          => '5s',
     },
-    require       => [Nest::Lib::Package['app-misc/openrgb-airgoo'], Exec['trigger-airgoo-rule']],
+    require       => Nest::Lib::Package['app-misc/openrgb-airgoo'],
   }
 
   # Udev also requests this service when the device appears at boot.
