@@ -137,6 +137,7 @@ class nest::app::hermes::install {
     ensure   => present,
     provider => git,
     source   => $git_url,
+    branch   => $git_ref,
     tag      => 'hermes_source',
     require  => [
       File[$install_dir],
