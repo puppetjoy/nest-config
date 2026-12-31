@@ -19,6 +19,16 @@ resources:
   restore: {}
 
 values:
+  # Browser handoffs can appear in both request targets and Referer.
+  configInline:
+    accesslog-format: json
+    json-fields:
+      - '@timestamp'
+      - response_code
+      - response_flags
+      - duration
+      - bytes_received
+      - bytes_sent
   fullnameOverride: "%{nest::kubernetes::service}-test"
   contour:
     affinity: *affinity
