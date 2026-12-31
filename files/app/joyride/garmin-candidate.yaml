@@ -1,0 +1,371 @@
+---
+# Disconnected KubeCM input. Not Hiera data. No activation switch.
+resources:
+  ledger:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata: {name: garmin-ledger, namespace: joyride-garmin}
+    spec:
+      storageClassName: ''  # Only a separately prebound, retained POSIX volume.
+      volumeName: joyride-garmin-ledger
+      accessModes: [ReadWriteOncePod]
+      volumeMode: Filesystem
+      resources: {requests: {storage: 2Gi}}
+  gateway:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: garmin-gateway, namespace: joyride-garmin}
+    spec:
+      replicas: 0
+      strategy: {type: Recreate}
+      selector:
+        matchLabels: &labels {app: garmin-gateway}
+      template:
+        metadata:
+          labels: *labels
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          hostAliases:
+          - ip: 10.96.0.61
+            hostnames: [diauth.garmin.com, apis.garmin.com]
+          imagePullSecrets: [{name: garmin-pull}]
+          terminationGracePeriodSeconds: 120
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+          - name: public
+            image: '%{lookup(''garmin_backend_image'')}'
+            command: [gunicorn]
+            args:
+            - --bind=127.0.0.1:8101
+            - --forwarded-allow-ips=127.0.0.1
+            - --error-logfile=/dev/null
+            - --access-logfile=/dev/null
+            - --capture-output
+            - --workers=1
+            - --timeout=90
+            - --graceful-timeout=95
+            - core.garmin_edge:application
+            env:
+            - {name: GARMIN_LISTENER, value: public}
+            - name: GARMIN_CLIENT_ID
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_CLIENT_ID}
+            - name: GARMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_CLIENT_SECRET}
+            - name: GARMIN_TEST_CALLER
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_TEST_CALLER}
+            - name: GARMIN_PRODUCTION_CALLER
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_PRODUCTION_CALLER}
+            - name: GARMIN_TEST_VAULT_KEY
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_TEST_VAULT_KEY}
+            - name: GARMIN_PRODUCTION_VAULT_KEY
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_PRODUCTION_VAULT_KEY}
+            securityContext: &restricted
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            readinessProbe:
+              exec:
+                command: [python, -c, 'import socket; socket.create_connection(("127.0.0.1", 8101), timeout=2).close()']
+              timeoutSeconds: 4
+            volumeMounts:
+            - {name: ledger, mountPath: /data}
+            - {name: public-tmp, mountPath: /tmp}
+          - name: private
+            image: '%{lookup(''garmin_backend_image'')}'
+            command: [gunicorn]
+            args:
+            - --bind=127.0.0.1:8102
+            - --forwarded-allow-ips=127.0.0.1
+            - --error-logfile=/dev/null
+            - --access-logfile=/dev/null
+            - --capture-output
+            - --workers=1
+            - --timeout=90
+            - --graceful-timeout=95
+            - core.garmin_edge:application
+            env:
+            - {name: GARMIN_LISTENER, value: private}
+            - name: GARMIN_CLIENT_ID
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_CLIENT_ID}
+            - name: GARMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_CLIENT_SECRET}
+            - name: GARMIN_TEST_CALLER
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_TEST_CALLER}
+            - name: GARMIN_PRODUCTION_CALLER
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_PRODUCTION_CALLER}
+            - name: GARMIN_TEST_VAULT_KEY
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_TEST_VAULT_KEY}
+            - name: GARMIN_PRODUCTION_VAULT_KEY
+              valueFrom:
+                secretKeyRef: {name: garmin-provider, key: GARMIN_PRODUCTION_VAULT_KEY}
+            securityContext: *restricted
+            readinessProbe:
+              exec:
+                command: [python, -c, 'import socket; socket.create_connection(("127.0.0.1", 8102), timeout=2).close()']
+              timeoutSeconds: 4
+            volumeMounts:
+            - {name: ledger, mountPath: /data}
+            - {name: private-tmp, mountPath: /tmp}
+          - name: ingress
+            image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+            command: [nginx, -g, 'daemon off;']
+            securityContext: *restricted
+            readinessProbe:
+              tcpSocket: {port: 8443}
+            volumeMounts:
+            - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: public-tls, mountPath: /tls/public, readOnly: true}
+            - {name: private-tls, mountPath: /tls/private, readOnly: true}
+            - {name: nginx-tmp, mountPath: /tmp}
+          volumes:
+          - name: ledger
+            persistentVolumeClaim: {claimName: garmin-ledger}
+          - {name: public-tmp, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+          - {name: private-tmp, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+          - {name: nginx-tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
+          - {name: config, configMap: {name: garmin-ingress}}
+          - {name: public-tls, secret: {secretName: garmin-public-tls}}
+          - {name: private-tls, secret: {secretName: garmin-private-tls}}
+  public:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-public, namespace: joyride-garmin}
+    spec:
+      selector: *labels
+      ports: [{port: 443, targetPort: 8443}]
+  private:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-gateway, namespace: joyride-garmin}
+    spec:
+      clusterIP: 10.96.0.60
+      selector: *labels
+      ports: [{port: 443, targetPort: 9443}]
+  isolation:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: garmin-isolation, namespace: joyride-garmin}
+    spec:
+      podSelector: {matchLabels: *labels}
+      policyTypes: [Ingress, Egress]
+      ingress:
+      - ports: [{protocol: TCP, port: 8443}]
+        from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: joyride-garmin}}
+          podSelector: {matchLabels: {app: garmin-public-relay}}
+      - ports: [{protocol: TCP, port: 9443}]
+        from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: test}}
+          podSelector: {matchLabels: {app: joyride-test}}
+      # No DNS or Internet access in the credential-bearing pod.
+      egress:
+      - ports: [{protocol: TCP, port: 8444}]
+        to:
+        - podSelector: {matchLabels: &egress {app: garmin-egress}}
+  provider_service:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-egress, namespace: joyride-garmin}
+    spec:
+      clusterIP: 10.96.0.61
+      selector: *egress
+      ports: [{port: 443, targetPort: 8444}]
+  provider_policy:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: garmin-egress, namespace: joyride-garmin}
+    spec:
+      podSelector: {matchLabels: *egress}
+      policyTypes: [Ingress, Egress]
+      ingress:
+      - from: [{podSelector: {matchLabels: *labels}}]
+        ports: [{protocol: TCP, port: 8444}]
+      egress:
+      - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+        to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      - ports: [{protocol: TCP, port: 443}]
+        to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3]
+  provider_proxy:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: garmin-egress, namespace: joyride-garmin}
+    spec:
+      replicas: 0
+      selector: {matchLabels: *egress}
+      template:
+        metadata: {labels: *egress}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+          - name: egress
+            image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+            command: [nginx, -g, 'daemon off;']
+            securityContext: *restricted
+            readinessProbe: {tcpSocket: {port: 8444}}
+            volumeMounts:
+            - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          volumes:
+          - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+          - {name: config, configMap: {name: garmin-egress}}
+  provider_config:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: garmin-egress, namespace: joyride-garmin}
+    data:
+      nginx.conf: |
+        pid /tmp/nginx.pid;
+        error_log /dev/null;
+        events { worker_connections 128; }
+        stream {
+          resolver 10.96.0.10 ipv6=off valid=30s;
+          resolver_timeout 2s;
+          map $ssl_preread_server_name $provider {
+            default "";
+            diauth.garmin.com diauth.garmin.com:443;
+            apis.garmin.com apis.garmin.com:443;
+          }
+          server {
+            listen 8444;
+            ssl_preread on;
+            preread_timeout 3s;
+            proxy_connect_timeout 3s;
+            proxy_timeout 10s;
+            proxy_next_upstream off;
+            proxy_pass $provider;
+          }
+        }
+  private_certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: garmin-private, namespace: joyride-garmin}
+    spec:
+      secretName: garmin-private-tls
+      issuerRef: {kind: ClusterIssuer, name: eyrie-ca}
+      dnsNames: [garmin-gateway.eyrie]
+  public_certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: garmin-public, namespace: joyride-garmin}
+    spec:
+      secretName: garmin-public-tls
+      issuerRef: {kind: ClusterIssuer, name: eyrie-ca}
+      dnsNames: [garmin-public.joyride-garmin.svc.cluster.local]
+  config:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: garmin-ingress, namespace: joyride-garmin}
+    data:
+      nginx.conf: |
+        pid /tmp/nginx.pid;
+        error_log /dev/null;
+        events { worker_connections 256; }
+        http {
+          access_log off;
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          limit_req_zone $binary_remote_addr zone=clients:1m rate=3r/s;
+          limit_req zone=clients burst=8 nodelay;
+          limit_req_status 429;
+          proxy_http_version 1.1;
+          proxy_pass_request_headers off;
+          proxy_next_upstream off;
+          proxy_redirect off;
+          proxy_read_timeout 95s;
+          proxy_buffering off;
+          add_header Referrer-Policy no-referrer always;
+          add_header Cache-Control no-store always;
+          map "$request_method:$http_content_length:$http_content_type" $json_post {
+            default 0;
+            ~^POST:[1-9][0-9]*:application/json$ 1;
+          }
+          server {
+            listen 8443 ssl;
+            ssl_certificate /tls/public/tls.crt;
+            ssl_certificate_key /tls/public/tls.key;
+            client_max_body_size 32768;
+            if ($http_host !~ ^joyridedc\.com$) { return 400; }
+            if ($http_transfer_encoding != "") { return 400; }
+            proxy_set_header Host joyridedc.com;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header Content-Type $http_content_type;
+            location = /api/garmin/callback {
+              if ($request !~ "^GET /api/garmin/callback[?][^ ]+ HTTP/") { return 400; }
+              if ($http_content_length !~ ^(0)?$) { return 400; }
+              proxy_pass http://127.0.0.1:8101;
+            }
+            location ~ ^/api/garmin/webhooks/(permissions|deregistration)$ {
+              if ($request !~ "^POST /api/garmin/webhooks/(permissions|deregistration) HTTP/") { return 400; }
+              if ($json_post = 0) { return 400; }
+              proxy_pass http://127.0.0.1:8101;
+            }
+            location / { return 404; }
+          }
+          server {
+            listen 9443 ssl;
+            ssl_certificate /tls/private/tls.crt;
+            ssl_certificate_key /tls/private/tls.key;
+            client_max_body_size 4m;
+            if ($http_host !~ ^garmin-gateway\.eyrie$) { return 400; }
+            if ($http_transfer_encoding != "") { return 400; }
+            location = /v1/garmin {
+              if ($request !~ "^POST /v1/garmin HTTP/") { return 400; }
+              if ($json_post = 0) { return 400; }
+              proxy_set_header Host garmin-gateway.eyrie;
+              proxy_set_header X-Forwarded-Proto https;
+              proxy_set_header Content-Type application/json;
+              proxy_set_header Authorization $http_authorization;
+              proxy_pass http://127.0.0.1:8102;
+            }
+            location / { return 404; }
+          }
+        }
+
+# Separate env list additions for the named web container only. Each Secret
+# lives in its own namespace. Never import the provider Secret into either.
+member_env:
+  test:
+  - name: GARMIN_TEST_GATEWAY_TOKEN
+    valueFrom:
+      secretKeyRef: {name: joyride-test-garmin, key: caller}
+  - name: GARMIN_TEST_TOKEN_KEY
+    valueFrom:
+      secretKeyRef: {name: joyride-test-garmin, key: keyring}
+  joyride:
+  - name: GARMIN_GATEWAY_TOKEN
+    valueFrom:
+      secretKeyRef: {name: joyride-garmin, key: caller}
+  - name: GARMIN_TOKEN_KEY
+    valueFrom:
+      secretKeyRef: {name: joyride-garmin, key: keyring}
