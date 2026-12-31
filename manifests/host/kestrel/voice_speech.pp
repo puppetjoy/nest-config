@@ -12,7 +12,10 @@ class nest::host::kestrel::voice_speech {
     ensure => file,
     mode   => '0644',
     source => 'puppet:///modules/nest/voice-speech/service.py',
-    notify => Service['container-voice-speech'],
+  }
+
+  unless $facts['is_container'] {
+    File['/usr/local/lib/nest-speech.py'] ~> Service['container-voice-speech']
   }
 
   nest::lib::container { 'voice-speech':
