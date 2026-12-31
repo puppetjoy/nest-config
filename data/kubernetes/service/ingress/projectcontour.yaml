@@ -3,6 +3,16 @@
 service_name: ingress
 
 values:
+  # Browser handoffs can appear in both request targets and Referer.
+  configInline:
+    accesslog-format: json
+    json-fields:
+      - '@timestamp'
+      - response_code
+      - response_flags
+      - duration
+      - bytes_received
+      - bytes_sent
   contour:
     manageCRDs: true
     ingressClass:

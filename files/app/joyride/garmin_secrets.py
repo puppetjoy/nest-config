@@ -81,7 +81,7 @@ def encoded(values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage', choices=('pull', 'bootstrap', 'provider', 'member'))
+    parser.add_argument('stage', choices=('pull', 'bootstrap', 'provider', 'member', 'production'))
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     check_binding()
@@ -126,7 +126,34 @@ def main():
         provision(NS, 'garmin-provider', encoded(app), args.apply)
     else:
         require(get(NS, 'secret', 'garmin-provider')['data'] == encoded(app))
-        provision('test', 'joyride-test-garmin', encoded(member), args.apply)
+        if args.stage == 'member':
+            provision('test', 'joyride-test-garmin', encoded(member), args.apply)
+            return
+        # Keep production member encryption independent of both gateway
+        # vaults and TEST. Persist encrypted custody before first install.
+        path = ROOT / 'production-member-v1.eyaml'
+        if path.exists():
+            raw = path.read_bytes()
+        else:
+            require(not get('joyride', 'secret', 'joyride-garmin'))
+            fresh = {'MEMBER': generate()['MEMBER']}
+            raw = encrypt(fresh)
+            require(decrypt(raw) == fresh)
+            if args.apply:
+                with path.open('xb') as file:
+                    file.write(raw)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.fsync(os.open(ROOT, os.O_DIRECTORY))
+                require(path.read_bytes() == raw)
+        production = decrypt(raw)
+        require(set(production) == {'MEMBER'})
+        key = production['MEMBER']
+        decoded = base64.urlsafe_b64decode(key)
+        require(len(decoded) == 32 and base64.urlsafe_b64encode(decoded).decode() == key)
+        require(key not in values.values() and 'v1:' + key != member['TOKEN_KEY'])
+        caller = {'GATEWAY_TOKEN': values['PRODUCTION_CALLER'], 'TOKEN_KEY': 'v1:' + key}
+        provision('joyride', 'joyride-garmin', encoded(caller), args.apply)
 
 
 if __name__ == '__main__':
