@@ -417,6 +417,9 @@ class GarminCandidate(unittest.TestCase):
         self.assertEqual(peers, {8443: {('joyride-garmin', 'garmin-public-relay')},
                                  9443: {('test', 'joyride-test')}})
         nginx = resources['config']['data']['nginx.conf']
+        service = ROOT / 'data/kubernetes/service/garmin-gateway.yaml'
+        deployed = yaml.safe_load(service.read_text())['resources']
+        self.assertEqual(deployed['config']['data']['nginx.conf'], nginx)
         external, internal = nginx.split('listen 9443 ssl;')
         self.assertIn('proxy_pass_request_headers off;', external)
         self.assertIn('proxy_next_upstream off;', external)
