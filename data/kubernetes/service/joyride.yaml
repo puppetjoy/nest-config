@@ -1,7 +1,7 @@
 # Production service resources; TEST has independent service and namespace scope
 # Private proxy budget covers 16 buffered 192 MiB uploads plus process overhead
 # Joyride c5824957, qualified by TEST pipeline 16814.
-joyride_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:753e6750825b3d429737e22c5e8f1416d04e88b728ed5e6375ad647a55d599d6
+joyride_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:a4899bac36b1e0026dea5bb6b207c31abd000636f390b15acb610e79ea7cdfc3
 joyride_operations_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:de6190b0f3c81c1133a0f25ac9119d2f3e8124788b4e9e14c579bf452312f263
 resources:
   trust:

@@ -1,5 +1,5 @@
 ---
-garmin_backend_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:0deba4962463a1ed32353da2172564a360639be50552596acd35dd588a65c11e
+garmin_backend_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:a4899bac36b1e0026dea5bb6b207c31abd000636f390b15acb610e79ea7cdfc3
 resources:
   nest_registry_auths: {}
   registry_auths: {}
