@@ -750,6 +750,9 @@ resources:
             nest/bootstrap-gate-sha256: '%{nest::service::joyride::bootstrap_gate_sha256}'
         spec:
           terminationGracePeriodSeconds: 150
+          hostAliases:
+          - ip: 10.96.0.60
+            hostnames: [garmin-gateway.eyrie]
           automountServiceAccountToken: false
           nodeSelector:
             node-role.kubernetes.io/worker: ''
@@ -784,7 +787,13 @@ resources:
             envFrom:
             - secretRef:
                 name: '%{nest::kubernetes::service}-runtime'
+            - prefix: GARMIN_TEST_
+              secretRef: {name: joyride-test-garmin}
             volumeMounts:
+            - name: garmin-ca
+              mountPath: /etc/ssl/certs/7c784f69.0
+              subPath: 7c784f69.0
+              readOnly: true
             - name: data
               mountPath: /data
               readOnly: true
@@ -829,6 +838,8 @@ resources:
               periodSeconds: 15
           # Only internal ingress/private backchannel can reach this listener.
           volumes:
+          - name: garmin-ca
+            configMap: {name: joyride-test-garmin-ca}
           - name: bootstrap-gate
             configMap:
               name: '%{nest::kubernetes::service}-scripts'
