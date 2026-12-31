@@ -3,6 +3,17 @@ class nest::service::falcon_watch (
   Optional[Sensitive[String[1]]] $key = undef,
 ) {
   $root = '/usr/local/lib/falcon-watch'
+  $offline = ($facts['is_container'] and !$facts['systemd'])
+  if $offline {
+    $reload = undef
+  } else {
+    exec { 'falcon-watch-reload':
+      command     => '/bin/systemctl daemon-reload',
+      refreshonly => true,
+    }
+    $reload = Exec['falcon-watch-reload']
+  }
+
   case $trusted['certname'] {
     'falcon': {
       $units = ['sampler', 'journal', 'console-log']
@@ -14,7 +25,7 @@ class nest::service::falcon_watch (
       group { 'falcon-watch':
         ensure => present,
         system => true,
-        before => Exec['falcon-watch-reload'],
+        before => $reload,
       }
       file { '/usr/local/sbin/falcon-sol':
         ensure => link,
@@ -38,7 +49,7 @@ class nest::service::falcon_watch (
       content   => $key,
       backup    => false,
       show_diff => false,
-      notify    => Exec['falcon-watch-reload'],
+      notify    => $reload,
     }
   }
   file { $root:
@@ -50,12 +61,8 @@ class nest::service::falcon_watch (
       ensure => file,
       source => "puppet:///modules/nest/falcon-watch/${script}",
       mode   => '0755',
-      notify => Exec['falcon-watch-reload'],
+      notify => $reload,
     }
-  }
-  exec { 'falcon-watch-reload':
-    command     => '/bin/systemctl daemon-reload',
-    refreshonly => true,
   }
   $units.each |$unit| {
     $name = "falcon-${unit}.service"
@@ -63,18 +70,26 @@ class nest::service::falcon_watch (
       ensure => file,
       mode   => '0644',
       source => "puppet:///modules/nest/falcon-watch/${name}",
-      notify => Exec['falcon-watch-reload'],
+      notify => $reload,
     }
-    # BMC polling and recorder updates must not release the live SOL payload.
-    $refresh = $unit ? {
-      'sol'   => File["/etc/systemd/system/${name}"],
-      default => Exec['falcon-watch-reload'],
-    }
-    service { $name:
-      ensure    => running,
-      enable    => true,
-      require   => Exec['falcon-watch-reload'],
-      subscribe => $refresh,
+    if $offline {
+      service { $name:
+        enable   => true,
+        provider => 'systemd_offline',
+        require  => File["/etc/systemd/system/${name}"],
+      }
+    } else {
+      # BMC polling and recorder updates must not release the live SOL payload.
+      $refresh = $unit ? {
+        'sol'   => File["/etc/systemd/system/${name}"],
+        default => $reload,
+      }
+      service { $name:
+        ensure    => running,
+        enable    => true,
+        require   => $reload,
+        subscribe => $refresh,
+      }
     }
   }
 }
