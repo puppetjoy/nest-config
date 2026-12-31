@@ -2,6 +2,17 @@
 class nest::host::kestrel::eyrie_storage {
   tag('eyrie_storage')
 
+  # Both S3 mountpoint directories autorequire this parent in the image.
+  # On Kestrel the live mount supplies it instead.
+  if $facts['is_container'] {
+    file { '/srv/eyrie':
+      ensure => directory,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0700',
+    }
+  }
+
   file { '/usr/local/sbin/eyrie-storage':
     ensure => file,
     owner  => 'root',
