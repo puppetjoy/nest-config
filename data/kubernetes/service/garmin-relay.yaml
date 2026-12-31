@@ -1,0 +1,165 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: garmin-relay, namespace: joyride-garmin}
+    spec:
+      secretName: garmin-relay-tls
+      issuerRef: {name: eyrie-ca, kind: ClusterIssuer}
+      dnsNames: [garmin-relay.eyrie]
+      ipAddresses: [172.21.0.4]
+  service:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-public-relay, namespace: joyride-garmin}
+    spec:
+      type: LoadBalancer
+      externalTrafficPolicy: Local
+      loadBalancerIP: 172.21.0.4
+      loadBalancerSourceRanges: [172.22.0.3/32]
+      selector: &labels {app: garmin-public-relay}
+      ports: [{port: 443, targetPort: 8443}]
+  policy:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: garmin-public-relay, namespace: joyride-garmin}
+    spec:
+      podSelector: {matchLabels: *labels}
+      policyTypes: [Ingress, Egress]
+      ingress:
+      - from: [{ipBlock: {cidr: 172.22.0.3/32}}]
+        ports: [{port: 8443, protocol: TCP}]
+      egress:
+      - to: [{podSelector: {matchLabels: {app: garmin-gateway}}}]
+        ports: [{port: 8443, protocol: TCP}]
+      - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  deployment:
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: garmin-public-relay, namespace: joyride-garmin}
+    spec:
+      replicas: 1
+      selector: {matchLabels: *labels}
+      template:
+        metadata:
+          labels: *labels
+          annotations: {joyride.nest/relay-revision: '1'}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector: {node-role.kubernetes.io/worker: ''}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+          - name: relay
+            image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+            command: [nginx, -g, 'daemon off;']
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            readinessProbe: {tcpSocket: {port: 8443}}
+            volumeMounts:
+            - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: config, mountPath: /trust, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          volumes:
+          - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+          - {name: config, configMap: {name: garmin-public-relay}}
+          - {name: tls, secret: {secretName: garmin-relay-tls}}
+  config:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: garmin-public-relay, namespace: joyride-garmin}
+    data:
+      apache.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIENTCCAp2gAwIBAgIUHzOUmihAFLES9VM37UOLGizLhjMwDQYJKoZIhvcNAQEL
+        BQAwGTEXMBUGA1UEAwwOam95cmlkZS1hcGFjaGUwHhcNMjYxMjMxMDE1MDE2WhcN
+        MjgxMjMwMDE1MDE2WjAZMRcwFQYDVQQDDA5qb3lyaWRlLWFwYWNoZTCCAaIwDQYJ
+        KoZIhvcNAQEBBQADggGPADCCAYoCggGBAM0MFILvL+tuq4uN25BVNr1JDF8PVPxP
+        6dAOjI8MexGd7K+1DRdMwEkzhwZfr6fTGSue5Ey9uezucYi9Y78sR4ZcSJF7ABuM
+        5kYyyocnhh+LpZWyHF+0UOCh1t2MKJuU8HkVxCtwZITEbs4uNHa98V4SspzrXDJd
+        TeCd7j/1iCMgfrlFU6Z5oI6y2MLqxByqzICiOmY2QDYOM/DcZKMmtWYvCE/R28ea
+        TVbu6PytG8C6+pogtfACIOjp/Ed2P0wqgG0+fMVYrIPdKn5xbL8r3z/pabowW8VR
+        Yj/jVEMgmGK01GhVvjWCrcbHtuucw1dRKTGdqrFZQZFS1KmDcXXkBHSgObVPhXF3
+        BXXs8cfoXcssTU9OTsd79HgjlmSVTHNunbBV3RSYA9/KThYew1GR5O4H1IxBKOTn
+        OBWjVKNlRJ03ZrQuRKZ5zDN0bkX1kFraJGWoOuBX327v3kU8WN+GK06LIrUDZ/Dm
+        PtSFZUC+dEBIGjEWaEHqlWPXUOXsekdnwQIDAQABo3UwczAdBgNVHQ4EFgQUlTeq
+        YcQvc6go0HkEmg4K5sz95dMwHwYDVR0jBBgwFoAUlTeqYcQvc6go0HkEmg4K5sz9
+        5dMwDAYDVR0TAQH/BAIwADATBgNVHSUEDDAKBggrBgEFBQcDAjAOBgNVHQ8BAf8E
+        BAMCB4AwDQYJKoZIhvcNAQELBQADggGBALoqPxzvpMAu7rYKre/FZkf/43TS+zPt
+        LdhTK2GEdQE4nsjLpvCO3NeYUmU/tgvOYt2LdPDxTsm+CP5YVN0mSmPRCshL90MQ
+        C3MIhi47wO1j/Ty34gUb/XypkpIOr/zczLTYeF0JA+O3P075f/Ccc8HFocguOwbl
+        MlchjSPQnM+Shc8whkkpEFH1fSikcljr9Pai5BIpdyt4nAqovTrOSfepBncqrx71
+        yCUPUBtVbPYquA7+jS9lC0jNKRW+T3h2Po66EKPN4UCBf/125UR7niFzXL3GwruL
+        S7kpcNXVeiUxejNheNi+VRylMnwgArEHdEAtjNhLTZBkCw9EB9EYZ5ov44bo4Ypu
+        ReiLc70dtmd10s0u+k0RNwGWYTq8lNJBrZ73quzqBf6xT36nxNAnUma2ZUdD3Ihn
+        +D9zhPumb3GGUPHDDvHoOu59SVS1qZmuE6aiAYtqa1h6mCBI80lLhDduBWk8A6EU
+        lnAwvZQ00U7vOdTZ8UMfVdrTko8iFMUZaw==
+        -----END CERTIFICATE-----
+      nginx.conf: |
+        pid /tmp/nginx.pid;
+        error_log /dev/null;
+        events { worker_connections 128; }
+        http {
+          access_log off;
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          limit_req_zone $binary_remote_addr zone=edge:1m rate=3r/s;
+          server {
+            listen 8443 ssl;
+            ssl_certificate /tls/tls.crt;
+            ssl_certificate_key /tls/tls.key;
+            ssl_client_certificate /trust/apache.crt;
+            ssl_verify_client on;
+            ssl_session_tickets off;
+            limit_req zone=edge burst=8 nodelay;
+            limit_req_status 429;
+            client_max_body_size 32768;
+            client_body_timeout 5s;
+            client_header_timeout 5s;
+            if ($http_host !~ ^joyridedc\.com$) { return 400; }
+            if ($http_transfer_encoding != "") { return 400; }
+            if ($http_content_encoding != "") { return 400; }
+            proxy_http_version 1.1;
+            proxy_pass_request_headers off;
+            proxy_set_header Host joyridedc.com;
+            proxy_set_header Content-Type $http_content_type;
+            proxy_ssl_server_name on;
+            proxy_ssl_name garmin-public.joyride-garmin.svc.cluster.local;
+            proxy_ssl_verify on;
+            proxy_ssl_trusted_certificate /tls/ca.crt;
+            proxy_next_upstream off;
+            proxy_read_timeout 96s;
+            proxy_redirect off;
+            proxy_buffering off;
+            proxy_hide_header Set-Cookie;
+            location = /api/garmin/callback {
+              if ($request !~ "^GET /api/garmin/callback[?][^ ]+ HTTP/1[.]1$") { return 400; }
+              if ($http_content_length !~ ^(0)?$) { return 400; }
+              proxy_pass https://garmin-public.joyride-garmin.svc.cluster.local;
+            }
+            location ~ ^/api/garmin/webhooks/(permissions|deregistration)$ {
+              if ($request !~ "^POST /api/garmin/webhooks/(permissions|deregistration) HTTP/1[.]1$") { return 400; }
+              if ($http_content_length !~ ^[1-9][0-9]*$) { return 400; }
+              if ($http_content_type != application/json) { return 400; }
+              proxy_pass https://garmin-public.joyride-garmin.svc.cluster.local;
+            }
+            location / { return 404; }
+          }
+        }
