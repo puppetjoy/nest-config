@@ -6,6 +6,7 @@ class nest::service::flight_deck_snapshot {
   $hermes_home = $nest::app::hermes::managed_home
   # The serving pods still read this export. Only the source board follows Hermes.
   $root = '/home/joy/.hermes/flight-deck/snapshots'
+  $parent = dirname($root)
 
   $launcher = '/usr/local/bin/flight-deck-snapshot-admitted.py'
 
@@ -24,12 +25,13 @@ class nest::service::flight_deck_snapshot {
     revision => '057b9638c48c9c1eec70c9f7a489768e63609a8a',
   }
 
-  file { $root:
+  file { [$parent, $root]:
     ensure => directory,
     owner  => 'joy',
     group  => 'joy',
     mode   => '0700',
   }
+  File[$hermes_home] -> File[$parent] -> File[$root]
 
   $boards = {
     'flight-deck-dev-snapshot'       => 'agent-requests-dev',
