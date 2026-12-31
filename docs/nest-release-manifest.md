@@ -1033,3 +1033,56 @@ missing debug/member rows, moved pins, stale executors, wrong firmware/CPU/mode,
 identity overlap, unclassified tools, failed publication and malformed JSON.
 It performs no network access, Podman build, ZFS operation or live host action.
 The existing all-branch CI fixture job runs this suite.
+
+## Ordinary Stage 3 generation binding (schema 1)
+
+Use this only for existing per-host builds, not frozen candidates or payloads.
+The release owner independently pins the complete OS join, selected builds and
+publication receipts. Do not take expected hashes from the candidate under test.
+The CLI requires canonical bytes for all three: sorted keys, ASCII escapes,
+compact separators and one final LF, as in `canonical()` here. A digest is
+`sha256:` plus the lowercase SHA-256 of those bytes, including for nested rows.
+
+```sh
+python3 scripts/nest-release-manifest.py --ordinary-pins pins.json \
+  --inventory inventory.json --build-inputs build-inputs.json \
+  --candidate publications.json --output-dir "$existing_absolute_directory"
+```
+
+Omit `--output-dir` for read-only validation. Supply these exact objects:
+
+* `pins.json`: `release` (build release token), `inventory_digest`,
+  `inputs_digest`, `publications_digest`. The validation summary's
+  `expectations_digest` hashes this object, not a frozen selection.
+* `inventory.json`: unchanged complete `nest_os_inventory` from
+  `nest-release-os-inventory.py`. Its trusted join establishes selection and
+  graph receipts; never filter to the wave or only the used predecessors.
+* `build-inputs.json`: `release`, `os_inventory_sha256` (bare inventory hex),
+  `builds` (one row per selected host). Each row has `host`, `builder`,
+  `container` (full hex ID), `job` and `pipeline` (positive nest/stage3 IDs),
+  `stage3` and `served_config` (actual commit SHAs), `executor` (`source`
+  commit and `image` digest reference), `executor_config` (bare config hex),
+  `runner_digest` (runner image digest reference, recorded separately),
+  `predecessor` (Stage 2 member ID), `stage2` (its exact image reference),
+  and `compatibility` (its kernel, modules_abi, firmware and bootloader map).
+* `publications.json`: `schema` 1, `kind` `nest_ordinary_publications`,
+  `release`, `inputs_digest` and `outputs` (one per build). Each output has
+  `host`, `build_digest` (digest of that complete build row), `identity`,
+  `export` and `finish`. `identity` contains `path` `/nest/hosts/<host>`,
+  `verified` true and `evidence_digest` of the independently verified,
+  host-specific identity receipt. No UUID, credentials or private material.
+  Use the transfer export sidecar (`archive_digest`, `content_digest`) and
+  finish receipt (`archive_digest`, `root`) verbatim. The root contains
+  `path` `/nest/releases/<release>/hosts/<host>`, decimal string
+  `dataset_guid` and `content_digest`. Retain the underlying evidence outside
+  this manifest; confirm export intent names the pinned container before
+  pinning the publication set. A hash alone does not verify a resource.
+
+Pass the retained `nest_ordinary_release_manifest` (not the summary) to
+`python3 tasks/update_generation_binding.py < binding.json` as `manifest`
+with the usual `policies` and optional `scope`. Independently pin the full
+`manifest_digest` as policy and wave `release`; `build_release` remains the
+build token. Revalidation covers all hosts before projecting `stage3-<host>`
+for the requested subset. The result does not authorize reset, acceptance or
+promotion. Frozen-only consumers such as `retain_update_catalog.py` and
+promotion tooling do not accept this new kind. No storage work is performed.
