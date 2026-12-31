@@ -127,6 +127,24 @@ describe 'nest::app::hermes' do
       context 'on Owl' do
         let(:node) { 'owl' }
 
+        [true, false].each do |container|
+          context "with Flight Deck snapshots and is_container set to #{container}" do
+            let(:facts) { super().merge(is_container: container) }
+            let(:params) { super().merge(pm_enabled: true, instances: super()[:instances].merge('star' => { 'soul_content' => 'test star' })) }
+            let(:pre_condition) { container ? super() + "file { '/var/lib/systemd/linger/joy': ensure => file }" : super() }
+            let(:post_condition) { 'include nest::service::flight_deck_snapshot' }
+            let(:home) { '/home/joy/.hermes' }
+            let(:parent) { "#{home}/flight-deck" }
+
+            it { is_expected.to compile.with_all_deps }
+
+            it 'creates the private export parent between the managed home and snapshots' do
+              expect(catalogue).to contain_file(parent).with(ensure: 'directory', owner: 'joy', group: 'joy', mode: '0700')
+              expect(catalogue).to contain_file(parent).that_requires("File[#{home}]").that_comes_before("File[#{parent}/snapshots]")
+            end
+          end
+        end
+
         context 'in an offline image' do
           let(:facts) { super().merge(is_container: true) }
           let(:pre_condition) { super() + "file { '/var/lib/systemd/linger/joy': ensure => file }" }
