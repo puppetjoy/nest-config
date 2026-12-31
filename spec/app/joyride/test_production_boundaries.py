@@ -372,5 +372,54 @@ class ProductionBoundaries(unittest.TestCase):
         self.assertNotIn('joyride_gateway', activation)
 
 
+class GarminCandidate(unittest.TestCase):
+    def test_disconnected_gateway(self):
+        source = ROOT / 'files/app/joyride/garmin-candidate.yaml'
+        candidate = yaml.safe_load(source.read_text())
+        resources = candidate['resources']
+        for resource in resources.values():
+            self.assertEqual(resource['metadata']['namespace'], 'joyride-garmin')
+            self.assertNotIn(resource['kind'], ('Secret', 'Ingress'))
+        deployment = resources['gateway']['spec']
+        self.assertEqual(deployment['replicas'], 0)
+        self.assertEqual(deployment['strategy'], {'type': 'Recreate'})
+        pod = deployment['template']['spec']
+        public, private, proxy = pod['containers']
+        self.assertNotIn('env', proxy)
+        self.assertNotIn('ledger', {m['name'] for m in proxy['volumeMounts']})
+        for listener in (public, private):
+            self.assertEqual(listener['command'], ['gunicorn'])
+            self.assertIn('core.garmin_edge:application', listener['args'])
+            self.assertIn({'name': 'ledger', 'mountPath': '/data'}, listener['volumeMounts'])
+            role, *refs = listener['env']
+            self.assertEqual(role, {'name': 'GARMIN_LISTENER', 'value': listener['name']})
+            self.assertEqual({ref['name'] for ref in refs}, {
+                'GARMIN_CLIENT_ID', 'GARMIN_CLIENT_SECRET', 'GARMIN_TEST_CALLER',
+                'GARMIN_PRODUCTION_CALLER', 'GARMIN_TEST_VAULT_KEY', 'GARMIN_PRODUCTION_VAULT_KEY'})
+            for ref in refs:
+                self.assertEqual(ref['valueFrom']['secretKeyRef'], {'name': 'garmin-provider', 'key': ref['name']})
+        for namespace, prefix, secret in [('test', 'GARMIN_TEST_', 'joyride-test-garmin'),
+                                          ('joyride', 'GARMIN_', 'joyride-garmin')]:
+            env = candidate['member_env'][namespace]
+            self.assertEqual([ref['name'] for ref in env], [prefix + 'GATEWAY_TOKEN', prefix + 'TOKEN_KEY'])
+            self.assertEqual({ref['valueFrom']['secretKeyRef']['name'] for ref in env}, {secret})
+        rules = resources['isolation']['spec']
+        self.assertEqual({port['port'] for rule in rules['egress'] for port in rule['ports']}, {53})
+        peers = {rule['ports'][0]['port']: {
+            (peer['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name'],
+             peer['podSelector']['matchLabels']['app']) for peer in rule['from']}
+            for rule in rules['ingress']}
+        self.assertEqual(peers, {8443: {('joyride-garmin', 'garmin-public-relay')},
+                                 9443: {('test', 'joyride-test'), ('joyride', 'joyride')}})
+        nginx = resources['config']['data']['nginx.conf']
+        external, internal = nginx.split('listen 9443 ssl;')
+        self.assertIn('proxy_pass_request_headers off;', external)
+        self.assertIn('proxy_next_upstream off;', external)
+        self.assertNotIn('Authorization', external)
+        self.assertNotIn('8102', external)
+        self.assertIn('proxy_set_header Authorization $http_authorization;', internal)
+        self.assertNotIn('8101', internal)
+
+
 if __name__ == '__main__':
     unittest.main()
