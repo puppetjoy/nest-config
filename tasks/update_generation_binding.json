@@ -4,7 +4,7 @@
   "supports_noop": true,
   "files": ["nest/scripts/nest-release-manifest.py"],
   "parameters": {
-    "manifest": { "type": "Hash", "description": "Complete retained nest_release_manifest, not a validation receipt" },
+    "manifest": { "type": "Hash", "description": "Complete retained nest_release_manifest or nest_ordinary_release_manifest, not a validation receipt" },
     "policies": { "type": "Hash", "description": "Exact hostname to native generation policy map" },
     "scope": { "type": "Optional[Hash]", "description": "Optional complete wave policy for release, config source, host, platform and kernel reconciliation" }
   }

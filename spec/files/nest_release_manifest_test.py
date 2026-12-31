@@ -331,5 +331,101 @@ class ReleaseManifestTest(unittest.TestCase):
             self.assertEqual(result.stdout, "")
 
 
+class OrdinaryTests(unittest.TestCase):
+    def setUp(self):
+        expected, candidate = fixture()
+        rows = candidate["outputs"][:3]
+        outputs = {}
+        for row, name in zip(rows, ("stage0-haswell", "stage1-haswell-server", "stage2-wellsburg-server")):
+            row["member"]["id"] = name
+            outputs[name] = row
+        rows[1]["member"]["bases"] = rows[0]["artifacts"].copy()
+        rows[2]["member"]["bases"] = {"image": rows[1]["artifacts"]["debug"]}
+        digest = release.digest
+        job = dict(archive_size=1, job=9, name="Build haswell", pipeline=8, project="nest/config", source="a" * 40)
+        graph = dict(architecture="haswell", graph_sha256="a" * 64, graph_pipeline=7, acceptance_job=10,
+                     acceptance_digest=digest(10), members=list(outputs), executor=dict(job=job, receipt_digest=digest(job)))
+        self.os = dict(schema=1, kind="nest_os_inventory", selection_digest=digest(graph), release="fixture-only",
+                       sources=expected["sources"], graphs=[graph], outputs=outputs, promotion_authorized=False,
+                       resource_verification="offline_consistency_only", image_compatibility_verification="not_performed")
+        self.inputs: dict = dict(release="fixture-only", os_inventory_sha256=digest(self.os)[7:], builds=[])
+        self.pub: dict = dict(schema=1, kind="nest_ordinary_publications", release="fixture-only", outputs=[])
+        for n, host in enumerate(("one", "two"), 1):
+            build = dict(host=host, builder="builder", container=format(n, "064x"), job=200+n, pipeline=300+n,
+                         predecessor="stage2-wellsburg-server", stage2=rows[2]["artifacts"]["image"],
+                         compatibility=rows[2]["member"]["compatibility"].copy(), stage3=format(n, "040x"),
+                         served_config=format(n+5, "040x"), executor_config=format(n+7, "064x"),
+                         executor=dict(source="b" * 40, image=image(n)), runner_digest=image(n+10))
+            self.inputs["builds"].append(build)
+            root = dict(path="/nest/releases/fixture-only/hosts/" + host, dataset_guid=str(n), content_digest=digest(host))
+            archive = digest("archive-" + host)
+            self.pub["outputs"].append(dict(host=host, build_digest=digest(build),
+                identity=dict(path="/nest/hosts/" + host, verified=True, evidence_digest=digest("identity-" + host)),
+                export=dict(archive_digest=archive, content_digest=digest(host)), finish=dict(archive_digest=archive, root=root)))
+        self.pub["inputs_digest"] = digest(self.inputs)
+        self.pins = dict(release="fixture-only", inventory_digest=digest(self.os), inputs_digest=digest(self.inputs),
+                         publications_digest=digest(self.pub))
+        self.manifest, _ = release.validate_ordinary(self.pins, self.os, self.inputs, self.pub)
+        runtime = digest(self.manifest)
+        self.policy = {"one": dict(hostname="one", release=runtime, build_release="fixture-only", content_digest=digest("one"),
+                                   source="/nest/releases/fixture-only/hosts/one", destination="/var/lib/nest/generations/" + runtime[7:])}
+        self.wave = dict(release=runtime, config_source="c" * 40,
+                         hosts=[dict(name="one", platform="wellsburg", kernel="fixture-kernel")])
+
+    def test_cli_retention_and_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = [sys.executable, str(SCRIPT), "--output-dir", directory]
+            for key, value in (("ordinary-pins", self.pins), ("inventory", self.os), ("build-inputs", self.inputs), ("candidate", self.pub)):
+                path = Path(directory) / key
+                path.write_bytes(release.canonical(value))
+                args.extend(["--" + key, str(path)])
+            result = json.loads(subprocess.check_output(args))
+            self.assertFalse(result["promotion_authorized"])
+            retained = release.load(result["path"])
+            self.assertEqual(retained, self.manifest)
+            params = dict(manifest=retained, policies=self.policy, scope=self.wave)
+            bound = json.loads(subprocess.check_output([sys.executable, str(ROOT / "tasks/update_generation_binding.py")],
+                                                       input=release.canonical(params)))
+            self.assertEqual(bound["hosts"]["one"]["member"], "stage3-one")
+            self.assertFalse(bound["reset_authorized"])
+            self.assertEqual(bound["resource_verification"], "not_performed")
+
+    def test_unselected_host_and_os_pins(self):
+        for section, path in (("inputs", ["builds", 1]), ("inventory", ["outputs", "stage0-haswell"]),
+                              ("publications", ["outputs", 1])):
+            for key in self.manifest[section][path[0]][path[1]]:
+                with self.subTest(section=section, key=key), self.assertRaises(release.Invalid):
+                    changed = copy.deepcopy(self.manifest)
+                    changed[section][path[0]][path[1]][key] = None
+                    release.generation_binding(changed, self.policy, self.wave)
+
+    def test_resealed_publications_still_require_exact_receipts(self):
+        for change in (lambda rows: rows.pop(), lambda rows: rows.__setitem__(1, rows[0]),
+                       lambda rows: rows[1].update(build_digest=rows[0]["build_digest"]),
+                       lambda rows: rows[1]["identity"].update(verified=False),
+                       lambda rows: rows[1]["identity"].update(path="/nest/hosts/one"),
+                       lambda rows: rows[1]["finish"].update(archive_digest=release.digest(0)),
+                       lambda rows: rows[1]["finish"]["root"].update(dataset_guid="1"),
+                       lambda rows: rows[1]["finish"]["root"].update(path="/nest/releases/other/hosts/two"),
+                       lambda rows: rows[1]["export"].update(content_digest=release.digest("one"))):
+            pub = copy.deepcopy(self.pub)
+            change(pub["outputs"])
+            with self.assertRaises(release.Invalid):
+                release.validate_ordinary(dict(self.pins, publications_digest=release.digest(pub)), self.os, self.inputs, pub)
+
+    def test_stale_build_or_wrong_wave(self):
+        for change in (dict(host="one"), dict(job=201), dict(stage2=image(999)), dict(compatibility={}), dict(job=True)):
+            inputs = copy.deepcopy(self.inputs)
+            inputs["builds"][1].update(change)
+            with self.assertRaises(release.Invalid):
+                release.ordinary_inputs(dict(self.pins, inputs_digest=release.digest(inputs)), self.os, inputs)
+        for obj, key in ((self.pins, "release"), (self.policy["one"], "build_release"), (self.wave, "release"),
+                         (self.wave["hosts"][0], "platform"), (self.policy["one"], "content_digest")):
+            old, obj[key] = obj[key], "different"
+            with self.assertRaises(release.Invalid):
+                release.generation_binding(self.manifest, self.policy, self.wave)
+            obj[key] = old
+
+
 if __name__ == "__main__":
     unittest.main()
