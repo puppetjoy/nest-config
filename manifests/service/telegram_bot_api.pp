@@ -78,7 +78,7 @@ class nest::service::telegram_bot_api (
   }
   file { '/etc/telegram-bot-api.nft':
     mode    => '0644',
-    content => @("NFT")
+    content => @("NFT"),
       table inet telegram_local
       flush table inet telegram_local
       table inet telegram_local {
