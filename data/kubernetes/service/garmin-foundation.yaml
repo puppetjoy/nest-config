@@ -1,0 +1,120 @@
+---
+# Provision independently of gateway upgrades. Never reinstall to repair a ledger.
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  storage_class:
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata: {name: garmin-owl-retained}
+    provisioner: zfs.csi.openebs.io
+    parameters:
+      poolname: owl/crypt/kubernetes
+      fstype: zfs
+      shared: 'no'
+    allowedTopologies:
+    - matchLabelExpressions:
+      - key: openebs.io/nodeid
+        values: [owl]
+    reclaimPolicy: Retain
+    volumeBindingMode: Immediate
+  default_deny:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: default-deny, namespace: joyride-garmin}
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress, Egress]
+  ledger:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: garmin-ledger
+      namespace: joyride-garmin
+      annotations:
+        helm.sh/resource-policy: keep
+    spec:
+      storageClassName: garmin-owl-retained
+      accessModes: [ReadWriteOncePod]
+      volumeMode: Filesystem
+      resources: {requests: {storage: 2Gi}}
+  public:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-public, namespace: joyride-garmin}
+    spec:
+      selector: &labels {app: garmin-gateway}
+      ports: [{port: 443, targetPort: 8443}]
+  private:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-gateway, namespace: joyride-garmin}
+    spec:
+      clusterIP: 10.96.0.60
+      selector: *labels
+      ports: [{port: 443, targetPort: 9443}]
+  isolation:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: garmin-isolation, namespace: joyride-garmin}
+    spec:
+      podSelector: {matchLabels: *labels}
+      policyTypes: [Ingress, Egress]
+      ingress:
+      - ports: [{protocol: TCP, port: 8443}]
+        from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: joyride-garmin}}
+          podSelector: {matchLabels: {app: garmin-public-relay}}
+      - ports: [{protocol: TCP, port: 9443}]
+        from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: test}}
+          podSelector: {matchLabels: {app: joyride-test, app.kubernetes.io/component: web}}
+      # No DNS or Internet access in the credential-bearing pod.
+      egress:
+      - ports: [{protocol: TCP, port: 8444}]
+        to:
+        - podSelector: {matchLabels: &egress {app: garmin-egress}}
+  provider_service:
+    apiVersion: v1
+    kind: Service
+    metadata: {name: garmin-egress, namespace: joyride-garmin}
+    spec:
+      clusterIP: 10.96.0.61
+      selector: *egress
+      ports: [{port: 443, targetPort: 8444}]
+  provider_policy:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: garmin-egress, namespace: joyride-garmin}
+    spec:
+      podSelector: {matchLabels: *egress}
+      policyTypes: [Ingress, Egress]
+      ingress:
+      - from: [{podSelector: {matchLabels: *labels}}]
+        ports: [{protocol: TCP, port: 8444}]
+      egress:
+      - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+        to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      - ports: [{protocol: TCP, port: 443}]
+        to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3]
+  private_certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: garmin-private, namespace: joyride-garmin}
+    spec:
+      secretName: garmin-private-tls
+      issuerRef: {kind: ClusterIssuer, name: eyrie-ca}
+      dnsNames: [garmin-gateway.eyrie]
+  public_certificate:
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata: {name: garmin-public, namespace: joyride-garmin}
+    spec:
+      secretName: garmin-public-tls
+      issuerRef: {kind: ClusterIssuer, name: eyrie-ca}
+      dnsNames: [garmin-public.joyride-garmin.svc.cluster.local]
