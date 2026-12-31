@@ -86,7 +86,8 @@ class nest::service::kubernetes (
   }
 
   file { '/etc/kubernetes/patches':
-    ensure => directory,
+    ensure  => directory,
+    require => Nest::Lib::Package['sys-cluster/kubelet'],
   }
 
   file { '/usr/local/bin/calicoctl':
