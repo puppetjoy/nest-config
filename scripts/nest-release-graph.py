@@ -165,10 +165,12 @@ def anchor(api, request):
             and original['expectations']['sources']['nest/config'] == source, 'wrong main release binding')
 
 
-def authenticate(api, env, source):
+def authenticate(api, env, source, *, required=False):
     # Never select the current job by a caller-supplied ID. /job identifies
     # the bearer; the exact pipeline endpoint supplies ref type and source.
     job = B['decode'](api.get('job'))
+    if required:
+        require(job.get('allow_failure') is False, 'required graph job only')
     parent = job['pipeline']
     row = D['pipeline'](api, 'nest/config', parent['id'], source, root=True)
     B['positive'](job['id'])
@@ -197,8 +199,95 @@ def graph_child(api, request, compiler_id, child_id, bridge):
     return child['ref']
 
 
+GATEWAY_KIND = 'nest-public-controller-request-v1'
+
+
+def gateway_image(request, env, source):
+    # The protected source selects the stable portion before the image exists.
+    # inputs_sha256 includes this commit and image. A separate reviewer binds
+    # the *whole* request after the build. CI transports, never selects, the pin.
+    raw = subprocess.check_output(['git', '--no-replace-objects', '-C', env['CI_PROJECT_DIR'], 'show',
+                                   source + ':data/release/gateway-controller.json'],
+                                  stderr=subprocess.DEVNULL, timeout=30)
+    policy = B['decode'](raw)
+    R['fields'](policy, 'host repository review_key request', 'Gateway selection')
+    require(policy['host'] == 'gateway', 'wrong controller host')
+    R['match'](policy['repository'], r'registry\.gitlab\.joyfullee\.me/nest/config/[a-z0-9][a-z0-9._-]*controller',
+               'public controller repository')
+    sha = r'[0-9a-f]{64}'
+    R['match'](policy['review_key'], sha, 'Gateway review key')
+    R['fields'](request, 'kind inventory_sha256 predecessor inputs_sha256 public_inputs_sha256 worker_sha256 scratch_bytes',
+                'Gateway request')
+    stable = request.copy()
+    for field in ('inputs_sha256', 'public_inputs_sha256'):
+        R['match'](stable.pop(field), sha, field)
+    require(R['canonical'](stable) == R['canonical'](policy['request']), 'unreviewed Gateway request')
+    for field in ('inventory_sha256', 'worker_sha256'):
+        R['match'](request[field], sha, field)
+    require(type(request['scratch_bytes']) is int and 0 < request['scratch_bytes'] < 2**63, 'invalid scratch limit')
+    leaf = request['predecessor']
+    R['fields'](leaf, 'member graph_pipeline request_sha256 acceptance_digest acceptance_job producer', 'Gateway leaf')
+    require(leaf['member'] == 'stage2-wellsburg-server', 'wrong Gateway predecessor')
+    for field in ('graph_pipeline', 'acceptance_job'):
+        B['positive'](leaf[field])
+    R['match'](leaf['request_sha256'], sha, 'accepted request')
+    R['match'](leaf['acceptance_digest'], R['DIGEST'], 'acceptance digest')
+    producer = leaf['producer']
+    R['match'](producer['sha'], R['SHA'], 'Stage 2 source')
+    R['producer'](producer, 'nest/stage2', {'nest/stage2': producer['sha']})
+
+    pin = env.get('GATEWAY_CONTROLLER_PIN', '')
+    R['match'](pin, sha + r'\.[0-9a-f]{128}', 'protected Gateway pin')
+    digest, signature = pin.split('.')
+    image = policy['repository'] + '@sha256:' + digest
+    statement = dict(kind='nest-gateway-controller-pin-v1', host='gateway', source=source,
+                     image=image, request_sha256=hashlib.sha256(R['canonical'](request)).hexdigest())
+    controller = runpy.run_path(str(ROOT / 'scripts/nest-release-controller.py'))
+    controller['verify'](bytes.fromhex(policy['review_key']), R['canonical'](statement), bytes.fromhex(signature))
+    return image
+
+
+def gateway_selection(request, env, api, job):
+    require(api is not None and selected(env) == 'compile' and env['RELEASE_GRAPH'] == 'true'
+            and env.get('CI_COMMIT_REF_PROTECTED') == 'true' and env.get('CI_COMMIT_BRANCH') == 'main'
+            and env['CI_PIPELINE_SOURCE'] == 'api' and env['CI_JOB_NAME'] == job
+            and not env.get('CI_COMMIT_TAG'), 'protected main API required')
+    for key in env:
+        if key.startswith(('RELEASE_', 'GATEWAY_', 'CONTROLLER_', 'NEST_', 'CI_MERGE_REQUEST_')):
+            require(key in ('RELEASE_GRAPH', 'RELEASE_GRAPH_FILE', 'GATEWAY_CONTROLLER_PIN'), 'unexpected Gateway selector')
+    require(not any(k in env for k in ('GIT_STRATEGY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY',
+                                       'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+                                       'GIT_REPLACE_REF_BASE', 'GIT_CONFIG_COUNT', 'IMAGE', 'EXECUTOR_IMAGE')),
+            'controller override')
+    with open(env['RELEASE_GRAPH_FILE'], 'rb') as stream:
+        require(stream.read(R['LIMIT'] + 1) == R['canonical'](request), 'noncanonical Gateway request')
+    source = I['identity'](dict(env, RELEASE_INPUTS='true'), Path(env['CI_PROJECT_DIR']))
+    require(authenticate(api, env, source, required=True) == 'main', 'wrong Gateway ref')
+    return source, gateway_image(request, env, source)
+
+
+def compile_gateway(request, env, api):
+    source, image = gateway_selection(request, env, api, 'Compile release graph')
+    raw = R['canonical'](request)
+    variables = dict(RELEASE_GRAPH_INPUT_PIPELINE=env['CI_PIPELINE_ID'], RELEASE_GRAPH_INPUT_JOB=env['CI_JOB_ID'],
+                     RELEASE_GRAPH_INPUT_SHA256=hashlib.sha256(raw).hexdigest(),
+                     RELEASE_GRAPH_ROOT_PIPELINE='$CI_PIPELINE_ID', RELEASE_GRAPH_MEMBER='stage3-gateway', GIT_STRATEGY='none')
+    graph = {
+        'workflow': {'rules': [{'if': '$CI_PIPELINE_SOURCE == "parent_pipeline"'}, {'when': 'never'}],
+                     'auto_cancel': {'on_new_commit': 'none'}},
+        'stages': ['Candidates'],
+        'Freeze release inputs stage3-gateway': dict(
+            stage='Candidates', needs=[], allow_failure=False, inherit={'variables': False},
+            image=image, tags=['builder', 'zen5'], variables=variables,
+            script=['/usr/bin/python3 -ISB /opt/nest/controller.py']),
+    }
+    return publish_graph(env, source, raw, graph, 1, False)
+
+
 def compile_graph(request: Any, env, api=None):
     require(selected(env) == 'compile', 'graph compilation not selected')
+    if isinstance(request, dict) and request.get('kind') == GATEWAY_KIND:
+        return compile_gateway(request, env, api)
     indexed, nodes, dependencies, order = selection(request)
     verifying = env.get('RELEASE_GRAPH') == 'verify-inputs'
     if verifying:
@@ -259,8 +348,12 @@ def compile_graph(request: Any, env, api=None):
     # Public source policy is checked before any graph can schedule Stage 3.
     I['check_kernels'](Path(env['CI_PROJECT_DIR']), source, request['expectations']['members'])
     I['identity_trust'](request['expectations'], Path(env['CI_PROJECT_DIR']), source)
+    return publish_graph(env, source, raw, graph, len(nodes), verifying)
+
+
+def publish_graph(env, source, raw, graph, count, verifying):
     receipt = dict(schema=1, kind='nest_release_graph_publication', source=source,
-                   pipeline=int(env['CI_PIPELINE_ID']), job=int(env['CI_JOB_ID']), nodes=len(nodes),
+                   pipeline=int(env['CI_PIPELINE_ID']), job=int(env['CI_JOB_ID']), nodes=count,
                    request_sha256=hashlib.sha256(raw).hexdigest(), graph_sha256=hashlib.sha256(R['canonical'](graph)).hexdigest(),
                    execution='not_started', promotion_authorized=False)
     if verifying:
@@ -573,10 +666,16 @@ def main():
     check = AcceptanceCheck()
     try:
         api = GitLab()
-        if args.ci and not args.compile:
+        if args.ci and not (args.compile or args.check_selection):
             authenticate(api, os.environ, os.environ['CI_COMMIT_SHA'])
         if args.check_selection:
-            require(selected(os.environ) is not None, 'no graph selected')
+            mode = selected(os.environ)
+            require(mode is not None, 'no graph selected')
+            request = R['load'](os.environ['RELEASE_GRAPH_FILE']) if mode == 'compile' else None
+            if isinstance(request, dict) and request.get('kind') == GATEWAY_KIND:
+                gateway_selection(request, os.environ, api if args.ci else None, 'Check release graph selection')
+            elif args.ci:
+                authenticate(api, os.environ, os.environ['CI_COMMIT_SHA'])
         elif args.compile:
             compile_graph(R['load'](os.environ['RELEASE_GRAPH_FILE']), os.environ, api if args.ci else None)
             print('Release graph retained; native CI executes only the explicitly selected build path')
