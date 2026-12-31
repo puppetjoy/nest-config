@@ -125,7 +125,8 @@ class ProductionBoundaries(unittest.TestCase):
         self.assertEqual(provision_owner['command'], ['python', 'manage.py', 'provision_owner'])
         self.assertEqual(provision_owner['image'], web['image'])
         self.assertEqual(provision_owner['env'], web['env'])
-        self.assertEqual(provision_owner['envFrom'], web['envFrom'])
+        base_env = [{'configMapRef': {'name': 'joyride-config'}}]
+        self.assertEqual(provision_owner['envFrom'], base_env)
         self.assertEqual(provision_owner['resources'], web['resources'])
         self.assertEqual(migrate['command'], ['python', 'manage.py', 'migrate', '--noinput'])
         self.assertEqual(basemap['command'], ['python', '/app/platform_runtime/bootstrap.py'])
@@ -133,7 +134,7 @@ class ProductionBoundaries(unittest.TestCase):
             self.assertEqual(initializer['image'], web['image'])
             self.assertEqual(initializer['securityContext'], web['securityContext'])
             self.assertEqual(initializer['env'], web['env'])
-            self.assertEqual(initializer['envFrom'], web['envFrom'])
+            self.assertEqual(initializer['envFrom'], base_env)
             self.assertEqual(initializer['resources'], web['resources'])
         self.assertEqual(migrate['volumeMounts'], [{'name': 'tmp', 'mountPath': '/data/tmp'}])
         volumes = {v['name']: v for v in pod['volumes']}
@@ -188,7 +189,10 @@ class ProductionBoundaries(unittest.TestCase):
                     self.assertIn({'configMapRef': {'name': 'joyride-config'}}, container['envFrom'])
                     actual[container['name']] = {item['name']: item['valueFrom']['secretKeyRef'] for item in container['env']}
                     continue
-                self.assertEqual(container['envFrom'], [{'configMapRef': {'name': 'joyride-config'}}])
+                sources: list[dict] = [{'configMapRef': {'name': 'joyride-config'}}]
+                if deployment['metadata']['name'] == 'joyride' and container['name'] == 'web':
+                    sources.append({'prefix': 'GARMIN_', 'secretRef': {'name': 'joyride-garmin'}})
+                self.assertEqual(container['envFrom'], sources)
                 actual[container['name']] = {item['name']: item['valueFrom']['secretKeyRef'] for item in container['env']}
         common = {'DJANGO_SECRET_KEY': {'name': 'joyride-runtime', 'key': 'DJANGO_SECRET_KEY'},
                   'DATABASE_URL': {'name': 'joyride-cnpg-app', 'key': 'uri'}}

@@ -1,9 +1,25 @@
 # Production service resources; TEST has independent service and namespace scope
 # Private proxy budget covers 16 buffered 192 MiB uploads plus process overhead
-# Production baseline c7c69b3 plus public asset HEAD support; isolated TEST pipeline 16726.
-joyride_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:21afbcb363f2ccdeb94d589888365887a090f3b98927eba8655cb9463f2eb6c3
+# Joyride c5824957, qualified by TEST pipeline 16814.
+joyride_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:753e6750825b3d429737e22c5e8f1416d04e88b728ed5e6375ad647a55d599d6
 joyride_operations_image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:de6190b0f3c81c1133a0f25ac9119d2f3e8124788b4e9e14c579bf452312f263
 resources:
+  trust:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: joyride-garmin-ca, namespace: joyride}
+    data:
+      7c784f69.0: |
+        -----BEGIN CERTIFICATE-----
+        MIIBYTCCAQagAwIBAgIQNEwv0CqHNGumzZvqVe7bKDAKBggqhkjOPQQDAjAQMQ4w
+        DAYDVQQDEwVFeXJpZTAeFw0yNTA1MTkwMzI1NDBaFw0zNTA1MTcwMzI1NDBaMBAx
+        DjAMBgNVBAMTBUV5cmllMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzC4WT1lv
+        VPkQi18NMV1ydBb6Pcmdfgzs50cht598ltJjhvWq75FypAAI/mPgPlHfKz5RugCG
+        z1Bm7hgA6vzaAKNCMEAwDgYDVR0PAQH/BAQDAgKkMA8GA1UdEwEB/wQFMAMBAf8w
+        HQYDVR0OBBYEFPS3q/RvHtgHmTd0T2J/aXMk3t4AMAoGCCqGSM49BAMCA0kAMEYC
+        IQCTB6f+ZZeyeM8LjV1yxgmyW02dSH4OTP9bMH2s8UbXQQIhAMthcgK4Fyi7hEJC
+        ZRUqoHYdR4u/vSNvHeG8gvDo6Ndb
+        -----END CERTIFICATE-----
   config:
     apiVersion: v1
     kind: ConfigMap
@@ -52,7 +68,11 @@ resources:
           labels:
             app: joyride
             joyride.nest/application: joyride
+            app.kubernetes.io/component: web
         spec:
+          hostAliases:
+          - ip: 10.96.0.60
+            hostnames: [garmin-gateway.eyrie]
           automountServiceAccountToken: false
           nodeSelector:
             node-role.kubernetes.io/worker: ''
@@ -84,9 +104,11 @@ resources:
               capabilities:
                 drop:
                 - ALL
-            envFrom: &id003
+            envFrom:
             - configMapRef:
                 name: joyride-config
+            - prefix: GARMIN_
+              secretRef: {name: joyride-garmin}
             env: &id004
             - name: DJANGO_SECRET_KEY
               valueFrom:
@@ -138,7 +160,11 @@ resources:
                 httpHeaders: *id001
               initialDelaySeconds: 10
               periodSeconds: 15
-            volumeMounts: &id007
+            volumeMounts:
+            - name: garmin-ca
+              mountPath: /etc/ssl/certs/7c784f69.0
+              subPath: 7c784f69.0
+              readOnly: true
             - name: data
               mountPath: /data
               readOnly: true
@@ -153,7 +179,9 @@ resources:
             - migrate
             - --noinput
             securityContext: *id002
-            envFrom: *id003
+            envFrom: &id003
+            - configMapRef:
+                name: joyride-config
             env: *id004
             resources: *id005
             volumeMounts:
@@ -239,6 +267,8 @@ resources:
           - name: pull
             secret:
               secretName: joyride-pull
+          - name: garmin-ca
+            configMap: {name: joyride-garmin-ca}
       progressDeadlineSeconds: 1800
   worker:
     apiVersion: apps/v1
@@ -395,7 +425,12 @@ resources:
                 - python
                 - -c
                 - import socket; socket.create_connection(("127.0.0.1", 8001), timeout=2).close()
-            volumeMounts: *id007
+            volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: tmp
+              mountPath: /data/tmp
           - name: tls-ops
             image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
             command:

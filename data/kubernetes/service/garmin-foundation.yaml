@@ -69,6 +69,8 @@ resources:
         from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: test}}
           podSelector: {matchLabels: {app: joyride-test, app.kubernetes.io/component: web}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: joyride}}
+          podSelector: {matchLabels: {app: joyride, app.kubernetes.io/component: web}}
       # No DNS or Internet access in the credential-bearing pod.
       egress:
       - ports: [{protocol: TCP, port: 8444}]
