@@ -18,6 +18,17 @@ or recreate a claim on loss of this binding. Stop all consumers, check the
 retained PV and restore the original binding and data offline. Reconcile
 against the saved ledger before resuming, including after a rollback.
 
+## Private installation on Owl
+
+The bound claim UID is `e56584b5-8848-42b5-8999-27a2c453c22e`. The PV and CSI handle both equal `pvc-` followed by this UID. Never regenerate credentials or rerun initialization after loss. The plans below are separate from the disconnected example. They install no public relay or member routes.
+
+1. Check the original claim, exclusive access, default deny, absence of any consumers and an empty new dataset. Run `python files/app/joyride/garmin_secrets.py pull` and then `bootstrap` in place of `pull`. Repeat each with `--apply` only on first setup. The pull stage projects the Joyride registry Secret for kubelet alone. Bootstrap creates an encrypted key file alongside the encrypted application pair. Back up both files privately with independent recovery access to the eyaml keys. Never copy decrypted inputs into manifests or diagnostics.
+2. Run `bolt plan run nest::eyrie::deploy_garmin_initialize` once. Require a completed Job and the isolated restore confirmation. This checks a new database only, not recovery of real provider state. Stop on any partial initialization. Preserve the volume and investigate offline.
+3. Check the `provider` stage, then apply it. Run `bolt plan run nest::eyrie::deploy_garmin_gateway` after rechecking the original binding. Confirm both TLS listeners, negative network controls, provider SNI and certificate trust. The pod checks the volume marker and integrity before starting. Roll the pod on certificate or mounted configuration changes. Do not use this plan to force a restart over pending operations.
+4. Keep `member` unapplied until the public relay and logging gates pass. It can only project TEST credentials. A separate TEST web rollout is required.
+
+For an offline backup, drain both listeners and stop the Deployment. With exclusive access copy the entire dataset including the binding, locks and SQLite sidecars to encrypted backup. Restore into an isolated disconnected directory, check integrity and compare all five tables and keys privately. Reconcile provider state and uncertain member operations before exposing either listener. Never replace existing state with an empty ledger.
+
 ## TEST member ingress gate
 
 The shared TEST Envoy logs the return query with the default `envoy` format. Do not issue handoffs through it. Qualify a metadata-only formatter or isolate TLS termination before enabling the caller. Check the entire logging path after access logs flush. The restricted private access VIP is not the normal browser ingress and must not be widened.

@@ -1,0 +1,79 @@
+---
+resources:
+  nest_registry_auths: {}
+  registry_auths: {}
+  initialize:
+    apiVersion: batch/v1
+    kind: Job
+    metadata: {name: garmin-initialize, namespace: joyride-garmin}
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata: {labels: {app: garmin-initialize}}
+        spec:
+          restartPolicy: Never
+          nodeSelector: {openebs.io/nodeid: owl}
+          tolerations:
+          - {key: node-role.kubernetes.io/compute, operator: Exists, effect: NoSchedule}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          imagePullSecrets: [{name: garmin-pull}]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+          - name: initialize
+            image: registry.gitlab.joyfullee.me/joy/joyride/app@sha256:0deba4962463a1ed32353da2172564a360639be50552596acd35dd588a65c11e
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            volumeMounts:
+            - {name: ledger, mountPath: /data}
+            - {name: restore, mountPath: /restore}
+            command:
+            - python
+            - -c
+            - |
+              import fcntl, os, pathlib, shutil, sqlite3
+              from core.garmin_ledger import locked
+              root = pathlib.Path('/data')
+              if os.getuid() != 10001 or any(root.iterdir()):
+                  raise SystemExit('require UID 10001 and empty volume')
+              path = root / 'garmin.sqlite3'
+              with locked(path) as db:
+                  with open(str(path) + '.lock', 'ab') as second:
+                      try:
+                          fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                      except BlockingIOError:
+                          pass
+                      else:
+                          raise SystemExit('missing exclusion')
+              for item in root.iterdir():
+                  with item.open('rb') as f:
+                      os.fsync(f.fileno())
+              shutil.copytree(root, '/restore/snapshot')
+              with locked('/restore/snapshot/garmin.sqlite3') as recovered:
+                  if recovered.execute('pragma integrity_check').fetchone()[0] != 'ok':
+                      raise SystemExit('bad backup')
+                  recovered.execute("insert into slots values ('pending:synthetic')")
+              with locked('/restore/snapshot/garmin.sqlite3') as recovered:
+                  if recovered.execute('select count(*) from slots').fetchone()[0] != 1:
+                      raise SystemExit('restore persistence failed')
+              with locked(path) as db:
+                  for table in ('grants', 'pending', 'usage', 'courses', 'slots'):
+                      if db.execute('select count(*) from ' + table).fetchone()[0]:
+                          raise SystemExit('nonempty ledger')
+              with (root / 'binding').open('x') as marker:
+                  marker.write('pvc-e56584b5-8848-42b5-8999-27a2c453c22e')
+                  marker.flush()
+                  os.fsync(marker.fileno())
+              os.fsync(os.open(root, os.O_DIRECTORY))
+              print('empty ledger, exclusive lock, isolated recovery and fsync verified')
+          volumes:
+          - {name: ledger, persistentVolumeClaim: {claimName: garmin-ledger}}
+          - {name: restore, emptyDir: {medium: Memory, sizeLimit: 16Mi}}

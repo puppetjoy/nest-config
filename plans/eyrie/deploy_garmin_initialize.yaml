@@ -1,0 +1,14 @@
+---
+description: 'One-time empty Garmin volume qualification and initialization only'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: garmin-initialize
+      app: scratch
+      namespace: joyride-garmin
+      wait: true
+      render_to: $render_to
