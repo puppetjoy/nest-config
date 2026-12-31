@@ -130,7 +130,8 @@ describe 'nest::app::hermes' do
         [true, false].each do |container|
           context "with Flight Deck snapshots and is_container set to #{container}" do
             let(:facts) { super().merge(is_container: container) }
-            let(:pre_condition) { super() + "file { '/var/lib/systemd/linger/joy': ensure => file }" } if container
+            let(:params) { super().merge(pm_enabled: true, instances: super()[:instances].merge('star' => { 'soul_content' => 'test star' })) }
+            let(:pre_condition) { container ? super() + "file { '/var/lib/systemd/linger/joy': ensure => file }" : super() }
             let(:post_condition) { 'include nest::service::flight_deck_snapshot' }
             let(:home) { '/home/joy/.hermes' }
             let(:parent) { "#{home}/flight-deck" }
