@@ -120,7 +120,7 @@ def main():
         else:
             decoded = base64.urlsafe_b64decode(value)
             require(len(decoded) == 32 and base64.urlsafe_b64encode(decoded).decode() == value)
-    member = {'caller': values['TEST_CALLER'], 'keyring': 'v1:' + values.pop('MEMBER')}
+    member = {'GATEWAY_TOKEN': values['TEST_CALLER'], 'TOKEN_KEY': 'v1:' + values.pop('MEMBER')}
     app.update({'GARMIN_' + k: v for k, v in values.items()})
     if args.stage == 'provider':
         provision(NS, 'garmin-provider', encoded(app), args.apply)

@@ -1,0 +1,14 @@
+---
+description: 'Deploy private TEST Garmin member routing and trust only'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: garmin-member
+      app: scratch
+      namespace: test
+      wait: true
+      render_to: $render_to
