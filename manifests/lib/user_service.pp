@@ -13,12 +13,8 @@ define nest::lib::user_service (
     $link_target = pick($unit_file, $unit)
 
     if $enable {
-      ensure_resource('file', $wants_dir, {
-        'ensure' => 'directory',
-        'mode'   => '0755',
-        'owner'  => $user,
-        'group'  => $user,
-      })
+      # The caller owns the shared target directory outside this unit.
+      realize(File[$wants_dir])
 
       file { "${wants_dir}/${unit}":
         ensure  => link,
