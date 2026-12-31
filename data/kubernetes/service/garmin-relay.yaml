@@ -49,7 +49,7 @@ resources:
       template:
         metadata:
           labels: *labels
-          annotations: {joyride.nest/relay-revision: '1'}
+          annotations: {joyride.nest/relay-revision: '2'}
         spec:
           automountServiceAccountToken: false
           enableServiceLinks: false
@@ -133,7 +133,7 @@ resources:
             client_max_body_size 32768;
             client_body_timeout 5s;
             client_header_timeout 5s;
-            if ($http_host !~ ^joyridedc\.com$) { return 400; }
+            if ($http_host !~ ^garmin-relay\.eyrie$) { return 400; }
             if ($http_transfer_encoding != "") { return 400; }
             if ($http_content_encoding != "") { return 400; }
             proxy_http_version 1.1;

@@ -44,6 +44,23 @@ both public leaves, replace the Apache identity, verify, then remove the
 old leaf. Roll on server certificate renewals as well. A relay deployment
 alone neither updates Apache nor enables TEST.
 
+## Public edge rollout
+
+Deploy relay revision 2 before applying `nest::service::joyride_gateway` on
+Gateway. Apache uses the private relay name for both SNI and transport Host
+(`ProxyPreserveHost On` changes SNI as well). It validates the literal public
+Host before proxying; only the mutually authenticated relay reconstructs
+that same constant Host for the gateway. No redirect rewriting on this path.
+The unprivileged Apache map receives only a constant and caps the combined
+burst across all workers. Both Joyride vhosts log status, bytes and timing
+only. Keep the normal application catch-all last.
+
+Check the tagged Puppet noop and scope first. Validate the installed Apache
+config before graceful reload. Test the three public URLs with synthetic
+invalid state and unlinked subjects, check negative paths and marker absence
+at every hop, and check the ordinary site and private route denials. On
+failure keep member credentials off and preserve the ledger and keys.
+
 ## TEST member ingress gate
 
 The shared TEST Envoy logs the return query with the default `envoy` format. Do not issue handoffs through it. Qualify a metadata-only formatter or isolate TLS termination before enabling the caller. Check the entire logging path after access logs flush. The restricted private access VIP is not the normal browser ingress and must not be widened.

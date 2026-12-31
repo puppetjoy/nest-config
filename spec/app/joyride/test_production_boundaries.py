@@ -429,6 +429,18 @@ class GarminCandidate(unittest.TestCase):
         self.assertNotIn('8101', internal)
 
 
+    def test_garmin_apache_boundary(self):
+        edge = (ROOT / 'files/app/joyride/public-https.conf').read_text()
+        routes = [line for line in edge.splitlines() if line.startswith('ProxyPass')]
+        self.assertEqual(len(routes), 3)
+        self.assertTrue(routes[0].startswith('ProxyPassMatch "^/api/garmin/(callback|webhooks/(permissions|deregistration))$" "https://garmin-relay.eyrie" disablereuse=On'))
+        self.assertEqual(routes[1:], ['ProxyPass / https://joyride.eyrie/', 'ProxyPassReverse / https://joyride.eyrie/'])
+        self.assertNotIn('joyride-test', edge)
+        for check in ('Require env garmin_valid', 'SSLProxyMachineCertificateFile', 'SSLProxyVerify require',
+                      'RequestHeader unset Cookie', 'RequestHeader unset Authorization', 'LimitRequestBody 32768',
+                      '%{HTTP:Transfer-Encoding}', '${garminrate:edge|deny}', '%{THE_REQUEST}'):
+            self.assertIn(check, edge)
+
     def test_garmin_relay_has_no_member_transport(self):
         source = ROOT / 'data/kubernetes/service/garmin-relay.yaml'
         relay = yaml.safe_load(source.read_text())['resources']
