@@ -261,6 +261,22 @@ class SourceSyncTests(unittest.TestCase):
                 manager.sync(self.repo, 'nest')
                 self.assert_preserved(self.target)
 
+    def test_bootstrap_with_divergent_default_branch(self):
+        git(self.origin, 'checkout', '-b', 'main', self.legacy)
+        git(self.origin, 'commit', '--allow-empty', '-m', 'independent main')
+        existing = self.root / 'existing'
+        git(self.root, 'clone', str(self.origin), str(existing))
+        with self.assertRaises(subprocess.CalledProcessError):
+            manager.sync(existing, 'nest')
+        self.assertEqual(git(existing, 'branch', '--show-current'), 'main')
+        self.assertEqual(git(existing, 'rev-parse', 'HEAD'), git(self.origin, 'rev-parse', 'HEAD'))
+
+        # vcsrepo's branch parameter adds --branch even without a depth limit.
+        fresh = self.root / 'fresh'
+        git(self.root, 'clone', '--branch', 'nest', str(self.origin), str(fresh))
+        self.assertTrue(manager.sync(fresh, 'nest', check=True))
+        self.assertEqual(git(fresh, 'rev-parse', 'HEAD'), self.target)
+
     def test_diverged_rolling_update_fails_closed(self):
         manager.sync(self.repo, 'nest')
         git(self.repo, 'config', 'user.name', 'Fixture')
@@ -282,6 +298,7 @@ class SourceSyncTests(unittest.TestCase):
         self.assertNotIn('reattach_hermes_source_ref', text)
         vcsrepo = re.search(r'vcsrepo \{ \$source_dir:(.*?)\n  \}', text, re.S).group(1)
         self.assertIn('ensure   => present', vcsrepo)
+        self.assertIn('branch   => $git_ref,', vcsrepo)
         self.assertNotIn('revision', vcsrepo)
 
     @unittest.skipUnless(os.environ.get('HERMES_SOURCE_FIXTURE'), 'optional read-only real core object source')
