@@ -780,7 +780,22 @@ define nest::lib::hermes (
     default => { 'expected_bot_id' => $telegram_bot_id },
   }
   $telegram_config = $telegram_bot_username_config + $telegram_bot_id_config
-  $telegram_gateway_config = {
+  $telegram_routes = lookup('nest::service::telegram_bot_api::routes', Hash, 'first', {})
+  $local_media = $shared_gateway and $telegram_routes[$profile] == 'local'
+  $media_policy = ($shared_gateway and $profile in $telegram_routes) ? {
+    true    => {
+      'max_inbound_media_bytes'   => $local_media ? {
+        true    => 2097152000,
+        default => 134217728,
+      },
+      'media_delivery_allow_dirs' => ($local_media and $profile in ['talon', 'star']) ? {
+        true    => ['/nest/videos/edits'],
+        default => [],
+      },
+    },
+    default => {},
+  }
+  $telegram_gateway_config = $media_policy + {
     'platforms' => {
       'telegram' => {
         'extra' => {

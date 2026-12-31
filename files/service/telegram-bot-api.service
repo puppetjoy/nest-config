@@ -1,0 +1,40 @@
+[Unit]
+Description=Private Telegram Bot API for the Owl gateway
+After=network-online.target firewalld.service
+Wants=network-online.target
+
+[Service]
+# TDLib creates token directories mode 0700 and downloads mode 0600.
+User=joy
+Group=joy
+UMask=0077
+StateDirectory=telegram-bot-api
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/telegram-bot-api
+EnvironmentFile=/etc/telegram-bot-api.env
+ExecStartPre=+/usr/bin/nft -f /etc/telegram-bot-api.nft
+ExecStart=/usr/local/bin/telegram-bot-api --local --http-ip-address=127.0.0.1 --http-port=8081 --dir=/var/lib/telegram-bot-api --temp-dir=/tmp --verbosity=0 --memory-verbosity=0
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120s
+LimitCORE=0
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/nest -/opt -/root -/mnt -/media
+ReadOnlyPaths=/var/spool/telegram-media
+
+[Install]
+WantedBy=multi-user.target

@@ -23,6 +23,10 @@ lookup_options:
     convert_to: 'Sensitive'
   nest::app::hermes::agent_request_gitlab_joy_token:
     convert_to: 'Sensitive'
+  nest::service::telegram_bot_api::api_id:
+    convert_to: 'Sensitive'
+  nest::service::telegram_bot_api::api_hash:
+    convert_to: 'Sensitive'
   nest::app::hermes::telegram_bot_token:
     convert_to: 'Sensitive'
   nest::app::hermes::openrouter_api_key:
