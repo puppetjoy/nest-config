@@ -2,6 +2,22 @@
 
 `files/app/joyride/garmin-candidate.yaml` is a KubeCM resource map and two separate web env fragments, outside the lookup hierarchy. No plan, service or vhost loads it. Zero replicas, an unresolved backend digest lookup, no Secret objects and no public relay are intentional. Do not apply it or enable a web fragment. Boundary CI checks structure, not runtime behavior.
 
+## Isolated foundation
+
+`nest::eyrie::deploy_garmin_foundation` is a separate release. It reserves
+both static Service addresses, requests certificates and provisions the
+ledger before installing any workload. No caller or provider credentials,
+public route or listener are installed by this plan. The credential-free
+proxy policy is not a hostname filter; the proxy is still required.
+
+On first installation only, require an unused namespace, unused static
+addresses and no retained Garmin volume. Record the bound PVC UID, PV
+name and CSI handle. Require Retain, ReadWriteOncePod, the encrypted Owl
+pool and the original binding before any consumer starts. Never reinstall
+or recreate a claim on loss of this binding. Stop all consumers, check the
+retained PV and restore the original binding and data offline. Reconcile
+against the saved ledger before resuming, including after a rollback.
+
 ## TEST member ingress gate
 
 The shared TEST Envoy logs the return query with the default `envoy` format. Do not issue handoffs through it. Qualify a metadata-only formatter or isolate TLS termination before enabling the caller. Check the entire logging path after access logs flush. The restricted private access VIP is not the normal browser ingress and must not be widened.

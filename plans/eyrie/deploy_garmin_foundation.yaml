@@ -1,0 +1,14 @@
+---
+description: 'Provision the isolated Garmin ledger, certificates and network boundaries without listeners'
+parameters:
+  render_to:
+    type: String
+    default: ''
+steps:
+  - plan: nest::kubernetes::deploy
+    parameters:
+      service: garmin-foundation
+      app: scratch
+      namespace: joyride-garmin
+      wait: true
+      render_to: $render_to
