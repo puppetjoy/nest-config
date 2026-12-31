@@ -1,6 +1,13 @@
 ---
 # Disconnected KubeCM input. Not Hiera data. No activation switch.
 resources:
+  default_deny:
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: default-deny, namespace: joyride-garmin}
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress, Egress]
   ledger:
     apiVersion: v1
     kind: PersistentVolumeClaim

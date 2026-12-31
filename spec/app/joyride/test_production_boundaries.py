@@ -380,6 +380,8 @@ class GarminCandidate(unittest.TestCase):
         for resource in resources.values():
             self.assertEqual(resource['metadata']['namespace'], 'joyride-garmin')
             self.assertNotIn(resource['kind'], ('Secret', 'Ingress'))
+        self.assertEqual(resources['default_deny']['spec'], {
+            'podSelector': {}, 'policyTypes': ['Ingress', 'Egress']})
         deployment = resources['gateway']['spec']
         self.assertEqual(deployment['replicas'], 0)
         self.assertEqual(deployment['strategy'], {'type': 'Recreate'})
