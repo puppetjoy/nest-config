@@ -158,6 +158,9 @@ nest::service::gitlab_runner::instances:
       # exposes Joy's existing agent; selected jobs opt in with SSH_AUTH_SOCK.
       - '/run/user/1000/ssh-agent.socket:/run/nest-build-ssh-agent:ro'
 
+nest::service::telegram_bot_api::routes:
+  talon: 'local'
+
 # Hermes profiles run as named instances; the root/default profile is not a
 # long-running Nesty agent.
 # Profile SOUL.md text is supplied by private Hiera so identity/personality
