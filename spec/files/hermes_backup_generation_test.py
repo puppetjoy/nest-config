@@ -32,6 +32,93 @@ generation = importlib.util.module_from_spec(spec)
 loader.exec_module(generation)
 
 
+class CaptureReleaseTest(unittest.TestCase):
+    def check_release(self, mounts, status, *, guids='123 123 123 123 123', destroys='',
+                      backup=0, unmount=0, create=0, expected_umount=0, expected_destroy=0):
+        plan = (REPO_ROOT / 'plans/app/hermes/backup.pp').read_text()
+        script = plan.split('@(CAPTURE)\n', 1)[1].split('| CAPTURE', 1)[0]
+        # Separate input streams also advance in command substitutions. No real
+        # storage commands are on PATH, even if the plan changes unexpectedly.
+        mocks = r'''
+            set -euo pipefail
+            exec 3<<<"$1" 4<<<"$2" 5<<<"$3" 6>&2
+            capture_source=owl/crypt/home/joy@hermes-capture-abcd1234
+            capture_path=/home/joy/.zfs/snapshot/hermes-capture-abcd1234
+            capture_helper=/unused
+            awk_bin=$(command -v awk)
+            PATH=/nonexistent
+            awk() { "$awk_bin" "$@"; }
+            rm() { echo "rm $*" >&2; }
+            sleep() { :; }
+            umount() { echo "umount $*" >&2; return "$UNMOUNT"; }
+            zfs() {
+                echo "zfs $*" >&6
+                case "$*" in
+                    "snapshot $capture_source") return "$CREATE" ;;
+                    "get -Hp -o value guid $capture_source") read -r guid <&4 && echo "$guid" ;;
+                    "get -Hp -o value creation $capture_source") echo 100 ;;
+                    "destroy $capture_source")
+                        read -r result <&5 || return 9
+                        case "$result" in
+                            ok) return 0 ;;
+                            busy) echo "cannot destroy snapshot $capture_source: dataset is busy" >&2 ;;
+                            *) echo denied >&2 ;;
+                        esac
+                        return 1 ;;
+                    *) return 9 ;;
+                esac
+            }
+            findmnt() {
+                [[ "$*" == '-krnC -o ID,PARENT,SOURCE,TARGET,FSTYPE,FSROOT,FS-OPTIONS' ]] || return 9
+                echo '52 46 owl/crypt/home/joy /home/joy zfs / rw'
+                read -r row <&3 || return 9
+                case "$row" in
+                    absent) ;;
+                    foreign) echo "71 52 tmpfs $capture_path tmpfs / rw" ;;
+                    stacked) printf '%s\n' "71 52 $capture_source $capture_path zfs / ro"{,} ;;
+                    error) return 1 ;;
+                    *) echo "$row 52 $capture_source $capture_path zfs / ro,xattr" ;;
+                esac
+            }
+        '''
+        result = subprocess.run(
+            ['bash', '-c', mocks + script + '\nbackup() { return "$BACKUP"; }; backup', 'capture',
+             mounts.replace(' ', '\n'), guids.replace(' ', '\n'), destroys.replace(' ', '\n')],
+            env={'BACKUP': str(backup), 'UNMOUNT': str(unmount), 'CREATE': str(create)},
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        calls = result.stderr.splitlines()
+        self.assertEqual(calls.count('rm -f -- /unused'), int(not create), calls)
+        self.assertEqual([s for s in calls if s.startswith('umount ')],
+                         ['umount -ci -- /home/joy/.zfs/snapshot/hermes-capture-abcd1234'] * expected_umount)
+        self.assertEqual([s for s in calls if s.startswith('zfs destroy ')],
+                         ['zfs destroy owl/crypt/home/joy@hermes-capture-abcd1234'] * expected_destroy)
+
+    def test_normal_release(self):
+        self.check_release('71 71 absent', 0, destroys='ok', expected_umount=1, expected_destroy=1)
+        self.check_release('absent absent', 0, destroys='ok', expected_destroy=1)
+        self.check_release('absent absent', 37, backup=37, destroys='ok', expected_destroy=1)
+
+    def test_refuse_drift_and_errors(self):
+        self.check_release('', 7, create=7)
+        for rows in ['foreign', 'stacked', 'error', '71 72']:
+            with self.subTest(rows=rows):
+                self.check_release(rows, 1)
+        self.check_release('71 71 absent', 1, guids='123 123 456', expected_umount=1)
+        self.check_release('71', 1, guids='123 456')
+        self.check_release('71 71', 1, unmount=1, expected_umount=1)
+        self.check_release('71 71 72', 1, expected_umount=1)
+        self.check_release('absent absent', 1, destroys='denied', expected_destroy=1)
+
+    def test_busy_is_bounded_and_revalidated(self):
+        self.check_release('71 71 absent absent', 0, destroys='busy ok', expected_umount=1, expected_destroy=2)
+        self.check_release('absent absent absent', 1, guids='123 123 456', destroys='busy', expected_destroy=1)
+        for backup in [0, 37]:
+            self.check_release('absent absent absent absent', backup or 1, backup=backup,
+                               destroys='busy busy busy', expected_destroy=3)
+
+
 class HermesBackupGenerationTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()

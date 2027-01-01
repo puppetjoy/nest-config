@@ -113,18 +113,77 @@ plan nest::app::hermes::backup (
     }
     $snapshot = "hermes-capture-${suffix}"
     $dataset = "owl/crypt/home/joy@${snapshot}"
-    $prepare = @("SNAPSHOT"/L)
-      zfs snapshot ${dataset}
-      release_capture() {
-        rm -f ${helper}
-        if [ "$(findmnt -rn -M /home/joy/.zfs/snapshot/${snapshot} -o SOURCE)" = '${dataset}' ]; then
-          umount /home/joy/.zfs/snapshot/${snapshot}
-        fi
-        zfs destroy ${dataset}
+    $capture_script = @(CAPTURE)
+      # Never resolve an absent .zfs path: findmnt -M can trigger an automount
+      # AFTER reading mountinfo. Only inspect this shell's kernel mount table.
+      capture_mount() {
+        findmnt -krnC -o ID,PARENT,SOURCE,TARGET,FSTYPE,FSROOT,FS-OPTIONS |
+          awk -v src="$capture_source" -v dst="$capture_path" '
+            $4 == "/home/joy" {
+              homes++
+              if ($3 == "owl/crypt/home/joy" && $5 == "zfs" && $6 == "/") home = $1
+            }
+            $3 == src || $4 == dst || index($4, dst "/") == 1 {
+              matches++
+              if ($3 == src && $4 == dst && $5 == "zfs" && $6 == "/" && $7 ~ /(^|,)ro(,|$)/) {
+                id = $1
+                parent = $2
+              }
+            }
+            END {
+              if (homes != 1 || !home || matches > 1 || (matches && (!id || parent != home))) exit 1
+              if (matches) print id
+            }'
       }
-      trap release_capture EXIT
-      NEST_CAPTURE_EPOCH=$(zfs get -Hp -o value creation ${dataset})
+      same_capture() {
+        local current
+        current=$(zfs get -Hp -o value guid "$capture_source") || return 1
+        [[ "$current" == "$capture_guid" ]]
+      }
+      release_capture() {
+        local mount_id current attempt error
+        mount_id=$(capture_mount) || return 1
+        if [[ -n "$mount_id" ]]; then
+          same_capture || return 1
+          current=$(capture_mount) || return 1
+          [[ "$current" == "$mount_id" ]] || return 1
+          umount -ci -- "$capture_path" || return 1
+        fi
+        # Propagated mounts can take a moment to drain. Never unmount again.
+        for attempt in 1 2 3; do
+          current=$(capture_mount) || return 1
+          [[ -z "$current" ]] && same_capture || return 1
+          if error=$(LC_ALL=C zfs destroy "$capture_source" 2>&1); then
+            return 0
+          fi
+          printf '%s\n' "$error" >&2
+          [[ "$error" == "cannot destroy snapshot $capture_source: dataset is busy" && "$attempt" != 3 ]] || return 1
+          sleep 1 || return 1
+        done
+      }
+      finish_capture() {
+        local status=$? cleanup=0
+        trap - EXIT
+        rm -f -- "$capture_helper" || cleanup=1
+        if ! release_capture; then
+          echo "Could not safely release $capture_source" >&2
+          cleanup=1
+        fi
+        if (( status != 0 )); then exit "$status"; fi
+        exit "$cleanup"
+      }
+      zfs snapshot "$capture_source"
+      capture_guid=$(zfs get -Hp -o value guid "$capture_source")
+      [[ "$capture_guid" =~ ^[1-9][0-9]*$ ]]
+      trap finish_capture EXIT
+      NEST_CAPTURE_EPOCH=$(zfs get -Hp -o value creation "$capture_source")
       export NEST_CAPTURE_EPOCH
+      | CAPTURE
+    $prepare = @("SNAPSHOT"/L)
+      capture_source='${dataset}'
+      capture_path='/home/joy/.zfs/snapshot/${snapshot}'
+      capture_helper=${helper.shellquote}
+      ${capture_script}
       | SNAPSHOT
   } else {
     $prepare = 'true'
