@@ -160,6 +160,9 @@ nest::service::gitlab_runner::instances:
 
 nest::service::telegram_bot_api::routes:
   talon: 'local'
+  star: 'local'
+  beryl: 'local'
+  quill: 'local'
 
 # Hermes profiles run as named instances; the root/default profile is not a
 # long-running Nesty agent.
