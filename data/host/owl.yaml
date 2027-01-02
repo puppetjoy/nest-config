@@ -1,4 +1,6 @@
 ---
+nest::cli_version: '0.9.0_p20261021-r10'
+
 nest::classes:
   - 'nest::app::codex'
   - 'nest::app::hermes'

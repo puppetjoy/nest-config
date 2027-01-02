@@ -36,6 +36,9 @@ class nest (
   Boolean $router        = false,
   Boolean $vpn           = false,
 
+  # Exact Nest CLI package revision
+  Pattern[/\A\d+\.\d+\.\d+_p\d{8}-r\d+\z/] $cli_version = '0.9.0_p20261021-r9',
+
   # System settings
   Optional[String]                  $arm_firmware_tag    = undef,
   Variant[Boolean, Enum['sway']]    $autologin           = true,
