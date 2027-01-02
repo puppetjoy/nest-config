@@ -313,7 +313,7 @@ limit behavior still require the separately approved disruptive canary.
 
 ### Checked kernel Puppet outcomes
 
-`nest::base::cli` selects `=app-admin/nest-cli-0.9.0_p20261021-r9::nest`
+`nest::base::cli` defaults to `=app-admin/nest-cli-0.9.0_p20261021-r9::nest`
 from overlay MR !13, merge `7195ca13c77eb261db35402b19c149c4b7e95002`.
 It packages CLI MR !18, merge `5ccf7d4cda8cb46b73d089a6414d5f5b72f194f3`,
 retaining the checked kernel outcomes from MR !16 and MR !17.
@@ -370,6 +370,39 @@ can invalidate preparation bound to older CLI bytes. Keep prior immutable packag
 receipts, shared state and reboot intent. Never rewrite a digest, downgrade to
 bypass refusal, or replay preparation or an ambiguous reboot. Actual A/B lifecycle
 and the first disruptive canary remain separately owner-gated.
+
+### Owl canary: preparing after a later boot
+
+Only Owl overrides `nest::cli_version` to select
+`=app-admin/nest-cli-0.9.0_p20261021-r10::nest` (CLI !19, merge
+`a186d1b6b8695e432fc041aa9ec053f87f866864`). Wait for the Overlay package
+and owner approval before merging the pin. After normal Config publication,
+sync the configured Nest overlay on Owl, refresh the eix index and confirm
+the exact atom resolves. For authorized delivery from the Config project use
+`bolt plan run nest::puppet::run targets=owl 'tags=["nest_cli_package"]'`.
+Verify the installed Portage revision and compare the entire installed file
+map from `nest version --format=json` with the reviewed source, including
+SourceIdentity SHA256
+`e53d9561c9d1b91e1a6594b963487e093f79a889de213fb0ce99d255baf95569`.
+Read back transaction status. Installation requires neither a reset nor a reboot.
+
+A boot ID change since finalization still blocks a new prepare by default.
+Only after independently verifying an ordinary reboot of the same finalized
+A/B pair and obtaining separate authorization for the new prepare, publish
+`/var/lib/nest/updates/NEW.continuity` once without overwriting anything.
+Use a root-owned regular file, mode `0600`, one link, no symlinks. Substitute
+verified values in these exact compact bytes (optional trailing LF):
+
+```json
+{"id":"NEW","release":"sha256:DIGEST","previous_id":"OLD","previous_sha256":"HEX","accepted_boot_id":"ACCEPTED","current_boot_id":"CURRENT"}
+```
+
+Bind the new transaction and release to the latest finalized ID, the lowercase
+SHA256 of its exact `OLD.json` bytes, its `acceptance.boot_id` and the current
+`/proc/sys/kernel/random/boot_id` without whitespace. Only accepted boot ID
+equality is replaced. The first new receipt retains the proof; resume and
+postboot use normal bindings. Withdraw unused proofs when authorization lapses:
+they do not expire. This grants no retry, reboot or acceptance authority.
 
 ## Fail-closed ZFS startup
 
