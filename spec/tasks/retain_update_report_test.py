@@ -44,6 +44,28 @@ def fixture(state="prepared", schema=1):
     }
 
 
+def large_report(data):
+    """Multiple bounded ZFS observations, not one oversized check."""
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, separators=(',', ':')).encode()).hexdigest()
+
+    policy = dict(schema=1, kind='nest_reset_capacity_policy', hostname=data['host']['hostname'],
+                  release=data['release'], host_identity_sha256=data['host_identity_sha256'],
+                  pool_guid=data['host']['pool_guid'], source_guid=data['source']['guid'],
+                  write_budget_bytes=1000000, promotion_budget_bytes=1000000,
+                  physical_reserve_bytes=1000000, slop_reserve_bytes=1000000)
+    binding = digest(dict(sorted(policy.items())))
+    snapshots = {f"{data['host']['current']}@backup-{i:04d}": dict(used=1024, referenced=4096) for i in range(420)}
+    observations = dict(accounting_contract=2, snapshots=snapshots, stage='prepare',
+                        physical_pool=dict(free=10000000), affected_datasets=[data['host']['current']],
+                        datasets={data['host']['current']: dict(available=9000000)},
+                        source_lower_bound_bytes=4096, promotion_bound_bytes=500000, required_physical_bytes=4000000)
+    check = dict(admitted=True, admission='admitted', policy_sha256=binding,
+                 observations=observations, observations_sha256=digest(observations))
+    return json.dumps(dict(data, capacity=dict(accounting_contract=2, policy=policy, policy_sha256=binding,
+                                               checks=[check] * 12)), separators=(',', ':'))
+
+
 def with_reboot(data=None, native_exit=0, intent=False):
     data = copy.deepcopy(data if data is not None else fixture())
     data['capacity'] = {'accounting_contract': 2}
@@ -76,6 +98,25 @@ class RetainUpdateReportTest(unittest.TestCase):
     def run_task(self, arguments):
         return subprocess.run([sys.executable, str(TASK)], input=json.dumps(arguments), text=True,
                               capture_output=True, cwd=self.worker, check=False)
+
+    def test_oversized_envelope_with_valid_report_refuses(self):
+        args = dict(self.arguments(), _metadata='x' * (4 * 1024 * 1024))
+        result = self.run_task(args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('_error', json.loads(result.stdout))
+        self.assertFalse(list(self.supervisor.iterdir()))
+
+    def test_native_capacity_boundary(self):
+        args = self.arguments()
+        raw = large_report(with_reboot())
+        self.assertGreater(len(raw), 314289)
+        args['report'] = raw.ljust(1048576)
+        result = self.run_task(args)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        retained = json.loads(Path(json.loads(result.stdout)['path']).read_bytes())
+        self.assertNotIn('capacity', retained)
+        args['report'] += ' '
+        self.assertNotEqual(self.run_task(args).returncode, 0)
 
     def test_real_stdin_transport_reopen_and_worker_removal(self):
         source = self.worker / "remote-stdout.json"
@@ -325,7 +366,7 @@ class RetainUpdateReportTest(unittest.TestCase):
 
     def test_bad_input_error_does_not_repeat_private_payload(self):
         args = self.arguments()
-        for raw in ("private sentinel", "{}", "[]", "x" * 262145):
+        for raw in ("private sentinel", "{}", "[]", "x" * 1048577):
             args["report"] = raw
             result = self.run_task(args)
             self.assertEqual(result.returncode, 1)

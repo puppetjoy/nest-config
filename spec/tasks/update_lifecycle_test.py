@@ -18,7 +18,7 @@ import update_lifecycle as lifecycle
 import update_dispatch as dispatch
 from update_wave_plan import plan as wave_plan, canonical
 from retain_update_report import publish_document
-from retain_update_report_test import with_reboot
+from retain_update_report_test import large_report, with_reboot
 from retain_update_reboot_test import plan as reboot_plan
 import retain_update_health_test as health_fixture
 import retain_update_catalog_test as catalog_fixture
@@ -86,6 +86,20 @@ class LifecycleTest(unittest.TestCase):
                         release=self.bound['release'], boot_id=health_fixture.BOOT, name='service',
                         command_sha256=hashlib.sha256(canonical(['/usr/bin/true'])).hexdigest(), native_exit=0)
         self.store('canary-service', document)
+
+    def test_large_capacity_acceptance(self):
+        self.observations()
+        # Exercise ASCII escaping in the outer transport without exceeding
+        # the native UTF-8 limit. Unknown fields must not enter evidence.
+        raw = large_report(status())[:-1] + ',"private":"' + 'é' * 320000 + '"}'
+        params = dict(self.p, action='evidence', status=raw)
+        self.assertLess(len(raw.encode()), 1048576)
+        self.assertGreater(len(json.dumps(params)), 2097152)
+        result = subprocess.run([sys.executable, '-B', str(TASKS / 'update_lifecycle.py')],
+                                input=json.dumps(params), capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(result.stdout)['evidence']['observed_boot_id'], health_fixture.BOOT)
+        self.assertNotIn('private', result.stdout)
 
     def test_real_collectors_bind_same_boot_to_all_native_acceptance_gates(self):
         self.observations()

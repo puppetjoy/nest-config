@@ -8,19 +8,11 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retain_update_report import (  # noqa: E402
-    DIGEST, ID, output_directory, project, publish_document, require, token,
+    DIGEST, ID, REPORT_ENVELOPE, native_arguments, output_directory, project, publish_document, require, token, unique,
 )
 
 SNAPSHOT_POLICY = "retain_origins_no_reclamation_claim"
 BINDINGS = ("id", "release", "host", "host_identity_sha256", "shared_state", "source", "policy", "target_tree", "phases", "reboot_requested")
-
-
-def unique(pairs):
-    result = {}
-    for key, value in pairs:
-        require(key not in result, "duplicate field")
-        result[key] = value
-    return result
 
 
 def context(arguments):
@@ -31,10 +23,8 @@ def context(arguments):
 
 
 def native(raw, arguments):
-    # Reject contradictory duplicate keys before the shared projection parser.
-    require(isinstance(raw, str) and len(raw.encode("utf-8")) <= 262144, "native report exceeds bound")
-    data = json.loads(raw, object_pairs_hook=unique)
     document = project(raw, arguments["transaction"], arguments["release"], arguments["hostname"])
+    data = json.loads(raw, object_pairs_hook=unique)
     require(document["cli_accepted"], "native acceptance required")
     # No production preparation currently creates an extra. Do not adopt user
     # extras or a future ownership shape through this deliberately narrow plan.
@@ -87,7 +77,7 @@ def retain(arguments):
 
 def main():
     try:
-        arguments = json.load(sys.stdin, object_pairs_hook=unique)
+        arguments = native_arguments(2 * REPORT_ENVELOPE)
         context(arguments)
         require(arguments["action"] in ("check", "admit", "preview", "complete"), "invalid action")
         result = {"destination_checked": True, "host_action_performed": False} if arguments["action"] == "check" else retain(arguments)

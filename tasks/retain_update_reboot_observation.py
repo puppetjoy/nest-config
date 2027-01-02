@@ -9,9 +9,9 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retain_update_reboot import context  # noqa: E402
-from retain_update_report import output_directory, project, publish_document, read_report, require, unique  # noqa: E402
+from retain_update_report import native_arguments, output_directory, project, publish_document, read_report, require, unique  # noqa: E402
 
-LIMIT = 262144
+LIMIT = 262144  # Reopened sanitized admission, not native status.
 BINDING = ("id", "release", "host", "host_identity_sha256", "shared_state", "source", "policy", "target_tree", "phases")
 
 
@@ -87,9 +87,7 @@ def retain(arguments):
 
 def main():
     try:
-        raw = sys.stdin.buffer.read(LIMIT + 1)
-        require(len(raw) <= LIMIT, "input exceeds size bound")
-        arguments = json.loads(raw, object_pairs_hook=unique)
+        arguments = native_arguments()
         context(arguments)
         require(arguments["action"] in ("check", "retain"), "invalid action")
         admission(arguments)

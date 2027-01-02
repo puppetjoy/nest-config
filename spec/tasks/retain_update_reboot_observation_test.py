@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tasks'))
 from retain_update_reboot import retain
 from retain_update_reboot_observation import admission
 from retain_update_reboot_test import plan
-from retain_update_report_test import with_reboot
+from retain_update_report_test import large_report, with_reboot
 
 TASK = Path(__file__).resolve().parents[2] / 'tasks/retain_update_reboot_observation.py'
 
@@ -47,6 +47,11 @@ class RebootObservationTest(unittest.TestCase):
         for key in ('read_only', 'reboot_eligible', 'reboot_reason'):
             del data[key]
         return data
+
+    def test_large_capacity_observation(self):
+        code, receipt = self.run_task(report=large_report(self.after(changed=True)))
+        self.assertEqual(code, 0, receipt)
+        self.assertTrue(receipt['target_boot_observed'])
 
     def test_all_native_outcomes_are_distinct_from_actual_target_boot(self):
         for changed in (False, True):
@@ -198,7 +203,7 @@ class RebootObservationTest(unittest.TestCase):
         self.assertEqual(Path(receipt['path']).read_text(), 'existing evidence')
 
     def test_invalid_duplicate_or_oversized_report_is_not_published(self):
-        for raw in ('private sentinel', '{}', '[]', 'x' * 262145,
+        for raw in ('private sentinel', '{}', '[]', 'x' * 1048577,
                     json.dumps(self.after()).replace('"schema": 1', '"schema": 1, "schema": 1', 1)):
             self.assertEqual(self.run_task(report=raw)[0], 1)
         self.assertEqual(len(list(self.directory.iterdir())), 1)

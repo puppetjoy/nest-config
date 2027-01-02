@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
-from retain_update_report import output_directory, project, publish_document, read_report, require, token, unique
+from retain_update_report import REPORT_ENVELOPE, output_directory, project, publish_document, read_report, require, token, unique
 from update_observe_inputs import observe
 from update_wave_plan import canonical, preparation_window
 from update_prepare_inputs import current_time
@@ -201,9 +201,12 @@ def evidence(p, bound):
 
 def main():
     try:
-        raw = sys.stdin.buffer.read(LIMIT + 1)
-        require(len(raw) <= LIMIT, 'parameter limit')
+        limit = LIMIT + REPORT_ENVELOPE
+        raw = sys.stdin.buffer.read(limit + 1)
+        require(len(raw) <= limit, 'parameter limit')
         p = json.loads(raw, object_pairs_hook=unique)
+        if p['action'] not in ('boot', 'canary', 'evidence'):
+            require(len(raw) <= LIMIT, 'parameter limit')
         require(p.get('_noop') is not True, 'lifecycle is not noop')
         bound = context(p)
         action = p['action']

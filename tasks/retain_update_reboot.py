@@ -8,7 +8,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retain_update_report import (  # noqa: E402
-    DIGEST, ID, output_directory, project, publish_document, require, token, unique,
+    DIGEST, ID, native_arguments, output_directory, project, publish_document, require, token, unique,
 )
 
 
@@ -53,7 +53,7 @@ def retain(arguments):
 
 def main():
     try:
-        arguments = json.load(sys.stdin, object_pairs_hook=unique)
+        arguments = native_arguments()
         context(arguments)
         require(arguments["action"] in ("check", "retain"), "invalid action")
         result = {"destination_checked": True, "host_action_performed": False} if arguments["action"] == "check" else retain(arguments)
