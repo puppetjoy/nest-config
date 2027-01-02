@@ -10,7 +10,7 @@ import tempfile
 from typing import Any
 import unittest
 
-from retain_update_report_test import fixture, with_reboot
+from retain_update_report_test import fixture, large_report, with_reboot
 
 TASK = Path(__file__).resolve().parents[2] / 'tasks/retain_update_finalize.py'
 BOOT = '22345678-1234-1234-1234-123456789abc'
@@ -45,6 +45,15 @@ class FinalizeTest(unittest.TestCase):
         arguments = dict(self.arguments, **changes)
         result = subprocess.run([sys.executable, '-B', str(TASK)], input=json.dumps(arguments), capture_output=True, text=True, check=False)
         return result.returncode, json.loads(result.stdout)
+
+    def test_large_capacity_pair(self):
+        live = large_report(status()).ljust(1048576)
+        result = large_report(accepted('finalized')).ljust(1048576)
+        code, receipt = self.run_task(action='complete', status=live, report=result)
+        self.assertEqual(code, 0, receipt)
+        self.assertTrue(receipt['cli_finalized'])
+        for before, after in ((live + ' ', result), (live, result + ' ')):
+            self.assertEqual(self.run_task(action='complete', status=before, report=after)[0], 1)
 
     def test_admission_reopens_sanitized_live_status(self):
         data = status()

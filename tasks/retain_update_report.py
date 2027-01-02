@@ -99,9 +99,21 @@ def reboot_receipt(data, phases, prepared):
     return dict(receipt)
 
 
+# Match Nest CLI UpdateStore. Bolt embeds each report as a JSON string:
+# allow escaping (including ASCII-escaped Unicode) plus task metadata.
+NATIVE_REPORT_LIMIT = 1024 * 1024
+REPORT_ENVELOPE = 3 * NATIVE_REPORT_LIMIT + 65536
+
+
+def native_arguments(limit=REPORT_ENVELOPE):
+    raw = sys.stdin.buffer.read(limit + 1)
+    require(len(raw) <= limit, "input exceeds size bound")
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+
+
 def project(raw, transaction, release, hostname):
     """Project known fields; no arbitrary command output, exception or environment."""
-    require(isinstance(raw, str) and len(raw.encode("utf-8")) <= 262144, "report exceeds size bound")
+    require(isinstance(raw, str) and len(raw.encode("utf-8")) <= NATIVE_REPORT_LIMIT, "report exceeds size bound")
     data = json.loads(raw, object_pairs_hook=unique)
     require(isinstance(data, dict), "report must be an object")
     require(type(data.get("schema")) is int and data["schema"] in (1, 2), "unsupported CLI report schema")
@@ -351,7 +363,7 @@ def publish(report, directory):
 
 def main():
     try:
-        arguments = json.load(sys.stdin)
+        arguments = native_arguments()
         if arguments.get('action', 'retain') == 'check':
             token(arguments['transaction'], ID)
             token(arguments['release'], 'sha256:' + DIGEST)

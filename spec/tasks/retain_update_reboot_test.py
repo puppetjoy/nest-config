@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from retain_update_report_test import fixture, with_reboot
+from retain_update_report_test import fixture, large_report, with_reboot
 
 TASK = Path(__file__).resolve().parents[2] / 'tasks/retain_update_reboot.py'
 
@@ -40,6 +40,11 @@ class RebootPlanTest(unittest.TestCase):
         result = subprocess.run([sys.executable, '-B', str(TASK)], input=json.dumps(dict(self.arguments, **changes)),
                                 capture_output=True, text=True, check=False)
         return result.returncode, json.loads(result.stdout)
+
+    def test_large_capacity_plan(self):
+        code, receipt = self.run_task(report=large_report(plan()))
+        self.assertEqual(code, 0, receipt)
+        self.assertTrue(receipt['reboot_eligible'])
 
     def test_retains_each_native_reason_with_exact_readback_and_no_execution(self):
         for reason in ('eligible', 'already_requested', 'already_booted'):
@@ -144,7 +149,7 @@ class RebootPlanTest(unittest.TestCase):
         self.assertEqual(path.read_text(), 'conflicting fixture')
 
     def test_bad_or_duplicate_input_does_not_echo_private_material(self):
-        for raw in ('private sentinel', '{}', '[]', 'x' * 262145,
+        for raw in ('private sentinel', '{}', '[]', 'x' * 1048577,
                     json.dumps(plan()).replace('"read_only": true', '"read_only": false, "read_only": true')):
             result = subprocess.run([sys.executable, '-B', str(TASK)], input=json.dumps(dict(self.arguments, report=raw)),
                                     capture_output=True, text=True, check=False)
