@@ -6,7 +6,7 @@ require 'spec_helper'
     let(:facts) { { networking: { hostname: 'owl' } } }
 
     # Otherwise rspec-puppet replaces the reported hostname with the certname.
-    before { allow(RSpec.configuration).to receive(:derive_node_facts_from_nodename).and_return(false) }
+    before(:each) { allow(RSpec.configuration).to receive(:derive_node_facts_from_nodename).and_return(false) }
 
     context 'on live Owl' do
       it { is_expected.to compile.with_all_deps }
