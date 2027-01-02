@@ -1,6 +1,6 @@
 # Owl's rootless Blender recipe. Builds are explicit, never part of catalog application.
 class nest::tool::blender {
-  if $facts['networking']['hostname'] != 'owl' {
+  if $trusted['certname'] != 'owl' {
     fail('The headless Blender launcher requires Owl')
   }
 

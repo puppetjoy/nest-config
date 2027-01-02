@@ -1,6 +1,6 @@
 # Offline CPU experiments using Owl's existing Nest toolchain.
 class nest::tool::science {
-  if $facts['networking']['hostname'] != 'owl' {
+  if $trusted['certname'] != 'owl' {
     fail('The CPU science profiles require Owl')
   }
 
